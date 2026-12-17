@@ -377,3 +377,6 @@ app/*.lscache
 
 # WinXotic Intelligence model artifact (bundled in installer payload, not source control)
 app/Intelligence/Assets/*.gguf
+
+# Local build and release staging
+dist/
