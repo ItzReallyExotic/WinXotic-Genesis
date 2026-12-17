@@ -42,7 +42,7 @@ Packages are unsigned. Verify checksums before running them.
 - **Fresh Steam trailer:** Terraria (Steam App 105600). Downloaded from the current HLS master (`hls_264_master.m3u8`): 28,442,251 bytes, 81.79 s, H.264 1280x720 + AAC; microtrailer 435,005 bytes, 6.00 s, H.264 640x360. (All Steam library entries already had recovered trailers; the fresh Steam download was validated through Replace Trailer.)
 - **Playnite recovery:** scanned `%LOCALAPPDATA%\Playnite` and `D:\Playnite` (1,016 games, 881 with media). Matched 782 WinXotic games; recovered 734 trailers with 0 failures; originals were not moved or deleted.
 - **Menu regression:** no WinForms dialog or legacy side-HUD route remains in the Genesis source; all Genesis actions use native panels. Automated regression: 8 suites / 204 checks, ConsoleHome 92 checks, TrailerRoute 36 checks (with FFmpeg on PATH). Physical click-through of every panel on the device was not performed in this pass.
-- **Library coverage:** {{COVERAGE}}
+- **Library coverage (final):** 916 total games — 49 existing valid trailers, 734 recovered Playnite trailers, 1 Steam trailer, 37 YouTube trailers, 0 missing/unattempted, 0 failed, 22 ambiguous matches and 73 games with no suitable permitted source. Every unresolved game has a per-game reason in the coverage report and `cosmic_trailer_last_attempts`. Automatic completion attempted all 123 games that still lacked a trailer after recovery; 28 were imported in the final pass.
 - **Installation:** v1.0.1 installed over v1.0.0 in `%LOCALAPPDATA%\Programs\WinXotic Genesis`; single program folder, single uninstall entry, single startup task; settings, library and media preserved.
 
 ## Not verified / known limitations
