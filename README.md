@@ -50,7 +50,7 @@ WinXotic Intelligence is a native, self-contained assistant built into WinXotic 
 
 Validated on this device: managed build 0 warnings/0 errors; 232/232 intent-router cases; audio analyzer; synthesized speech playback and cancellation; offline recognition; microphone capture; service actions 17/17; animation state/audio response; Qwen CPU and Vulkan inference; visual checks of Side Hub, Genesis, WinXotic Fullscreen Home, fullscreen Intelligence, approval/cancel, listening and settings.
 
-Still open before release: clean Windows installation, real Cyberpunk 2077 optimization and PresentMon FPS measurement, game configuration adapters, physical touch/controller regression, real spoken microphone commands, synchronized audio/video evidence, and a compliant single-download distribution for the 2.7 GB payload (the compressed installer exceeds GitHub's 2 GiB per-asset limit). The public v1.0.1 release is not replaced until these gates pass and release is authorized.
+Still open before release: clean Windows installation, real Cyberpunk 2077 optimization and PresentMon FPS measurement, game configuration adapters, physical touch/controller regression, real spoken microphone commands, synchronized audio/video evidence, and a compliant single-download distribution for the 2.7 GB payload (the built installer is 2,564,575,585 bytes (2.39 GiB), which exceeds GitHub's 2 GiB per-asset limit). The public v1.0.1 release is not replaced until these gates pass and release is authorized.
 
 
 ### Fullscreen Home and feature pages

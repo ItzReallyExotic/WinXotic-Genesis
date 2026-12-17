@@ -15,7 +15,7 @@
 - Tests: `tests/IntelligenceSystem` (router, analyzer, TTS/STT, microphone, service, animation, LLM CPU/Vulkan). Run `dotnet tests/IntelligenceSystem/bin/x64/Release/net10.0-windows10.0.19041.0/IntelligenceSystem.dll all`.
 - Build: `dotnet build app/GHelper.csproj --no-restore -c Release -p:Platform=x64`.
 - Publish: `dotnet publish app/GHelper.csproj -c Release -r win-x64 --self-contained true -p:Platform=x64 --output dist/publish`.
-- Installer: `ISCC.exe /DPayload=<dist/publish> /DOutput=<dist/release> installer/WinXotic-Genesis.iss`. Payload 2.7 GB; GitHub 2 GiB per-asset limit blocks publishing the single installer.
+- Installer: `ISCC.exe /DPayload=<dist/publish> /DOutput=<dist/release> installer/WinXotic-Genesis.iss`. Payload 2.7 GB; built installer 2,564,575,585 bytes (2.39 GiB, SHA-256 `4455d4c6b095b624ee16b23095753b0238bb1d0cc55accf2b19bb5eac203c6fa`); GitHub 2 GiB per-asset limit blocks publishing the single installer.
 - Open gates: clean Windows install, real Cyberpunk optimization/PresentMon measurement, game configuration adapters, physical touch/controller regression, real spoken microphone commands, synchronized audio/video evidence, release authorization.
 - Rollback: checkpoint `5a560eb`; rollback package at `../Unified-Genesis-Rollback-v1.0.1`.
 
