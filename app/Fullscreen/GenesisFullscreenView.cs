@@ -161,6 +161,34 @@ internal partial class GenesisFullscreenView : WC.UserControl
         return button;
     }
 
+    private WC.Button IntelligenceNavButton()
+    {
+        var button = new WC.Button
+        {
+            Height = 62, HorizontalContentAlignment = W.HorizontalAlignment.Left,
+            HorizontalAlignment = W.HorizontalAlignment.Stretch, Padding = new W.Thickness(4),
+            ToolTip = "WinXotic Intelligence"
+        };
+        System.Windows.Automation.AutomationProperties.SetName(button, "WinXotic Intelligence");
+        var panel = new WC.StackPanel { Orientation = WC.Orientation.Horizontal };
+        var core = new GHelper.Intelligence.AtomicCoreControl
+        {
+            Width = 46, Height = 46, IsHitTestVisible = false, Focusable = false,
+            Margin = new W.Thickness(8, 0, 10, 0), VerticalAlignment = W.VerticalAlignment.Center
+        };
+        var text = new WC.TextBlock
+        {
+            Text = "Intelligence", FontSize = 21, Foreground = ColorOf("#F5F9FF"),
+            VerticalAlignment = W.VerticalAlignment.Center, TextTrimming = W.TextTrimming.CharacterEllipsis
+        };
+        panel.Children.Add(core);
+        panel.Children.Add(text);
+        button.Content = panel;
+        button.Click += (_, _) => OpenIntelligencePanel();
+        LiveButton(button);
+        return button;
+    }
+
     private static WC.TextBlock Label(string text, double size = 22, string color = "#F5F9FF") =>
         new()
         {
@@ -182,6 +210,7 @@ internal partial class GenesisFullscreenView : WC.UserControl
     private void BuildRail()
     {
         Rail.Children.Clear();
+        Rail.Children.Add(IntelligenceNavButton());
         Rail.Children.Add(NavButton("Library", "\uE8F1", () => SetView(0)));
         Rail.Children.Add(NavButton("Recent", "\uE81C", () => SetView(1)));
         Rail.Children.Add(NavButton("Favorites", "\uE734", () => SetView(2)));

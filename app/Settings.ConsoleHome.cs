@@ -13,6 +13,7 @@ public partial class SettingsForm
     private async Task OpenConsoleHomeAsync()
     {
         if (consoleHome != null || ScreenNavigation.HasChildRoute(this)) return;
+        AttachIntelligence();
         try
         {
             var library = new GameLibrary();

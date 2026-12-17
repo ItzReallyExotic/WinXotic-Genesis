@@ -165,6 +165,7 @@ public partial class SettingsForm
     internal void OpenFullscreenLibrary(bool showStartup = false, string? selectedGame = null, bool launchSelectedGame = false)
     {
         if (IsDisposed || Disposing || !IsHandleCreated) return;
+        AttachIntelligence();
         if (fullscreenLibrary is { IsDisposed: false } existing)
         {
             if (existing.Visible) existing.Activate();

@@ -1,0 +1,332 @@
+using GHelper.Ally;
+using GHelper.Display;
+using GHelper.Intelligence;
+using GHelper.Library;
+using GHelper.Mode;
+using GHelper.UI;
+
+namespace GHelper;
+
+public partial class SettingsForm : IIntelligenceHost
+{
+    private sealed record IntelligenceSnapshot(int? Tdp, int? Profile, int? Brightness, ControllerMode? Controller);
+
+    private IntelligenceSnapshot? intelligenceSnapshot;
+    private bool intelligenceAttached;
+
+    public string HubName => fullscreenLibrary is { IsDisposed: false } ? "Genesis Fullscreen" : consoleHome is { IsDisposed: false } ? "WinXotic Fullscreen" : "Side Hub";
+    public string? SelectedGame => fullscreenLibrary is { IsDisposed: false } ? fullscreenLibrary.SelectedGameName : null;
+
+    internal void OpenIntelligence()
+    {
+        AttachIntelligence();
+        if (fullscreenLibrary is { IsDisposed: false } library)
+        {
+            IntelligenceWindow.CloseCurrent();
+            library.OpenIntelligence();
+            return;
+        }
+        if (consoleHome is { IsDisposed: false } home)
+        {
+            IntelligenceWindow.CloseCurrent();
+            IntelligenceWindow.ShowFor(home, compact: false);
+            return;
+        }
+        IntelligenceWindow.ShowFor(this, compact: true);
+    }
+
+    private void AttachIntelligence()
+    {
+        if (intelligenceAttached) return;
+        intelligenceAttached = true;
+        IntelligenceService.Shared.AttachHost(this);
+    }
+
+    public string TelemetrySummary()
+    {
+        var tdp = TdpTelemetry.Read();
+        var battery = OptimizationPlanner.Battery();
+        string tdpText = tdp.Available ? $"{tdp.Watts} W ({tdp.Source})" : "unavailable";
+        string controller = Program.allyControl?.Mode.ToString() ?? "unavailable";
+        return $"Hub {HubName}; selected game {SelectedGame ?? "none"}; TDP {tdpText}; battery {battery.Percent}% ({battery.Source}, {battery.CapacityWh:0.#} Wh); profile {Modes.GetCurrent()}; controller {controller}.";
+    }
+
+    public async Task<ActionResult> NavigateAsync(string destination, CancellationToken token)
+    {
+        string dest = (destination ?? "").ToLowerInvariant();
+        if (dest == "atmosphere")
+            return new ActionResult(false, "The Atmosphere Engine is not installed in this build.", false);
+        if (dest == "intelligence")
+        {
+            OpenIntelligence();
+            return new ActionResult(true, "Opened WinXotic Intelligence.", true);
+        }
+        if (dest == "current")
+            return new ActionResult(true, $"You are already in {HubName}.", true);
+        if (dest == "library" || dest == "trailer_actions")
+        {
+            bool already = fullscreenLibrary is { IsDisposed: false };
+            OpenFullscreenLibrary();
+            if (dest == "trailer_actions")
+            {
+                if (!already) await Task.Delay(350, token).ConfigureAwait(false);
+                if (fullscreenLibrary is { IsDisposed: false } library)
+                {
+                    library.OpenTrailerActions();
+                    return new ActionResult(true, "Opened Genesis trailer actions.", true);
+                }
+                return new ActionResult(false, "Genesis opened, but trailer actions could not be shown yet.", false);
+            }
+            return new ActionResult(fullscreenLibrary is { IsDisposed: false }, "Opened the Genesis game library.", fullscreenLibrary is { IsDisposed: false });
+        }
+        if (dest == "home")
+        {
+            if (fullscreenLibrary is { IsDisposed: false } library) library.Close();
+            await OpenConsoleHomeAsync().ConfigureAwait(false);
+            return new ActionResult(consoleHome is { IsDisposed: false }, "Opened the WinXotic fullscreen Home.", consoleHome is { IsDisposed: false });
+        }
+        HudPage? page = dest switch
+        {
+            "performance" => HudPage.Quick,
+            "display" => HudPage.Quick,
+            "controller" => HudPage.Quick,
+            "streaming" => HudPage.Remote,
+            "diagnostics" => HudPage.Tools,
+            "settings" => HudPage.Settings,
+            "side_hub" => HudPage.Home,
+            _ => null
+        };
+        if (page == null) return new ActionResult(false, "I do not know that WinXotic destination.", false);
+        if (fullscreenLibrary is { IsDisposed: false } open) open.Close();
+        Show();
+        ShowAll();
+        navigateHudPage?.Invoke(page.Value);
+        bool verified = Visible && hudPage == page.Value;
+        string label = dest switch
+        {
+            "performance" => "Performance",
+            "display" => "Display and brightness",
+            "controller" => "Controller",
+            "streaming" => "Streaming",
+            "diagnostics" => "Tools and diagnostics",
+            "settings" => "Settings",
+            _ => "Side Hub"
+        };
+        return new ActionResult(verified, $"Opened {label} in the side hub.", verified);
+    }
+
+    public Task<ActionResult> LaunchGameAsync(string game, CancellationToken token)
+    {
+        string wanted = (game ?? "").Trim();
+        if (wanted.Length == 0) return Task.FromResult(new ActionResult(false, "Tell me which game to launch.", false));
+        var library = new GameLibrary();
+        var matches = library.Games().Where(g => g.Name.Contains(wanted, StringComparison.OrdinalIgnoreCase) || wanted.Contains(g.Name, StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (matches.Length == 0) return Task.FromResult(new ActionResult(false, $"I could not find '{wanted}' in the WinXotic library.", false));
+        if (matches.Length > 1)
+            return Task.FromResult(new ActionResult(false, $"More than one game matches '{wanted}': {string.Join(", ", matches.Take(4).Select(g => g.Name))}. Say the full title.", false));
+        var target = matches[0];
+        var actions = LibraryLauncher.Actions(target);
+        if (actions.Count == 0) return Task.FromResult(new ActionResult(false, $"{target.Name} has no launch action.", false));
+        try
+        {
+            var process = LibraryLauncher.Start(actions[0]);
+            bool verified = process != null && !process.HasExited;
+            return Task.FromResult(new ActionResult(verified, verified ? $"Launched {target.Name}." : $"Started {target.Name}, but the process exited immediately.", verified));
+        }
+        catch (Exception ex) { return Task.FromResult(new ActionResult(false, $"Could not launch {target.Name}: {ex.Message}", false)); }
+    }
+
+    public async Task<ActionResult> SetTdpAsync(int watts, CancellationToken token)
+    {
+        if (watts < AsusACPI.MinTotal || watts > AsusACPI.MaxTotal)
+            return new ActionResult(false, $"TDP must be between {AsusACPI.MinTotal} and {AsusACPI.MaxTotal} W on this device.", false);
+        intelligenceSnapshot = new IntelligenceSnapshot(AppConfig.GetMode("limit_total"), Modes.GetCurrent(), null, null);
+        AppConfig.SetMode("limit_total", watts);
+        Program.modeControl.SetPower();
+        await Task.Delay(300, token).ConfigureAwait(false);
+        var reading = TdpTelemetry.Read();
+        bool ok = reading.Watts == watts;
+        string source = reading.Source == TdpSource.HardwareVerified ? "hardware readback" : "configured target";
+        return new ActionResult(ok, ok ? $"TDP set to {watts} W ({source})." : $"TDP target is {watts} W, but the readback shows {reading.Watts?.ToString() ?? "unavailable"}.", reading.Source == TdpSource.HardwareVerified);
+    }
+
+    public async Task<ActionResult> SetProfileAsync(string profile, CancellationToken token)
+    {
+        int id = (profile ?? "").ToLowerInvariant() switch
+        {
+            "silent" or "battery" or "battery saver" or "quiet" => 2,
+            "balanced" or "normal" or "default" => 0,
+            "turbo" or "performance" or "max" => 1,
+            _ => -1
+        };
+        if (id < 0) return new ActionResult(false, "Use Silent, Balanced or Turbo.", false);
+        intelligenceSnapshot = new IntelligenceSnapshot(AppConfig.GetMode("limit_total"), Modes.GetCurrent(), null, null);
+        Program.modeControl.SetPerformanceMode(id);
+        await Task.Delay(1300, token).ConfigureAwait(false);
+        bool verified = Modes.GetCurrent() == id;
+        string name = id == 2 ? "Silent" : id == 1 ? "Turbo" : "Balanced";
+        return new ActionResult(verified, verified ? $"Performance profile set to {name}." : $"Requested {name}, but the active profile is {Modes.GetCurrent()}.", verified);
+    }
+
+    public async Task<ActionResult> SetBrightnessAsync(int percent, CancellationToken token)
+    {
+        if (percent is < 0 or > 100) return new ActionResult(false, "Brightness must be between 0 and 100 percent.", false);
+        var reading = LcdBrightness.Read();
+        if (reading != null)
+        {
+            intelligenceSnapshot = new IntelligenceSnapshot(null, null, reading.Percent, null);
+            var (confirmed, current) = await LcdBrightness.ChangeAsync(reading.Instance, percent, LcdBrightness.Read, LcdBrightness.Set, token).ConfigureAwait(false);
+            return new ActionResult(confirmed, confirmed ? $"Brightness set to {percent}%." : $"Brightness change was not confirmed. Current reading: {current?.Percent.ToString() ?? "unavailable"}%.", confirmed);
+        }
+        try
+        {
+            int before = ScreenBrightness.Get();
+            intelligenceSnapshot = new IntelligenceSnapshot(null, null, before, null);
+            ScreenBrightness.Set(percent);
+            await Task.Delay(250, token).ConfigureAwait(false);
+            int after = ScreenBrightness.Get();
+            bool ok = after == percent;
+            return new ActionResult(ok, ok ? $"Brightness set to {percent}%." : $"Brightness readback is {after}%.", ok);
+        }
+        catch (Exception ex) { return new ActionResult(false, "Brightness control is unavailable: " + ex.Message, false); }
+    }
+
+    public async Task<ActionResult> SetControllerModeAsync(string mode, CancellationToken token)
+    {
+        if (Program.allyControl == null) return new ActionResult(false, "Controller mode control is not available on this device.", false);
+        ControllerMode target = (mode ?? "").ToLowerInvariant() switch
+        {
+            "mouse" or "desktop" => ControllerMode.Mouse,
+            "wasd" or "keyboard" => ControllerMode.WASD,
+            "gamepad" or "controller" => ControllerMode.Gamepad,
+            "auto" => ControllerMode.Auto,
+            _ => ControllerMode.Skip
+        };
+        if (target == ControllerMode.Skip) return new ActionResult(false, "Use Auto, Gamepad, WASD or Mouse.", false);
+        intelligenceSnapshot = new IntelligenceSnapshot(null, null, null, Program.allyControl.Mode);
+        Program.allyControl.SetControllerMode(target);
+        await Task.Delay(200, token).ConfigureAwait(false);
+        bool verified = Program.allyControl.Mode == target;
+        return new ActionResult(verified, verified ? $"Controller mode set to {target}." : $"Requested {target}, but the controller reports {Program.allyControl.Mode}.", verified);
+    }
+
+    public async Task<ActionResult> ImportTrailerAsync(string game, string source, CancellationToken token)
+    {
+        if (!IntelligenceSettings.LibraryManagement)
+            return new ActionResult(false, "Intelligent library management is disabled in Intelligence settings.", false);
+        var library = new GameLibrary();
+        var progress = new Progress<string>(message => IntelligenceState.Shared.SetStatus(message));
+        string src = (source ?? "auto").ToLowerInvariant();
+        if (game == "*")
+        {
+            var report = await TrailerImporter.CompleteLibraryAsync(library, _ => Task.FromResult(true),
+                new Progress<TrailerBatchProgress>(p => IntelligenceState.Shared.SetStatus($"Trailers: {p.Processed}/{p.Total} · {p.GameName}")), token).ConfigureAwait(false);
+            return new ActionResult(report.Failed == 0, $"Trailer library pass finished. Total {report.Total}; existing {report.Existing}; recovered {report.Recovered}; Steam {report.Steam}; YouTube {report.YouTube}; missing {report.Missing}; ambiguous {report.Ambiguous}; failed {report.Failed}; no source {report.NoSource}.", report.Failed == 0);
+        }
+        string wanted = (game ?? "").Trim();
+        var matches = library.Games().Where(g => g.Name.Contains(wanted, StringComparison.OrdinalIgnoreCase) || wanted.Contains(g.Name, StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (matches.Length == 0) return new ActionResult(false, $"I could not find '{wanted}' in the WinXotic library.", false);
+        if (matches.Length > 1) return new ActionResult(false, $"More than one game matches '{wanted}': {string.Join(", ", matches.Take(4).Select(g => g.Name))}. Say the full title.", false);
+        var target = matches[0];
+        TrailerImportResult result = src switch
+        {
+            "steam" => await TrailerImporter.ImportSteamAsync(library, target, false, progress, token).ConfigureAwait(false),
+            "youtube" => await TrailerImporter.ImportYouTubeAsync(library, target, false, _ => Task.FromResult(true), progress, token).ConfigureAwait(false),
+            _ => await TrailerImporter.ImportAutoAsync(library, target, _ => Task.FromResult(true), false, progress, token).ConfigureAwait(false)
+        };
+        bool verified = result.Success;
+        return new ActionResult(verified, result.Message, verified, result.Outcome.ToString());
+    }
+
+    public async Task<ActionResult> RunDiagnosticsAsync(string topic, CancellationToken token)
+    {
+        await Task.Yield();
+        var tdp = TdpTelemetry.Read();
+        var battery = OptimizationPlanner.Battery();
+        string tdpText = tdp.Available ? $"{tdp.Watts} W ({tdp.Source})" : "unavailable";
+        var findings = new List<string>
+        {
+            $"Measured TDP: {tdpText}. Battery: {battery.Percent}% ({battery.Source}, {battery.CapacityWh:0.#} Wh). Profile: {Modes.GetCurrent()}. Controller: {Program.allyControl?.Mode.ToString() ?? "unavailable"}."
+        };
+        try
+        {
+            if (File.Exists(Logger.logFile))
+            {
+                var lines = File.ReadAllLines(Logger.logFile).TakeLast(400).ToArray();
+                var errors = lines.Where(l => l.Contains("error", StringComparison.OrdinalIgnoreCase) || l.Contains("failed", StringComparison.OrdinalIgnoreCase) || l.Contains("exception", StringComparison.OrdinalIgnoreCase) || l.Contains("unavailable", StringComparison.OrdinalIgnoreCase)).TakeLast(5).ToArray();
+                findings.Add(errors.Length == 0 ? "Recent WinXotic log has no error or failure lines." : "Recent log findings: " + string.Join(" | ", errors.Select(l => l.Length > 160 ? l[..160] : l)));
+            }
+            else findings.Add("WinXotic log file is not present yet.");
+        }
+        catch (Exception ex) { findings.Add("Log read failed: " + ex.GetType().Name); }
+        string lower = (topic ?? "").ToLowerInvariant();
+        string advice = lower.Contains("stutter") || lower.Contains("fps") || lower.Contains("lag")
+            ? "Possible causes: power limit too low, refresh rate or frame limit mismatch, thermal throttling, or a heavy graphics preset. Try a higher TDP profile, a lower graphics preset, or a 40/60 FPS limit. I did not change anything."
+            : lower.Contains("battery") ? "Battery drain depends on total system power, not TDP alone. Lower brightness, use Silent, and cap FPS. I did not change anything."
+            : lower.Contains("controller") ? "Check the controller mode in Controller. If it is Mouse or WASD, switch to Gamepad or Auto. I did not change anything."
+            : lower.Contains("trailer") ? "Check Trailer settings and the trailer queue. A missing FFmpeg or yt-dlp tool or no network can stop an import. I did not change anything."
+            : lower.Contains("stream") ? "Check the Streaming page, network quality and the console connection. I did not change anything."
+            : "Tell me the exact symptom for a narrower check. I did not change anything.";
+        return new ActionResult(true, string.Join(" ", findings) + " " + advice, false, "diagnostics");
+    }
+
+    public async Task<ActionResult> ApplyOptimizationAsync(OptimizationPlan plan, CancellationToken token)
+    {
+        intelligenceSnapshot = new IntelligenceSnapshot(AppConfig.GetMode("limit_total"), Modes.GetCurrent(), null, null);
+        var steps = new List<string>();
+        if (plan.ProfileMode is int profile)
+        {
+            Program.modeControl.SetPerformanceMode(profile);
+            await Task.Delay(1200, token).ConfigureAwait(false);
+            steps.Add($"profile {(profile == 2 ? "Silent" : profile == 1 ? "Turbo" : "Balanced")} active={Modes.GetCurrent() == profile}");
+        }
+        if (plan.RecommendedTdpWatts > 0)
+        {
+            AppConfig.SetMode("limit_total", plan.RecommendedTdpWatts);
+            Program.modeControl.SetPower();
+            await Task.Delay(300, token).ConfigureAwait(false);
+            var reading = TdpTelemetry.Read();
+            steps.Add($"TDP target {plan.RecommendedTdpWatts} W, readback {reading.Watts?.ToString() ?? "unavailable"} W ({reading.Source})");
+        }
+        ActionResult launch = new(true, "No game launch was requested.", false);
+        if (!string.IsNullOrWhiteSpace(plan.Game) && plan.Game != "this game")
+            launch = await LaunchGameAsync(plan.Game, token).ConfigureAwait(false);
+        steps.Add(launch.Message);
+        string measured = TelemetrySummary();
+        string message = $"Applied plan for {plan.Game}: {string.Join("; ", steps)}. {measured} FPS and frame time were not measured because PresentMon and a running benchmark are not available in this build. Use Undo to restore the previous settings.";
+        return new ActionResult(launch.Success, message, launch.Verified, "optimization");
+    }
+
+    public async Task<ActionResult> UndoAsync(CancellationToken token)
+    {
+        var snapshot = intelligenceSnapshot;
+        if (snapshot == null) return new ActionResult(false, "There is no saved configuration to restore.", false);
+        intelligenceSnapshot = null;
+        var steps = new List<string>();
+        if (snapshot.Profile is int profile)
+        {
+            Program.modeControl.SetPerformanceMode(profile);
+            await Task.Delay(1200, token).ConfigureAwait(false);
+            steps.Add($"profile {Modes.GetCurrent()}");
+        }
+        if (snapshot.Tdp is int tdp)
+        {
+            AppConfig.SetMode("limit_total", tdp);
+            Program.modeControl.SetPower();
+            await Task.Delay(250, token).ConfigureAwait(false);
+            steps.Add($"TDP target {tdp} W");
+        }
+        if (snapshot.Brightness is int brightness)
+        {
+            var result = await SetBrightnessAsync(brightness, token).ConfigureAwait(false);
+            steps.Add(result.Message);
+        }
+        if (snapshot.Controller is ControllerMode controller && Program.allyControl != null)
+        {
+            Program.allyControl.SetControllerMode(controller);
+            await Task.Delay(150, token).ConfigureAwait(false);
+            steps.Add($"controller {Program.allyControl.Mode}");
+        }
+        return new ActionResult(steps.Count > 0, steps.Count > 0 ? "Restored previous settings: " + string.Join("; ", steps) + "." : "The saved snapshot had no settings to restore.", steps.Count > 0);
+    }
+}

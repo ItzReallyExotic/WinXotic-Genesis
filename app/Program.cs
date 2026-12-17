@@ -332,9 +332,28 @@ namespace GHelper
             {
                 Application.Idle += OpenConsoleAtStartup;
             }
+            if (action == "hud")
+            {
+                Application.Idle += OpenHudAtStartup;
+            }
             Application.Run();
         }
 
+
+        private static void OpenHudAtStartup(object? sender, EventArgs e)
+        {
+            Application.Idle -= OpenHudAtStartup;
+            try
+            {
+                var screen = Screen.PrimaryScreen ?? Screen.FromControl(settingsForm);
+                settingsForm.DockHud(screen);
+                settingsForm.PrepareHudShow(false);
+                settingsForm.Show();
+                settingsForm.ShowAll();
+                Logger.WriteLine("HUD startup: side hub shown");
+            }
+            catch (Exception ex) { Logger.WriteLine("HUD startup: " + ex.Message); }
+        }
 
         private static void OpenConsoleAtStartup(object? sender, EventArgs e)
         {

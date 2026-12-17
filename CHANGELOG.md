@@ -1,5 +1,18 @@
 # Changelog
 
+## WinXotic Genesis v1.1.0 — 2026-12-17 (release candidate, not published)
+
+Adds **WinXotic Intelligence** as a native component of WinXotic Genesis. The public v1.0.1 release is unchanged and remains stable until validation and release authorization are complete.
+
+- **Atomic Core:** exact supplied SVG saved at `app/Intelligence/Assets/atomic-core.svg`; native WPF `AtomicCoreControl` reproduces the geometry, gradients, six nodes and nucleus. Placed above primary navigation in the Side Hub, WinXotic Fullscreen Home and Genesis Fullscreen rail. All instances share one `IntelligenceState`.
+- **Audio-reactive animation:** microphone PCM and synthesized speech playback PCM are analyzed with RMS, peak, VAD, noise-floor tracking, three-band Goertzel energy and attack/release smoothing. Speaking animation follows the actual `WaveOutEvent` playback position; cancellation stops it immediately. Measured playback-clock sync error: average 9.4 ms, maximum 10.0 ms; animation response to an audio step: 27 ms; cancellation: 37 ms.
+- **Offline model:** Qwen3-4B-Instruct-2507 Q4_K_M GGUF (2,497,281,120 bytes, SHA-256 `3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597`) through LLamaSharp 0.30.0. Backend `auto` uses Vulkan when available and falls back to CPU. Measured: Vulkan load 1.8 s, replies 0.55 s / 1.04 s, working set 452 MB; CPU load 1.7 s, replies 1.12 s / 2.71 s, working set 2,807 MB. Lazy load, cancellation, suspend and unload verified.
+- **Offline voice:** Windows SAPI synthesis and recognition through `System.Speech`; push-to-talk, stop, mute, voice/text switching and shared history. Synthesized playback verified; offline recognition returned text at 0.74 confidence.
+- **Native actions and knowledge:** deterministic `IntentRouter` (232/232 cases, 100%), typed action registry, approval flow, undo snapshots, learned profiles, diagnostics, optimization planner and versioned application knowledge. No unrestricted shell, admin or filesystem access. Atmosphere commands return "not installed" until the Atmosphere Engine exists.
+- **Interfaces:** compact Intelligence window for Side Hub, fullscreen-native window for WinXotic Fullscreen Home, and native Genesis overlay. Settings include enable/disable, voice, spoken responses, continuous conversation, adaptive performance, library management, diagnostics, suspend while gaming, reduced motion, animation intensity, speech volume/rate, voice, backend, model load/unload, history and learned-profile clearing.
+- **Installer:** publish payload includes the model, Atomic Core SVG, notices, LLamaSharp CPU/Vulkan native runtimes and SAPI dependencies. `WinXotic-Genesis.iss` verifies the model, SVG and notices after install. Payload is 2.7 GB; the compressed installer exceeds GitHub's 2 GiB per-asset limit, so a compliant single-download distribution strategy is still required before publishing.
+- **Validation:** managed build 0 warnings/0 errors; `tests/IntelligenceSystem` passed router 232/232, audio analyzer, TTS/STT, microphone capture, service 17/17, animation, and LLM CPU/Vulkan tests. Visual checks captured Side Hub, Genesis, WinXotic Fullscreen Home, fullscreen Intelligence, approval/cancel, listening and settings. Not yet validated: clean Windows install, real Cyberpunk optimization, PresentMon FPS measurement, game configuration adapters, physical touch/controller regression, synchronized audio/video evidence, and real spoken microphone commands.
+
 ## WinXotic Genesis v1.0.1 — 2026-12-17
 
 Targeted functional repair of the Genesis trailer system and menu routing on top of v1.0.0. All RC6/Genesis functionality, settings, library and media are preserved.

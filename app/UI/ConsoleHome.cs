@@ -74,6 +74,10 @@ internal sealed partial class ConsoleHome : Form, IHomeNavigation, IFullscreenHa
         ShowInTaskbar=false;
         ClientSize=new Size(1672,941);
         KeyPreview=true;
+        var atomicCore=new GHelper.Intelligence.AtomicCoreHost { TabIndex=0, AccessibleName="WinXotic Intelligence" };
+        atomicCore.Activated += () => { if(GHelper.Intelligence.IntelligenceService.Shared.Host is GHelper.SettingsForm host) host.OpenIntelligence(); else GHelper.Intelligence.IntelligenceWindow.ShowFor(this,false); };
+        design.Add(atomicCore,new Rectangle(19,54,186,56));
+        Controls.Add(atomicCore);
         var shortcuts=rail.Take(10).ToArray();
         if(shortcuts.Length!=0)
         {

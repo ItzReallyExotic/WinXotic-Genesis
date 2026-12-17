@@ -260,6 +260,22 @@ Recursive discovery tests use the .NET SDK and an inert file with an .exe suffix
 
 The linked .NET 10 Windows test harness uses the existing FFmpeg and FFprobe executables on PATH. The optional `--player` checks use the registered Windows Media Player ActiveX control on an interactive Windows desktop. No YouTube tool, provider login or network access is used by the harness.
 
+## WinXotic Intelligence (v1.1.0)
+
+| Component | Version / artifact | Source | Licence |
+|---|---|---|---|
+| Qwen3-4B-Instruct-2507 Q4_K_M GGUF | 2,497,281,120 bytes; SHA-256 `3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597` | https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF | Apache-2.0 |
+| LLamaSharp | 0.30.0 | https://github.com/SciSharp/LLamaSharp | MIT |
+| LLamaSharp.Backend.Cpu | 0.30.0 | NuGet | MIT |
+| LLamaSharp.Backend.Vulkan | 0.30.0 | NuGet | MIT |
+| llama.cpp native libraries | bundled with LLamaSharp 0.30.0 | https://github.com/ggml-org/llama.cpp | MIT |
+| NAudio | 2.4.0 | https://github.com/naudio/NAudio | MIT |
+| NAudio.Wasapi | 2.4.0 | NuGet | MIT |
+| System.Speech (Windows SAPI) | 11.0.1 | Microsoft | Windows / .NET package terms |
+| FftSharp | 2.2.0 | https://github.com/swharden/FftSharp | MIT |
+
+The model and native runtimes are included in the publish payload under `Intelligence/Assets/` and `runtimes/`. Third-party notices are in `app/Intelligence/Assets/THIRD_PARTY_NOTICES.md`. Offline speech recognition and synthesis use the Windows SAPI engines and voices installed with Windows; no whisper.cpp binary or model is bundled in this build.
+
 ## Build and runtime requirements
 
 | Dependency | Version used | Source | Licence |

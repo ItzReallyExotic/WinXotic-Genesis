@@ -147,8 +147,12 @@ namespace GHelper
             libraryLink.Height = HudPixels(37);
             libraryLink.Click += (_, _) => OpenFullscreenLibrary();
             toolTip.SetToolTip(libraryLink, "Return to library");
+            var atomicCore = new GHelper.Intelligence.AtomicCoreHost { Dock = DockStyle.Top, Height = HudPixels(46), AccessibleName = "WinXotic Intelligence" };
+            atomicCore.Activated += () => OpenIntelligence();
+            toolTip.SetToolTip(atomicCore, "WinXotic Intelligence");
             rail.Controls.Add(railLinks);
             rail.Controls.Add(crown);
+            rail.Controls.Add(atomicCore);
 
             var main = new Panel
             {

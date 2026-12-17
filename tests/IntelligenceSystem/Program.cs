@@ -1,0 +1,17 @@
+using GHelper.Intelligence;
+
+string mode = args.Length > 0 ? args[0] : "all";
+if (mode is "router" or "all")
+{
+    var r = RouterTests.Run();
+    Console.WriteLine($"ROUTER {r.Passed}/{r.Total} = {100.0 * r.Passed / r.Total:0.0}%");
+    foreach (var f in r.Failures) Console.WriteLine("FAIL " + f);
+}
+if (mode is "analyzer" or "all") AudioTests.RunAnalyzer();
+if (mode is "tts" or "all") AudioTests.RunTts();
+if (mode is "mic" or "all") AudioTests.RunMicrophone();
+if (mode is "llm" or "all") LlmTests.Run();
+if (mode is "llm-vulkan") { IntelligenceSettings.Backend = "vulkan"; try { LlmTests.Run(); } finally { IntelligenceSettings.Backend = "cpu"; } }
+if (mode is "service" or "all") ServiceTests.Run();
+if (mode is "anim" or "all") AnimationTests.Run();
+if (mode is "probe") PlaybackProbe.Run();

@@ -3,10 +3,21 @@
 ## Current product
 
 - Product: **WinXotic Genesis**
-- Version: **1.0.1**
+- Version: **1.1.0 (release candidate; public v1.0.1 remains stable)**
 - Public repository: `https://github.com/ItzReallyExotic/WinXotic-Genesis`
 - Baseline: WinXotic RC6 (`v3.1.1-rc.6`, initial branch commit `45b8bb3`) on top of the fullscreen-native RC6 baseline. The original WinXotic repository and its release history are unchanged.
 - License: GPL-3.0 (existing `LICENSE` / `NOTICE.md` from the WinXotic codebase).
+
+## WinXotic Intelligence (v1.1.0)
+
+- Source: `app/Intelligence/` (state, analyzer, settings, knowledge, Atomic Core control/host, audio/TTS, LLM, contracts, planner, router, service, panel, window), `app/Settings.Intelligence.cs`, and hub entry points in `app/Settings.Hud.cs`, `app/UI/ConsoleHome.cs`, `app/Fullscreen/GenesisFullscreenView*.cs`.
+- Assets: `app/Intelligence/Assets/atomic-core.svg`, `Qwen3-4B-Instruct-2507-Q4_K_M.gguf`, `THIRD_PARTY_NOTICES.md`.
+- Tests: `tests/IntelligenceSystem` (router, analyzer, TTS/STT, microphone, service, animation, LLM CPU/Vulkan). Run `dotnet tests/IntelligenceSystem/bin/x64/Release/net10.0-windows10.0.19041.0/IntelligenceSystem.dll all`.
+- Build: `dotnet build app/GHelper.csproj --no-restore -c Release -p:Platform=x64`.
+- Publish: `dotnet publish app/GHelper.csproj -c Release -r win-x64 --self-contained true -p:Platform=x64 --output dist/publish`.
+- Installer: `ISCC.exe /DPayload=<dist/publish> /DOutput=<dist/release> installer/WinXotic-Genesis.iss`. Payload 2.7 GB; GitHub 2 GiB per-asset limit blocks publishing the single installer.
+- Open gates: clean Windows install, real Cyberpunk optimization/PresentMon measurement, game configuration adapters, physical touch/controller regression, real spoken microphone commands, synchronized audio/video evidence, release authorization.
+- Rollback: checkpoint `5a560eb`; rollback package at `../Unified-Genesis-Rollback-v1.0.1`.
 
 ## Source map
 

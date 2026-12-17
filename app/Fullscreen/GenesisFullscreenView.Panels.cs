@@ -16,6 +16,7 @@ namespace GHelper.Library;
 internal partial class GenesisFullscreenView
 {
     private WC.Border? panelOverlay;
+    private WC.Border? intelligenceOverlay;
     private WC.Border? panelFrame;
     private WC.StackPanel? panelHeader;
     private WC.StackPanel? panelBody;
@@ -141,6 +142,25 @@ internal partial class GenesisFullscreenView
             if (FirstFocusable(WM.VisualTreeHelper.GetChild(root, i)) is { } found) return found;
         return null;
     }
+
+    internal void OpenIntelligencePanel()
+    {
+        if (closed || Stage == null) return;
+        if (intelligenceOverlay != null) { intelligenceOverlay.Visibility = W.Visibility.Visible; return; }
+        var panel = new GHelper.Intelligence.IntelligencePanel(false);
+        var overlay = new WC.Border { Width = 1672, Height = 941, Background = ColorOf("#F7080D19"), Child = panel };
+        WC.Canvas.SetLeft(overlay, 0); WC.Canvas.SetTop(overlay, 0);
+        Stage.Children.Add(overlay); WC.Panel.SetZIndex(overlay, 130);
+        intelligenceOverlay = overlay;
+        panel.CloseRequested += () =>
+        {
+            if (intelligenceOverlay == overlay) { Stage.Children.Remove(overlay); intelligenceOverlay = null; }
+            _ = Dispatcher.InvokeAsync(() => { if (!closed) FocusFirst(); }, WTh.DispatcherPriority.Input);
+        };
+        _ = Dispatcher.InvokeAsync(() => panel.Focus(), WTh.DispatcherPriority.Input);
+    }
+
+    internal void OpenTrailerActionsFromHost() => OpenTrailerActionsPanel();
 
     private void CloseNativePanel()
     {

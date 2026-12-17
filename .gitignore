@@ -374,3 +374,6 @@ app/*.lscache
 /native/build/
 /native/phase1-build/
 /third_party/ADLX/
+
+# WinXotic Intelligence model artifact (bundled in installer payload, not source control)
+app/Intelligence/Assets/*.gguf

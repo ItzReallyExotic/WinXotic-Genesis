@@ -1,0 +1,29 @@
+namespace GHelper.Intelligence;
+
+public static class IntelligenceSettings
+{
+    public static bool Enabled { get => AppConfig.IsNotFalse("intelligence_enabled"); set => AppConfig.Set("intelligence_enabled", value ? 1 : 0); }
+    public static bool VoiceCommands { get => AppConfig.IsNotFalse("intelligence_voice_commands"); set => AppConfig.Set("intelligence_voice_commands", value ? 1 : 0); }
+    public static bool SpokenResponses { get => AppConfig.IsNotFalse("intelligence_spoken_responses"); set => AppConfig.Set("intelligence_spoken_responses", value ? 1 : 0); }
+    public static bool ContinuousConversation { get => AppConfig.Is("intelligence_continuous_conversation"); set => AppConfig.Set("intelligence_continuous_conversation", value ? 1 : 0); }
+    public static bool AdaptivePerformance { get => AppConfig.IsNotFalse("intelligence_adaptive_performance"); set => AppConfig.Set("intelligence_adaptive_performance", value ? 1 : 0); }
+    public static bool LibraryManagement { get => AppConfig.IsNotFalse("intelligence_library_management"); set => AppConfig.Set("intelligence_library_management", value ? 1 : 0); }
+    public static bool AutomaticDiagnostics { get => AppConfig.IsNotFalse("intelligence_automatic_diagnostics"); set => AppConfig.Set("intelligence_automatic_diagnostics", value ? 1 : 0); }
+    public static bool SuspendDuringGame { get => AppConfig.IsNotFalse("intelligence_suspend_during_game"); set => AppConfig.Set("intelligence_suspend_during_game", value ? 1 : 0); }
+    public static bool ReducedMotion { get => AppConfig.Is("intelligence_reduced_motion"); set => AppConfig.Set("intelligence_reduced_motion", value ? 1 : 0); }
+    public static int MaxTokens { get => Math.Clamp(AppConfig.Get("intelligence_max_tokens", 256), 32, 1024); set => AppConfig.Set("intelligence_max_tokens", Math.Clamp(value, 32, 1024)); }
+    public static int ContextSize { get => Math.Clamp(AppConfig.Get("intelligence_context_size", 2048), 512, 8192); set => AppConfig.Set("intelligence_context_size", Math.Clamp(value, 512, 8192)); }
+    public static int AnimationIntensityPercent { get => Math.Clamp(AppConfig.Get("intelligence_animation_intensity", 100), 20, 150); set => AppConfig.Set("intelligence_animation_intensity", Math.Clamp(value, 20, 150)); }
+    public static int SpeechVolume { get => Math.Clamp(AppConfig.Get("intelligence_speech_volume", 100), 0, 100); set => AppConfig.Set("intelligence_speech_volume", Math.Clamp(value, 0, 100)); }
+    public static int SpeechRate { get => Math.Clamp(AppConfig.Get("intelligence_speech_rate", 0), -5, 5); set => AppConfig.Set("intelligence_speech_rate", Math.Clamp(value, -5, 5)); }
+    public static string VoiceName { get => AppConfig.GetString("intelligence_voice_name", ""); set => AppConfig.Set("intelligence_voice_name", value ?? ""); }
+    public static int MicrophoneDevice { get => AppConfig.Get("intelligence_microphone_device", -1); set => AppConfig.Set("intelligence_microphone_device", value); }
+    public static int OutputDevice { get => AppConfig.Get("intelligence_output_device", -1); set => AppConfig.Set("intelligence_output_device", value); }
+    public static int AutoUnloadSeconds { get => Math.Clamp(AppConfig.Get("intelligence_auto_unload_seconds", 180), 30, 3600); set => AppConfig.Set("intelligence_auto_unload_seconds", Math.Clamp(value, 30, 3600)); }
+    public static string Backend { get => AppConfig.GetString("intelligence_backend", "auto"); set => AppConfig.Set("intelligence_backend", value ?? "auto"); }
+
+    public static void ApplyToState()
+    {
+        IntelligenceState.Shared.Configure(Enabled, AnimationIntensityPercent / 100.0, ReducedMotion);
+    }
+}

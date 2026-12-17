@@ -21,6 +21,9 @@ internal sealed class GenesisFullscreenForm : Form
     internal string? InitialGamePath { get; set; }
     internal bool LaunchInitialGame { get; set; }
     internal bool WantsCosmicLive => false;
+    internal string? SelectedGameName => view?.Current?.Name;
+    internal void OpenIntelligence() => view?.OpenIntelligencePanel();
+    internal void OpenTrailerActions() => view?.OpenTrailerActionsFromHost();
 
     internal GenesisFullscreenForm(GameLibrary library, Rectangle bounds, Func<int, IDisposable?> applyProfile,
         Action returnToHud, bool showStartup = false, CosmicLive? ambient = null, LibraryMediaQueue? backgroundMedia = null)

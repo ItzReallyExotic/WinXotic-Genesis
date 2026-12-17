@@ -4,7 +4,7 @@
 
 # WinXotic Genesis
 
-**Version 1.0.1** · Windows handheld gaming shell for ASUS ROG Ally and compatible x64 Windows devices.
+**Version 1.1.0 (release candidate; public v1.0.1 remains stable)** · Windows handheld gaming shell for ASUS ROG Ally and compatible x64 Windows devices.
 
 WinXotic Genesis combines the proven WinXotic RC6 backend with the fullscreen Genesis interface. It is an independent product built on the GPL-3.0 WinXotic/G-Helper foundation. Existing `%APPDATA%\GHelper` settings and `%LOCALAPPDATA%\WinXotic` data remain compatible.
 
@@ -33,6 +33,25 @@ The installer and binaries are **unsigned**. Windows SmartScreen can show a warn
 5. If a previous WinXotic installation exists, the installer backs up `config.json` to `%APPDATA%\GHelper\config.pre-genesis-<timestamp>.json`, installs Genesis in its own folder, and removes the previous WinXotic program installation without touching user settings or media data.
 
 ## What is included
+
+## WinXotic Intelligence (v1.1.0)
+
+WinXotic Intelligence is a native, self-contained assistant built into WinXotic Genesis. It does not require Ollama, LM Studio, Python, Docker, API keys, accounts or internet access for core offline use.
+
+- **Atomic Core:** the approved SVG is at `app/Intelligence/Assets/atomic-core.svg` and is rendered by the native WPF `AtomicCoreControl`. It sits above primary navigation in the Side Hub, WinXotic Fullscreen Home and Genesis Fullscreen. Every visible instance shares one state.
+- **Audio-reactive animation:** the icon reacts to real microphone PCM while listening and to the actual synthesized speech playback clock while speaking. It returns to idle on silence, stops immediately on cancellation, and supports reduced motion and disabled states.
+- **Local model:** Qwen3-4B-Instruct-2507 Q4_K_M GGUF through LLamaSharp 0.30.0. The default `auto` backend uses Vulkan when available and falls back to CPU. The model loads only on demand and unloads when idle.
+- **Offline voice:** Windows SAPI speech synthesis and recognition. Push-to-talk, stop, mute, spoken responses and text/voice switching share one conversation history.
+- **Native actions:** navigation, game launch, TDP, profiles, brightness, controller mode, trailer import, diagnostics, optimization planning with approval, undo, learned profiles and Atmosphere hooks. Actions use typed host interfaces; there is no unrestricted shell, admin or filesystem access.
+- **Interfaces:** compact Intelligence panel in the Side Hub, fullscreen-native Intelligence in WinXotic Fullscreen Home, and a native Genesis overlay. Closing Intelligence returns to the previous interface.
+- **Privacy:** conversation history and learned profiles stay in `%LOCALAPPDATA%WinXoticIntelligence`. No cloud fallback or background microphone monitoring is enabled by default.
+
+### Intelligence validation status
+
+Validated on this device: managed build 0 warnings/0 errors; 232/232 intent-router cases; audio analyzer; synthesized speech playback and cancellation; offline recognition; microphone capture; service actions 17/17; animation state/audio response; Qwen CPU and Vulkan inference; visual checks of Side Hub, Genesis, WinXotic Fullscreen Home, fullscreen Intelligence, approval/cancel, listening and settings.
+
+Still open before release: clean Windows installation, real Cyberpunk 2077 optimization and PresentMon FPS measurement, game configuration adapters, physical touch/controller regression, real spoken microphone commands, synchronized audio/video evidence, and a compliant single-download distribution for the 2.7 GB payload (the compressed installer exceeds GitHub's 2 GiB per-asset limit). The public v1.0.1 release is not replaced until these gates pass and release is authorized.
+
 
 ### Fullscreen Home and feature pages
 

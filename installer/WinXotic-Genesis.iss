@@ -135,6 +135,21 @@ begin
     Log('WinXotic Genesis: settings backup created at ' + Target);
 end;
 
+procedure VerifyIntelligencePayload;
+var
+  Model, Svg, Notices: String;
+begin
+  Model := ExpandConstant('{app}IntelligenceAssetsQwen3-4B-Instruct-2507-Q4_K_M.gguf');
+  Svg := ExpandConstant('{app}IntelligenceAssetsatomic-core.svg');
+  Notices := ExpandConstant('{app}IntelligenceAssetsTHIRD_PARTY_NOTICES.md');
+  if not FileExists(Model) then
+    RaiseException('WinXotic Intelligence model is missing from the installer payload.');
+  if not FileExists(Svg) then
+    RaiseException('Atomic Core asset is missing from the installer payload.');
+  if not FileExists(Notices) then
+    RaiseException('Third-party notices are missing from the installer payload.');
+end;
+
 procedure RunHelper(const Parameters: String);
 var
   ResultCode: Integer;
@@ -152,6 +167,8 @@ begin
     Exit;
   end;
   if CurStep <> ssPostInstall then Exit;
+
+  VerifyIntelligencePayload;
 
   if WizardIsTaskSelected('startup') then
   begin
