@@ -112,7 +112,7 @@ internal sealed partial class LibraryTrailer
         source.SelectedIndex = AppConfig.Is("cosmic_trailer_authorized_first") ? 1 : 0;
         Row("Trailer source priority", source);
         apply.Add(() => AppConfig.Set("cosmic_trailer_authorized_first", source.SelectedIndex));
-        Number("Trailer storage limit (MB)", "cosmic_trailer_storage_mb", 512, 102400, 4096);
+        Number("Trailer storage limit (MB)", "cosmic_trailer_storage_mb", 512, 102400, 65536);
         var folder = new RButton { AutoSize = true, Text = "Choose folder" };
         string location = AppConfig.GetString("cosmic_trailer_storage", "");
         folder.Click += (_, _) =>

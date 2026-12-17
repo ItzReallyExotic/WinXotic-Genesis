@@ -768,6 +768,11 @@ internal partial class GenesisFullscreenView
 
     private void BindShelfCard(ShelfSource source)
     {
+        source.Card.ContextMenu = CreateTrailerContextMenu();
+        source.Card.PreviewMouseRightButtonDown += (_, _) =>
+        {
+            if (source.Offset != 0) shelfStep?.Invoke(source.Offset);
+        };
         source.Card.Unloaded += (_, _) =>
         {
             if (shelfPlayers.TryGetValue(source.Game.Path, out var player) && ReferenceEquals(player.Parent, source.Art))
@@ -1127,6 +1132,14 @@ internal partial class GenesisFullscreenView
     private void OnPreviewKeyDown(object sender, WIn.KeyEventArgs e)
     {
         if (closed) return;
+        if (panelOpen && e.Key == WIn.Key.Escape)
+        {
+            DismissPanel();
+            e.Handled = true;
+            return;
+        }
+        if (panelOpen && WIn.Keyboard.FocusedElement is WC.TextBox or WC.Slider)
+            return;
         if (e.Key == WIn.Key.Escape)
         {
             if (WIn.Keyboard.FocusedElement == searchBox && !string.IsNullOrEmpty(searchBox?.Text))

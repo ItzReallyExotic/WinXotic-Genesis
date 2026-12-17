@@ -1,5 +1,9 @@
 # WinXotic dependencies
 
+## 2026-12-17 - WinXotic Genesis v1.0.1
+
+No new managed NuGet package or paid service was added. Runtime media tools verified on the Ally X: FFmpeg/FFprobe 9.1, yt-dlp 2026.12.06 and Deno 2.9.9 under `%LOCALAPPDATA%\WinXotic\MediaTools` (official sources, verified downloads, rollback retained). Playnite's `LiteDB.dll` (4.1.4) is loaded by reflection at runtime from an installed Playnite copy to read `library/games.db`; it is not redistributed. Trailer storage default raised to 64 GB. All packages remain unsigned.
+
 ## 2026-12-17 - WinXotic Genesis v1.0.0
 
 No new runtime package or paid service was added. The release uses the existing .NET 10 self-contained Windows x64 publish, WPF/WinForms, Microsoft.Win32.TaskScheduler, HidSharpCore, NAudio, FftSharp, NvAPIWrapper and the unchanged `ExoticAdlxBridge.dll` native bridge. Inno Setup 6 compiles the installer. yt-dlp, FFmpeg/FFprobe and optional Chiaki-ng remain runtime-managed components with their own licenses. All packages are unsigned.

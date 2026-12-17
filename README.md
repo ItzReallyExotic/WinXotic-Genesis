@@ -4,7 +4,7 @@
 
 # WinXotic Genesis
 
-**Version 1.0.0** · Windows handheld gaming shell for ASUS ROG Ally and compatible x64 Windows devices.
+**Version 1.0.1** · Windows handheld gaming shell for ASUS ROG Ally and compatible x64 Windows devices.
 
 WinXotic Genesis combines the proven WinXotic RC6 backend with the fullscreen Genesis interface. It is an independent product built on the GPL-3.0 WinXotic/G-Helper foundation. Existing `%APPDATA%\GHelper` settings and `%LOCALAPPDATA%\WinXotic` data remain compatible.
 
@@ -12,8 +12,8 @@ WinXotic Genesis combines the proven WinXotic RC6 backend with the fullscreen Ge
 
 Latest release: **https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/latest**
 
-- `WinXotic-Genesis-Setup-v1.0.0.exe` — per-user Windows x64 installer wizard (recommended).
-- `WinXotic-Genesis-Portable-v1.0.0.zip` — portable x64 package. Extract it anywhere and run `WinXoticGenesis.exe`.
+- `WinXotic-Genesis-Setup-v1.0.1.exe` — per-user Windows x64 installer wizard (recommended).
+- `WinXotic-Genesis-Portable-v1.0.1.zip` — portable x64 package. Extract it anywhere and run `WinXoticGenesis.exe`.
 - `SHA256SUMS.txt` — SHA-256 hashes for both packages.
 
 The installer and binaries are **unsigned**. Windows SmartScreen can show a warning; verify the SHA-256 checksum before you run a package. No paid signing service is used.
@@ -48,7 +48,23 @@ Scan Steam, Epic, GOG, Xbox/Game Pass, emulators, ROM folders and custom shortcu
 
 ### Simultaneous live game-cover trailers
 
-Visible game covers in the fullscreen shelf play muted preview trailers at the same time. The selected game plays its main trailer with audio. Offscreen players suspend, and artwork is the fallback when a trailer is missing. Existing yt-dlp and FFmpeg/FFprobe discovery, update and trailer cache behavior is unchanged.
+Visible game covers in the fullscreen shelf play muted preview trailers at the same time. The selected game plays its main trailer with audio. Offscreen players suspend, and artwork is the fallback when a trailer is missing. The trailer pipeline uses yt-dlp, FFmpeg/FFprobe and the Deno JavaScript runtime, with verified official-source updates and rollback.
+
+### One-click trailer management
+
+Select a game in Genesis and use **Trailer actions** (left rail, the game context menu or Game options). Every action stays inside the futuristic Genesis interface:
+
+- **Import YouTube Trailer** — builds the search, ranks candidates deterministically by title, platform, release year and publisher, rejects unrelated or misleading results, downloads the real media, merges/converts to MP4, validates with FFprobe, generates a microtrailer, stores it locally and refreshes playback. No URL, ID or search terms are required. If matching is genuinely ambiguous, Genesis shows the ranked candidates for one-tap selection. A URL or embedded player is never treated as a finished import.
+- **Import Steam Trailer** — resolves the Steam App ID (including confidently matched non-Steam entries), supports current HLS/DASH/MP4 delivery, downloads, validates, generates a microtrailer and associates it. If no Steam trailer exists, Genesis offers YouTube import.
+- **Import Local Trailer** — attaches a video you already own.
+- **Find Trailer Automatically** — tries Steam first, then YouTube.
+- **Preview Trailer**, **Replace Trailer** and **Remove Trailer** — one click each; the previous trailer is kept for undo when possible.
+
+Manual search, URL entry and advanced settings remain available as optional fallbacks in Game options. YouTube downloads require your confirmation that you have permission from the platform and rights holder.
+
+### Playnite trailer recovery and library completion
+
+Trailer settings → **Recover Playnite trailers** scans local, portable and removable/SD Playnite installations (including `%LOCALAPPDATA%\Playnite`, `%APPDATA%\Playnite`, drive roots and `ExtraMetadata` GUID folders). It reads Playnite's LiteDB game database, matches by Steam App ID, game identifiers, normalized titles, ROM names and platform, copies verified full and micro trailers into WinXotic storage without moving or deleting the originals, avoids duplicate copies by checksum, and reports unavailable drives explicitly. **Complete missing trailers automatically** audits every game and attempts the remaining ones with bounded workers, cancellation and per-game reasons. **Show library coverage report** lists exact counts and the reason for every unresolved game.
 
 ### Controller, touch and carousel
 
@@ -99,18 +115,20 @@ The installer registers one scheduled task (`GHelper_<SID>`) that runs `WinXotic
 
 ## Troubleshooting
 
-- **SmartScreen warning:** the packages are unsigned. Check `Get-FileHash .\WinXotic-Genesis-Setup-v1.0.0.exe -Algorithm SHA256` against `SHA256SUMS.txt`.
+- **SmartScreen warning:** the packages are unsigned. Check `Get-FileHash .\WinXotic-Genesis-Setup-v1.0.1.exe -Algorithm SHA256` against `SHA256SUMS.txt`.
 - **Controller-to-mouse does not work after sign-in:** confirm the task `GHelper_<SID>` is enabled in Task Scheduler and points to `%LOCALAPPDATA%\Programs\WinXotic Genesis\WinXoticGenesis.exe startup`. Re-enable startup in System settings to repair it.
 - **No startup task was created during silent install:** pass `/TASKS="startup"` to the installer. The wizard selects it by default.
-- **Trailers do not play:** open Trailer settings and let WinXotic Genesis install or update yt-dlp and FFmpeg/FFprobe, or add `ffmpeg.exe` to `PATH`.
+- **Trailers do not play:** open Trailer settings → **Update or repair media tools** to verify FFmpeg, FFprobe, yt-dlp and Deno, or use **Recover Playnite trailers** to reuse existing local media.
 - **Old WinXotic appears in Start Menu:** the installer removes the previous WinXotic installation through its uninstaller. If an old shortcut remains, run the old uninstaller or delete the stale shortcut manually.
 - **TDP shows a target instead of a verified limit:** the hardware readback is unavailable on that device or driver. The configured target is still the active limit applied by the backend.
 - **Settings look reset after reinstalling:** settings live in `%APPDATA%\GHelper`, not in the install folder. Restore `config.pre-genesis-*.json` over `config.json` if needed.
 
-## Known limitations (v1.0.0)
+## Known limitations (v1.0.1)
 
 - The packages are unsigned.
 - Hardware telemetry, TDP readback, controller, touch, trailer audio, sleep/resume and game launch behavior were compiled and automatically tested in part, but final physical validation on a ROG Ally X after a real reboot is still required. See the release notes.
+- Some games have no suitable permitted trailer source (for example unreleased recompilations, tools such as Steamworks Common Redistributables, or titles whose YouTube results are ambiguous). The coverage report lists each one with its reason.
+- The default trailer storage limit is 64 GB; large recovered collections can be managed in Trailer settings.
 - Direct ACPI TDP readback can return zero on some ROG Ally X firmware/BIOS versions; the UI then reports the configured target as `target` instead of inventing a hardware value.
 - The fullscreen library and trailer UI are Windows desktop/WPF; HDR and per-monitor scaling behavior follows the existing RC6 implementation.
 - Some legacy WinXotic/G-Helper strings and internal identifiers remain for traceability and configuration compatibility.
@@ -136,7 +154,7 @@ See `BUILD.md`, `TESTING.md`, `ARCHITECTURE.md` and `scripts/` for details.
 
 ## Dependencies and acknowledgments
 
-WinXotic Genesis is based on [G-Helper](https://github.com/seerge/g-helper) by Serge and contributors and on the WinXotic RC6 codebase. It uses .NET 10, WPF/WinForms, Microsoft.Win32.TaskScheduler, HidSharp, NAudio, FftSharp, NvAPIWrapper, and external tools yt-dlp and FFmpeg/FFprobe at runtime. The optional Exotic PlayStation component uses Chiaki-ng. See `NOTICE.md`, `DEPENDENCIES.md` and `upstream-components.json` for third-party notices and sources.
+WinXotic Genesis is based on [G-Helper](https://github.com/seerge/g-helper) by Serge and contributors and on the WinXotic RC6 codebase. It uses .NET 10, WPF/WinForms, Microsoft.Win32.TaskScheduler, HidSharp, NAudio, FftSharp, NvAPIWrapper, and external tools yt-dlp, FFmpeg/FFprobe and Deno at runtime. Playnite's LiteDB assembly is loaded only at runtime from an installed Playnite copy to read its library database; it is not redistributed. The optional Exotic PlayStation component uses Chiaki-ng. See `NOTICE.md`, `DEPENDENCIES.md` and `upstream-components.json` for third-party notices and sources.
 
 ## License
 

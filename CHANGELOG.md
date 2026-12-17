@@ -1,5 +1,18 @@
 # Changelog
 
+## WinXotic Genesis v1.0.1 — 2026-12-17
+
+Targeted functional repair of the Genesis trailer system and menu routing on top of v1.0.0. All RC6/Genesis functionality, settings, library and media are preserved.
+
+- **Genesis menu routing:** every action started inside Genesis now opens a native WPF Genesis overlay panel instead of the old WinForms dialogs or legacy side HUD. Replaced Trailer settings, Trailer queue, Game options, Import games, Artwork/title, Metadata, Launch actions, Collections, Game power profile, platform, trailer search/URL fallbacks, microtrailer dialogs and confirmation/message boxes. Back/Escape/controller B closes the top panel first; the independent side HUD remains available only through **Return to HUD**.
+- **One-click trailer actions:** added **Trailer actions** to the left rail, the game context menu and Game options with Import YouTube Trailer, Import Steam Trailer, Import Local Trailer, Find Trailer Automatically, Preview Trailer, Replace Trailer and Remove Trailer. Normal use needs no URLs, IDs, search terms or forms.
+- **Autonomous YouTube import:** deterministic candidate ranking by normalized title, platform, release year, publisher/channel and negative keywords; rejects unrelated games, wrong editions and non-trailer content; downloads real media with yt-dlp + Deno, merges/converts with FFmpeg, validates with FFprobe, generates a microtrailer, stores it locally, associates it and refreshes playback without restart. Ambiguous results show ranked candidates for one-tap selection. No LLM or paid API is used.
+- **Autonomous Steam import:** resolves the Steam App ID (including confidently matched non-Steam entries), prefers modern HLS/DASH delivery with MP4 fallback, downloads, validates, generates a microtrailer and associates it; offers YouTube import when no Steam trailer exists.
+- **Playnite recovery:** new `PlayniteRecovery` discovers local, portable and removable/SD Playnite installations, reads Playnite's LiteDB database via runtime reflection, matches by Steam App ID, identifiers, normalized titles, ROM names and platform, copies verified full/micro trailers into WinXotic storage without moving or deleting originals, reuses duplicates by checksum and reports unavailable drives. Recovered 734 existing trailers for the owner's library instead of redownloading them.
+- **Library completion and coverage:** new `TrailerImporter` coverage audit classifies every game and records per-game reasons; automatic completion uses bounded workers, cancellation, retries, disk checks and resumable progress. Trailer settings exposes recovery, completion, coverage, microtrailer generation, verification, storage migration and tool repair.
+- **Dependencies:** restored verified Deno runtime support alongside yt-dlp and FFmpeg/FFprobe; default trailer storage limit raised from 4 GB to 64 GB so large recovered collections fit.
+- **Tests:** managed validation build 0 warnings/0 errors; 8 regression suites / 204 checks; ConsoleHome 92 checks; TrailerRoute 36 checks with FFmpeg on PATH. Real downloads verified: fresh YouTube ROM trailer (Mega Man Zero 4, 14.6 MB, 139.3 s, H.264 640x480 + AAC, 6 s microtrailer) and fresh Steam HLS trailer (Terraria, 28.4 MB, 81.8 s, H.264 1280x720 + AAC, 6 s microtrailer). Playnite recovery scanned `%LOCALAPPDATA%\Playnite` and `D:\Playnite` (1,016 games, 881 with media) and recovered 734 trailers with 0 failures.
+
 ## WinXotic Genesis v1.0.0 — 2026-12-17
 
 First independent public release. Derived from the protected WinXotic RC6 baseline (`v3.1.1-rc.6`, source branch `unified-fullscreen-repair-2026-12-17`, baseline commit `45b8bb3`) without redesigning or rebuilding working systems.

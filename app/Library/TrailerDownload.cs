@@ -81,7 +81,7 @@ internal static class TrailerDownload
 
     internal static void CheckQuota(long size)
     {
-        long limit = Math.Clamp(AppConfig.Get("cosmic_trailer_storage_mb", 4096), 512, 102400) * 1024L * 1024L;
+        long limit = Math.Clamp(AppConfig.Get("cosmic_trailer_storage_mb", 65536), 512, 102400) * 1024L * 1024L;
         if (size + CachedFiles().Sum(path => new FileInfo(path).Length) > limit)
             throw new IOException("Trailer storage limit reached. Clear unused media or raise the limit in Library settings.");
     }

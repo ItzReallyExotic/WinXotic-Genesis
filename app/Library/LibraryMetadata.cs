@@ -141,7 +141,8 @@ internal static class LibraryMetadataProviders
                 direct = Text(mp4, AppConfig.Get("cosmic_trailer_quality", 720) == 1080 ? "max" : "480");
                 if (string.IsNullOrWhiteSpace(direct)) direct = Text(mp4, "max");
             }
-            foreach (string candidate in new[] { direct, Text(movie, "hls_h264"), Text(movie, "dash_h264"), Text(movie, "hls") })
+            // Prefer modern adaptive delivery first; fall back to direct MP4 for older app records.
+            foreach (string candidate in new[] { Text(movie, "hls_h264"), Text(movie, "dash_h264"), direct, Text(movie, "hls") })
             {
                 if (!Uri.TryCreate(candidate, UriKind.Absolute, out var source) || !TrailerDownload.IsSteamVideo(source)) continue;
                 string name = Text(movie, "name");

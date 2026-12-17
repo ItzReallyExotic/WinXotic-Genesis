@@ -171,6 +171,7 @@ internal partial class GenesisFullscreenView : WC.UserControl
     private void BuildChrome()
     {
         WC.Panel.SetZIndex(Rail, 4);
+        if (heroStage != null) heroStage.ContextMenu = CreateTrailerContextMenu();
         BuildRail();
         BuildTabs();
         BuildBody();
@@ -185,6 +186,7 @@ internal partial class GenesisFullscreenView : WC.UserControl
         Rail.Children.Add(NavButton("Recent", "\uE81C", () => SetView(1)));
         Rail.Children.Add(NavButton("Favorites", "\uE734", () => SetView(2)));
         Rail.Children.Add(NavButton("Collections", "\uE8B7", CycleCollection, t => collectionsLabel = t));
+        Rail.Children.Add(NavButton("Trailer actions", "\uE768", () => OpenTrailerActionsPanel()));
         Rail.Children.Add(NavButton("Trailer queue", "\uE8FD", ShowQueue));
         Rail.Children.Add(NavButton("Trailer settings", "\uE713", OpenTrailerSettings));
         Rail.Children.Add(NavButton("Import games", "\uE710", OpenImportDialog));

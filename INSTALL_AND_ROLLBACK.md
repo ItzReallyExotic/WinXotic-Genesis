@@ -2,14 +2,14 @@
 
 ## Packages
 
-- `WinXotic-Genesis-Setup-v1.0.0.exe` — per-user Windows x64 installer wizard (recommended).
-- `WinXotic-Genesis-Portable-v1.0.0.zip` — portable x64 package; extract anywhere and run `WinXoticGenesis.exe`.
+- `WinXotic-Genesis-Setup-v1.0.1.exe` — per-user Windows x64 installer wizard (recommended).
+- `WinXotic-Genesis-Portable-v1.0.1.zip` — portable x64 package; extract anywhere and run `WinXoticGenesis.exe`.
 - `SHA256SUMS.txt` — SHA-256 checksums for the above.
 
 Packages are unsigned. Check the SHA-256 before running a package:
 
 ```powershell
-Get-FileHash .\WinXotic-Genesis-Setup-v1.0.0.exe -Algorithm SHA256
+Get-FileHash .\WinXotic-Genesis-Setup-v1.0.1.exe -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ```
 
@@ -24,7 +24,7 @@ Get-Content .\SHA256SUMS.txt
 
 ## Install
 
-1. Run `WinXotic-Genesis-Setup-v1.0.0.exe`.
+1. Run `WinXotic-Genesis-Setup-v1.0.1.exe`.
 2. Select the install folder (default `%LOCALAPPDATA%\Programs\WinXotic Genesis`).
 3. Keep **Start WinXotic Genesis when I sign in** selected for controller hotkeys and gamepad-to-mouse at sign-in.
 4. Optionally select the desktop shortcut and Exotic PlayStation component.
@@ -37,7 +37,7 @@ After install, the wizard registers the scheduled task `GHelper_<SID>` running `
 ## Silent install (automation)
 
 ```powershell
-Start-Process -FilePath .\WinXotic-Genesis-Setup-v1.0.0.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/TASKS="startup,desktopicon"' -Wait
+Start-Process -FilePath .\WinXotic-Genesis-Setup-v1.0.1.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/TASKS="startup,desktopicon"' -Wait
 ```
 
 To skip startup registration, omit `startup` from `/TASKS`; the installer then removes the previous task. To choose a directory, add `/DIR="D:\Apps\WinXotic Genesis"`.
