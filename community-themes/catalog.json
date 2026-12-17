@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "themes": [
+    {
+      "id": "aurora-drift",
+      "name": "Aurora Drift",
+      "author": "WinXotic",
+      "license": "CC0-1.0",
+      "description": "Aqua and aurora green over a dark field.",
+      "minimumVersion": "3.1.0",
+      "featured": true,
+      "revision": 1,
+      "category": "Aurora"
+    },
+    {
+      "id": "violet-horizon",
+      "name": "Violet Horizon",
+      "author": "WinXotic",
+      "license": "CC0-1.0",
+      "description": "Violet and indigo with a darker contrast.",
+      "minimumVersion": "3.1.0",
+      "revision": 1,
+      "category": "Nebula"
+    }
+  ]
+}

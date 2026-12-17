@@ -1,0 +1,351 @@
+diff --git a/app/AppConfig.cs b/app/AppConfig.cs
+index d0f82d2..721b9f0 100644
+--- a/app/AppConfig.cs
++++ b/app/AppConfig.cs
+@@ -826,9 +826,11 @@ public static class AppConfig
+         return Is("bw_icon");
+     }
+ 
++    internal const string AntiCheatMode = "winxotic_anti_cheat_compatibility";
++
+     public static bool IsOverlay()
+     {
+-        return Is("overlay");
++        return !Is(AntiCheatMode) && Is("overlay");
+     }
+ 
+     public static bool IsOverlayGameOnly()
+diff --git a/app/GHelper.csproj b/app/GHelper.csproj
+index 1cd5901..b139f16 100644
+--- a/app/GHelper.csproj
++++ b/app/GHelper.csproj
+@@ -22,7 +22,7 @@
+     <OutputPath>bin\x64\$(Configuration)\</OutputPath>
+     <IntermediateOutputPath>obj\x64\$(Configuration)\</IntermediateOutputPath>
+     <AllowUnsafeBlocks>True</AllowUnsafeBlocks>
+-    <Version>3.1.1-dev.20</Version>
++    <Version>3.1.1</Version>
+     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+     <NoWarn>$(NoWarn);WFO1000</NoWarn>
+   </PropertyGroup>
+diff --git a/app/Library/CosmicLibraryForm.Console.cs b/app/Library/CosmicLibraryForm.Console.cs
+index b62fbeb..967ba00 100644
+--- a/app/Library/CosmicLibraryForm.Console.cs
++++ b/app/Library/CosmicLibraryForm.Console.cs
+@@ -57,6 +57,7 @@ internal sealed partial class CosmicLibraryForm
+ 
+     private void RefreshCategoryRail()
+     {
++        string? focus = categories.ContainsFocus ? ScreenNavigation.FocusedWithin(categories)?.AccessibleName : null;
+         foreach (var button in categories.Controls.OfType<Button>().ToArray())
+         {
+             categories.Controls.Remove(button);
+@@ -83,6 +84,8 @@ internal sealed partial class CosmicLibraryForm
+             categories.Controls.Add(badge);
+         }
+         categoryRail.Visible = fullscreenBrowsing && categories.Controls.Count > 0;
++        if (focus != null && categories.Controls.OfType<Button>().FirstOrDefault(button => button.AccessibleName == focus) is { } restored)
++            restored.Focus();
+         _ = LoadCategoryLogosAsync(platformLogos, libraryLifetime.Token);
+     }
+ 
+diff --git a/app/Library/CosmicLibraryForm.cs b/app/Library/CosmicLibraryForm.cs
+index 5d7b435..a55d4c1 100644
+--- a/app/Library/CosmicLibraryForm.cs
++++ b/app/Library/CosmicLibraryForm.cs
+@@ -409,6 +409,8 @@ internal sealed partial class CosmicLibraryForm : RForm
+         };
+         VisibleChanged += (_, _) =>
+         {
++            previousInput = LibraryGamepad.Read();
++            heldDirection = 0;
+             gamepad.Enabled = Visible;
+             UpdateLiveActivity();
+             if (ownsMedia) media.Suspend(!Visible || !presentationReady || launching);
+@@ -418,7 +420,6 @@ internal sealed partial class CosmicLibraryForm : RForm
+                 artworkLoad?.Cancel();
+                 heroLoad?.Cancel();
+                 trailer.Stop();
+-                previousInput = 0;
+             }
+         };
+         gamepad.Tick += (_, _) => ReadController();
+@@ -530,6 +531,7 @@ internal sealed partial class CosmicLibraryForm : RForm
+     private void ResetPage(IReadOnlyDictionary<string, int>? installationSnapshot = null)
+     {
+         if (building) return;
++        string? focusedPath = cards.ContainsFocus ? Current?.Path : null;
+         page = 0;
+         var games = library.Games().Where(game =>
+             game.Name.Contains(search.Text.Trim(), StringComparison.OrdinalIgnoreCase) &&
+@@ -539,10 +541,15 @@ internal sealed partial class CosmicLibraryForm : RForm
+             (collection.Length == 0 || (library.Get(game.Path).Collections ?? []).Contains(collection, StringComparer.OrdinalIgnoreCase)) &&
+             (source.SelectedIndex == 0 || source.SelectedIndex == GameSource(game)) &&
+             (installation.SelectedIndex == 0 || installation.SelectedIndex == (installationSnapshot?.GetValueOrDefault(game.Path) ?? InstallationStatus(game))));
+-        matching = sort.SelectedIndex == 1 || consoleView == ConsoleView.Recent
++        var sortedGames = sort.SelectedIndex == 1 || consoleView == ConsoleView.Recent
+             ? games.OrderByDescending(game => library.Get(game.Path).LastPlayed).ThenBy(game => game.Name).ToArray()
+             : games.OrderBy(game => game.Name).ToArray();
++        matching = sortedGames;
++        int focusedIndex = focusedPath == null ? -1 : Array.FindIndex(sortedGames,
++            game => game.Path.Equals(focusedPath, StringComparison.OrdinalIgnoreCase));
++        if (focusedIndex >= 0) page = focusedIndex / PageSize;
+         Render();
++        if (focusedIndex >= 0) Select(focusedIndex % PageSize, true);
+     }
+ 
+     private bool RefreshSteamInstallation()
+@@ -592,8 +599,10 @@ internal sealed partial class CosmicLibraryForm : RForm
+     {
+         int target = page + direction;
+         if (target < 0 || target * PageSize >= matching.Count) return;
++        bool restoreTileFocus = cards.ContainsFocus;
+         page = target;
+         Render();
++        if (restoreTileFocus && !selectLast && visibleGames.Count > 0) Select(0, true);
+         if (selectLast) Select(visibleGames.Count - 1, true);
+     }
+ 
+@@ -1173,7 +1182,7 @@ internal sealed partial class CosmicLibraryForm : RForm
+         ushort now = LibraryGamepad.Read();
+         int pressed = now & ~previousInput;
+         previousInput = now;
+-        if (ScreenNavigation.HasChildRoute(this)) return;
++        if (ScreenNavigation.HasChildRoute(this)) { heldDirection = 0; return; }
+         if (pressed != 0 && ContainsFocus) SetInputHint(true);
+         var menu = gameMenu is { Visible: true } ? gameMenu : libraryMenu.Visible ? libraryMenu : null;
+         if ((pressed & LibraryGamepad.Back) != 0)
+@@ -1198,7 +1207,7 @@ internal sealed partial class CosmicLibraryForm : RForm
+                     (pressed & 1) != 0 ? ArrowDirection.Up : ArrowDirection.Down)?.Select();
+             return;
+         }
+-        if (!ScreenNavigation.CanHandleBack(this)) return;
++        if (!ScreenNavigation.CanHandleBack(this)) { heldDirection = 0; return; }
+         if ((pressed & 0x0300) != 0 && BrowseConsoleTab((pressed & 0x0100) != 0 ? -1 : 1)) return;
+         else if ((pressed & 0x4000) != 0)
+         {
+@@ -1236,6 +1245,8 @@ internal sealed partial class CosmicLibraryForm : RForm
+             {
+                 int delta = direction == 4 ? -1 : direction == 8 ? 1 : direction == 1 ? -Columns : Columns;
+                 int index = selected + delta;
++                if (cards.WrapContents && direction is 4 or 8 &&
++                    (index < 0 || index >= visibleGames.Count || index / Columns != selected / Columns)) return;
+                 if ((index >= 0 && index < visibleGames.Count) || (index < 0 && previous.Enabled) ||
+                     (index >= visibleGames.Count && next.Enabled))
+                 {
+diff --git a/app/Library/LibraryDialog.cs b/app/Library/LibraryDialog.cs
+index a8ab4a1..0c5f5c2 100644
+--- a/app/Library/LibraryDialog.cs
++++ b/app/Library/LibraryDialog.cs
+@@ -6,8 +6,10 @@ namespace GHelper.Library;
+ 
+ internal class LibraryDialog : RForm
+ {
+-    private readonly System.Windows.Forms.Timer controller = new() { Interval = 65 };
++    private readonly System.Windows.Forms.Timer controller = new() { Interval = 35 };
+     private ushort lastInput;
++    private int heldDirection;
++    private long nextDirection;
+ 
+     internal LibraryDialog()
+     {
+@@ -22,24 +24,19 @@ internal class LibraryDialog : RForm
+             ushort input = LibraryGamepad.Read();
+             int pressed = input & ~lastInput;
+             lastInput = input;
+-            if (!ScreenNavigation.CanHandleBack(this)) return;
+-            var combo = ScreenNavigation.FocusedWithin(this) as ComboBox;
+-            if ((pressed & LibraryGamepad.Back) != 0 && LibraryGamepad.TryBack(input))
++            if (!ScreenNavigation.CanHandleBack(this))
+             {
+-                if (combo is { DroppedDown: true }) combo.DroppedDown = false;
+-                else Back();
++                heldDirection = 0;
++                return;
+             }
+-            else if ((pressed & 0x1000) != 0)
++            var focused = ScreenNavigation.FocusedWithin(this);
++            if ((pressed & LibraryGamepad.Back) != 0 && LibraryGamepad.TryBack(input)) Back();
++            else if ((pressed & 0x1000) != 0) ControllerNavigation.Activate(focused, this);
++            else
+             {
+-                if (ActiveControl is IButtonControl button) button.PerformClick();
+-                else if (combo != null) combo.DroppedDown = !combo.DroppedDown;
+-            }
+-            else if ((pressed & 0x000F) != 0)
+-            {
+-                bool forward = (pressed & 0x0005) == 0;
+-                if (combo is { DroppedDown: true } && combo.Items.Count != 0)
+-                    combo.SelectedIndex = Math.Clamp(combo.SelectedIndex + (forward ? 1 : -1), 0, combo.Items.Count - 1);
+-                else SelectNextControl(ActiveControl, forward, true, true, true);
++                int direction = ControllerNavigation.RepeatDirection(input, pressed, ref heldDirection, ref nextDirection);
++                if (direction != 0 && !ControllerNavigation.Adjust(focused, direction))
++                    ControllerNavigation.Move(this, focused, direction);
+             }
+         };
+     }
+diff --git a/app/Library/LibraryGamepad.cs b/app/Library/LibraryGamepad.cs
+index 0a34880..13f8e76 100644
+--- a/app/Library/LibraryGamepad.cs
++++ b/app/Library/LibraryGamepad.cs
+@@ -18,6 +18,24 @@ internal static class LibraryGamepad
+ 
+     internal const ushort Back = 0x2000;
+     private static bool backConsumed;
++    private static uint activePad = uint.MaxValue;
++    private static int stickAxis;
++
++    internal static ushort StickDirection(short x, short y, ref int axis)
++    {
++        const int enter = 20000, release = 14000;
++        int horizontal = Math.Abs((int)x);
++        int vertical = Math.Abs((int)y);
++        if (Math.Max(horizontal, vertical) < release) axis = 0;
++        if (axis == 0 && Math.Max(horizontal, vertical) >= enter)
++            axis = horizontal >= vertical ? 1 : 2;
++        return axis switch
++        {
++            1 when horizontal >= release => (ushort)(x < 0 ? 4 : 8),
++            2 when vertical >= release => (ushort)(y < 0 ? 2 : 1),
++            _ => 0
++        };
++    }
+ 
+     // The HUD, console and editor poll at different rates. Route a held B press only once.
+     internal static bool TryBack(ushort input)
+@@ -32,14 +50,15 @@ internal static class LibraryGamepad
+         for (uint index = 0; index < 4; index++)
+         {
+             if (XInputGetState(index, out var state) != 0) continue;
++            if (index != activePad) { activePad = index; stickAxis = 0; }
+             ushort buttons = state.Buttons;
+-            if (Math.Abs((int)state.LeftX) > 20000)
+-                buttons |= (ushort)(state.LeftX < 0 ? 4 : 8);
+-            if (Math.Abs((int)state.LeftY) > 20000)
+-                buttons |= (ushort)(state.LeftY < 0 ? 2 : 1);
++            ushort analog = StickDirection(state.LeftX, state.LeftY, ref stickAxis);
++            if ((buttons & 15) == 0) buttons |= analog;
+             if ((buttons & Back) == 0) backConsumed = false;
+             return buttons;
+         }
++        activePad = uint.MaxValue;
++        stickAxis = 0;
+         backConsumed = false;
+         return 0;
+     }
+diff --git a/app/Library/QuickResumeSession.cs b/app/Library/QuickResumeSession.cs
+index 3e6a7bb..98319dc 100644
+--- a/app/Library/QuickResumeSession.cs
++++ b/app/Library/QuickResumeSession.cs
+@@ -32,6 +32,8 @@ internal sealed class QuickResumeSession : IDisposable
+ 
+     internal async Task SuspendAsync(bool forSleep = false)
+     {
++        if (AppConfig.Is(AppConfig.AntiCheatMode))
++            throw new InvalidOperationException("Anti-Cheat Compatibility Mode pauses Quick Resume.");
+         if (disposed || game.HasExited) throw new IOException("The tracked game has closed.");
+         if (guard != null) return;
+         string app = Environment.ProcessPath ?? throw new IOException("WinXotic could not start its game session guard.");
+@@ -73,7 +75,7 @@ internal sealed class QuickResumeSession : IDisposable
+ 
+     internal static async Task PrepareSleepAsync()
+     {
+-        if (!AppConfig.IsNotFalse(SleepSetting) || current is not { } game || game.guard != null) return;
++        if (AppConfig.Is(AppConfig.AntiCheatMode) || !AppConfig.IsNotFalse(SleepSetting) || current is not { } game || game.guard != null) return;
+         try { await game.SuspendAsync(forSleep: true).ConfigureAwait(false); }
+         catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
+         {
+diff --git a/app/Overlay/HardwareOverlay.cs b/app/Overlay/HardwareOverlay.cs
+index 495743a..390ac88 100644
+--- a/app/Overlay/HardwareOverlay.cs
++++ b/app/Overlay/HardwareOverlay.cs
+@@ -1085,6 +1085,7 @@ namespace GHelper.Overlay
+ 
+         public void StartOverlay()
+         {
++            if (AppConfig.Is(AppConfig.AntiCheatMode) || _active) return;
+             _active = true;
+             _lastFgPid = 0;
+             _gameOnly = AppConfig.IsOverlayGameOnly();
+diff --git a/app/Settings.Cosmic.Media.cs b/app/Settings.Cosmic.Media.cs
+index 9f4c847..2235b94 100644
+--- a/app/Settings.Cosmic.Media.cs
++++ b/app/Settings.Cosmic.Media.cs
+@@ -43,7 +43,23 @@ public partial class SettingsForm
+             AppConfig.Set(HudAlwaysOnTopKey, alwaysOnTop.Checked ? 1 : 0);
+             RefreshHudTopMost();
+         };
+-        AddHudSection(CosmicStack(alwaysOnTop, overlayInGames), HudPage.Settings, HudGlyph.Settings, "HUD and overlay");
++        var compatibility = new CheckBox
++        {
++            Text = "Anti-Cheat Compatibility Mode", AutoSize = true, Checked = AppConfig.Is(AppConfig.AntiCheatMode)
++        };
++        compatibility.CheckedChanged += (_, _) =>
++        {
++            AppConfig.Set(AppConfig.AntiCheatMode, compatibility.Checked ? 1 : 0);
++            if (compatibility.Checked)
++            {
++                Program.hardwareOverlay?.StopOverlay();
++                QuickResumeSession.Current?.Resume();
++            }
++            else if (AppConfig.IsOverlay()) Program.hardwareOverlay?.StartOverlay();
++            VisualiseOverlay();
++            SetContextMenu();
++        };
++        AddHudSection(CosmicStack(alwaysOnTop, overlayInGames, compatibility), HudPage.Settings, HudGlyph.Settings, "HUD and overlay");
+ 
+         var spotify = new CheckBox { Text = "Show Spotify widget", AutoSize = true, Checked = AppConfig.IsNotFalse("cosmic_spotify_widget") };
+         spotify.CheckedChanged += (_, _) =>
+diff --git a/app/Settings.cs b/app/Settings.cs
+index ed46c2b..33f7986 100644
+--- a/app/Settings.cs
++++ b/app/Settings.cs
+@@ -1479,6 +1479,8 @@ namespace GHelper
+         {
+             try
+             {
++                if (AppConfig.Is(AppConfig.AntiCheatMode))
++                    throw new InvalidOperationException("Anti-Cheat Compatibility Mode pauses the WinXotic Lossless Scaling shortcut. You can use Lossless Scaling directly.");
+                 LosslessScalingHotkey.SendToggle(LosslessScalingHotkey.Resolve(out _));
+             }
+             catch (Exception ex)
+@@ -1806,6 +1808,11 @@ namespace GHelper
+ 
+         public void ToggleOverlay(bool fromHotkey = false)
+         {
++            if (AppConfig.Is(AppConfig.AntiCheatMode))
++            {
++                Program.toast.RunToast("Hardware overlay paused by Anti-Cheat Compatibility Mode.");
++                return;
++            }
+             bool enable = !AppConfig.IsOverlay();
+             AppConfig.Set("overlay", enable ? 1 : 0);
+             Logger.WriteLine("Overlay " + (enable ? "On" : "Off") + (AppConfig.IsOverlayGameOnly() ? " (game only)" : ""));
+diff --git a/app/UI/ControllerNavigation.cs b/app/UI/ControllerNavigation.cs
+index 8c25ad7..54535d4 100644
+--- a/app/UI/ControllerNavigation.cs
++++ b/app/UI/ControllerNavigation.cs
+@@ -8,8 +8,9 @@ internal static class ControllerNavigation
+         if ((direction & 3) == 3) direction &= ~3;
+         if ((direction & 12) == 12) direction &= ~12;
+         if (direction == 0) { held = 0; return 0; }
+-        int preferred = direction & pressed;
+-        if (preferred == 0) preferred = direction & held;
++        if (held == 0 && (direction & pressed) == 0) return 0;
++        int preferred = direction & held;
++        if (preferred == 0) preferred = direction & pressed;
+         int buttons = preferred == 0 ? direction : preferred;
+         direction = buttons & -buttons;
+         long now = Environment.TickCount64;
+@@ -87,6 +88,11 @@ internal static class ControllerNavigation
+             var center = new Point(rect.Left + rect.Width / 2, rect.Top + rect.Height / 2);
+             int along = sign * (vertical ? center.Y - origin.Y : center.X - origin.X);
+             if (along <= 0) continue;
++            if (!vertical)
++            {
++                int overlap = Math.Min(from.Bottom, rect.Bottom) - Math.Max(from.Top, rect.Top);
++                if (overlap <= 0 || 2 * overlap < Math.Min(from.Height, rect.Height)) continue;
++            }
+             int cross = Math.Abs(vertical ? center.X - origin.X : center.Y - origin.Y);
+             int gap = vertical
+                 ? Math.Max(0, Math.Max(from.Left - rect.Right, rect.Left - from.Right))

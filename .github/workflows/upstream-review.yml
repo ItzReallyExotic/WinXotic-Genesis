@@ -1,0 +1,28 @@
+name: Review upstream changes
+
+on:
+  schedule:
+    - cron: '27 10 * * 2'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: winxotic-upstream-review
+  cancel-in-progress: true
+
+jobs:
+  report:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Compare pinned source and official stable releases
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          & ./scripts/Review-Upstream.ps1
+          Get-Content upstream-review.md | Add-Content $env:GITHUB_STEP_SUMMARY

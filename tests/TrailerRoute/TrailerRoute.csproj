@@ -1,0 +1,16 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>annotations</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <PlatformTarget>x64</PlatformTarget>
+    <DefineConstants>$(DefineConstants);TRAILER_ROUTE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../app/Helpers/SettingsStore.cs;../../app/Library/TrailerPermissionDialog.cs;../../app/Library/TrailerMigration.cs;../../app/Library/CosmicLibraryForm.Playback.cs;../../app/Library/GameLibrary.cs;../../app/Library/LibraryMetadata.Data.cs;../../app/Library/OfflineTrailer.cs;../../app/Library/LibraryMediaQueue.cs;../../app/Library/TrailerDownload.cs;../../app/Library/LibraryTrailer.cs" />
+    <Compile Include="../OfflineTrailers/Fixtures.cs;../../app/Library/CosmicLibraryForm.GameHub.cs;../../app/Library/LibraryScrollSurfaces.cs" />
+    <Compile Include="../FullscreenRoute/Adapters.cs;../../app/UI/ConsoleHome.cs;../../app/UI/ConsoleFeaturePage.cs;../../app/UI/HiddenScrollbars.cs;../../app/UI/ScreenNavigation.cs;../../app/UI/ControllerNavigation.cs;../../app/UI/HudSidebarButton.cs;../../app/UI/Slider.cs"/>
+  </ItemGroup>
+</Project>

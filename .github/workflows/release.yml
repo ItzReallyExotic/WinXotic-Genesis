@@ -1,0 +1,90 @@
+name: Signed WinXotic Genesis release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: winxotic-genesis-production-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref_protected && github.ref_type == 'branch'
+    environment: winxotic-genesis-production
+    runs-on: [self-hosted, Windows, X64, winxotic-signing]
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      WINXOTIC_SIGNING_PROVIDER: ${{ vars.WINXOTIC_SIGNING_PROVIDER }}
+      WINXOTIC_PUBLISHER_SUBJECT: ${{ vars.WINXOTIC_PUBLISHER_SUBJECT }}
+      WINXOTIC_PUBLISHER_ISSUER: ${{ vars.WINXOTIC_PUBLISHER_ISSUER }}
+      WINXOTIC_SIGNING_THUMBPRINT: ${{ vars.WINXOTIC_SIGNING_THUMBPRINT }}
+      WINXOTIC_SIGNTOOL: ${{ vars.WINXOTIC_SIGNTOOL }}
+      WINXOTIC_SIGNING_DLIB: ${{ vars.WINXOTIC_SIGNING_DLIB }}
+      WINXOTIC_SIGNING_METADATA: ${{ vars.WINXOTIC_SIGNING_METADATA }}
+      WINXOTIC_TIMESTAMP_URL: ${{ vars.WINXOTIC_TIMESTAMP_URL }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Sign in to Azure with federated credentials
+        if: vars.WINXOTIC_SIGNING_PROVIDER == 'Azure'
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Build and verify signed packages
+        env:
+          WINXOTIC_ADLX_ROOT: ${{ vars.WINXOTIC_ADLX_ROOT }}
+          WINXOTIC_ADLX_COMMIT: ${{ vars.WINXOTIC_ADLX_COMMIT }}
+          WINXOTIC_INNO_COMPILER: ${{ vars.WINXOTIC_INNO_COMPILER }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:WINXOTIC_ADLX_COMMIT -notmatch '^[0-9a-fA-F]{40}$' -or
+              !$env:WINXOTIC_ADLX_ROOT -or !$env:WINXOTIC_INNO_COMPILER) { throw 'Production runner tooling is incomplete.' }
+          $sdk = git -C $env:WINXOTIC_ADLX_ROOT rev-parse HEAD
+          if ($LASTEXITCODE -or $sdk -ine $env:WINXOTIC_ADLX_COMMIT) { throw 'The ADLX checkout differs from the approved commit.' }
+          $dirty = git -C $env:WINXOTIC_ADLX_ROOT status --porcelain
+          if ($LASTEXITCODE -or $dirty) { throw 'The approved ADLX checkout is dirty.' }
+          if (!$env:WINXOTIC_PUBLISHER_SUBJECT -or !$env:WINXOTIC_PUBLISHER_ISSUER) { throw 'Publisher enrollment is incomplete.' }
+          $staging = New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP ('winxotic-' + [guid]::NewGuid()))
+          $payload = Join-Path $staging.FullName 'payload'
+          $output = Join-Path $staging.FullName 'release'
+          & ./Build-Exotic.ps1 -AdlxSdkRoot $env:WINXOTIC_ADLX_ROOT -PublishOutput $payload -PublisherSubject $env:WINXOTIC_PUBLISHER_SUBJECT -PublisherIssuer $env:WINXOTIC_PUBLISHER_ISSUER
+          & ./scripts/Package-WinXotic.ps1 -Payload $payload -Output $output -InnoCompiler $env:WINXOTIC_INNO_COMPILER -Production
+          "WINXOTIC_RELEASE_DIR=$output" >> $env:GITHUB_ENV
+      - name: Publish verified signed release
+        env:
+          GH_TOKEN: ${{ secrets.WINXOTIC_PUBLIC_RELEASE_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $repo = 'ItzReallyExotic/WinXotic-Genesis'
+          $version = ([xml](Get-Content app/GHelper.csproj -Raw)).Project.PropertyGroup.Version
+          if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?$') { throw 'Invalid build version.' }
+          $tag = "v$version"
+          $files = @("WinXotic-Genesis-Setup-$tag.exe","WinXotic-Genesis-Portable-$tag.zip","WinXotic-Genesis-$tag-source.zip",'SHA256SUMS.txt') | ForEach-Object {
+              (Get-Item -LiteralPath (Join-Path $env:WINXOTIC_RELEASE_DIR $_)).FullName
+          }
+          $notes = "<!-- verified-local-package --> Signed Windows x64 packages for WinXotic Genesis. Build source: $env:GITHUB_SHA. See the corresponding source archive for build inputs and license notices."
+          gh release create $tag --repo $repo --draft --title "WinXotic Genesis $tag" --notes $notes
+          if ($LASTEXITCODE) { throw 'Could not create draft release.' }
+          gh release upload $tag --repo $repo @files
+          if ($LASTEXITCODE) { throw 'Upload failed. The release remains a draft.' }
+          $release = gh release view $tag --repo $repo --json assets | ConvertFrom-Json
+          if ($LASTEXITCODE -or $release.assets.Count -ne $files.Count) { throw 'Draft asset count did not verify.' }
+          $verified = New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP ('verify-' + [guid]::NewGuid()))
+          gh release download $tag --repo $repo --dir $verified.FullName
+          if ($LASTEXITCODE) { throw 'Could not verify uploaded draft assets.' }
+          foreach ($path in $files) {
+              $copy = Join-Path $verified.FullName (Split-Path -Leaf $path)
+              if ((Get-FileHash -LiteralPath $path).Hash -ne (Get-FileHash -LiteralPath $copy).Hash) { throw "Draft digest mismatch: $path" }
+          }
+          if ($version.Contains('-')) { gh release edit $tag --repo $repo --prerelease --latest=false --draft=false }
+          else { gh release edit $tag --repo $repo --latest --draft=false }
+          if ($LASTEXITCODE) { throw 'Could not publish the verified draft.' }

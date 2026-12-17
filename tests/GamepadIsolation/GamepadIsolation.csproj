@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>annotations</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../app/Library/LibraryGamepad.cs;../../app/UI/ControllerNavigation.cs;../../app/UI/RComboBox.cs;../../app/UI/ControllerComboBox.cs"/>
+  </ItemGroup>
+</Project>

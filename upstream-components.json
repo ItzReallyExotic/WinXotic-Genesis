@@ -1,0 +1,99 @@
+[
+  {
+    "name": "Scarlett",
+    "repository": "Eltarras/scarlett",
+    "reviewedCommit": "bf1fc7455904442272f417897acd87f7a1487fac",
+    "policy": "Source review",
+    "license": "MIT"
+  },
+  {
+    "name": "Playnite",
+    "repository": "JosefNemec/Playnite",
+    "reviewedCommit": "4673c9e0cb8ab58c308e1d2c4a31efc222d35730",
+    "policy": "Source review",
+    "license": "MIT"
+  },
+  {
+    "name": "Ludusavi",
+    "repository": "mtkennerly/ludusavi",
+    "reviewedCommit": "3fa6cd82be22c322415611f21a5e1fe740be925f",
+    "policy": "Source review",
+    "license": "MIT"
+  },
+  {
+    "name": "RecompLauncher",
+    "repository": "elripalda/RecompLauncher",
+    "reviewedCommit": "18e476af310ed98a72df9354ff82e1cfce0f214f",
+    "policy": "Source review",
+    "license": "GPL-3.0"
+  },
+  {
+    "name": "Longshot",
+    "repository": null,
+    "reviewedCommit": null,
+    "policy": "Release metadata only; existing installations are never overwritten",
+    "license": "GPL-3.0-or-later",
+    "releaseUrl": "https://git.magicbean.dev/MagicBeanDev/Longshot/releases",
+    "nightly": true,
+    "forgeApi": "https://git.magicbean.dev/api/v1/repos/MagicBeanDev/Longshot/releases"
+  },
+  {
+    "name": "Hookshot",
+    "repository": null,
+    "releaseUrl": "https://git.notrexed.dev/Hookshot/Hookshot/releases",
+    "reviewedCommit": null,
+    "policy": "Release metadata only; existing installations are never overwritten",
+    "license": null,
+    "forgeApi": "https://git.notrexed.dev/api/v1/repos/Hookshot/Hookshot/releases"
+  },
+  {
+    "name": "Syncthing",
+    "repository": "syncthing/syncthing",
+    "reviewedCommit": null,
+    "policy": "Existing installation managed by its owner",
+    "license": "MPL-2.0"
+  },
+  {
+    "name": "FFmpeg",
+    "repository": null,
+    "releaseUrl": "https://www.gyan.dev/ffmpeg/builds/",
+    "reviewedCommit": null,
+    "policy": "WinXotic Media Tools",
+    "license": null
+  },
+  {
+    "name": "yt-dlp",
+    "repository": "yt-dlp/yt-dlp",
+    "reviewedCommit": null,
+    "policy": "WinXotic Media Tools",
+    "license": null
+  },
+  {
+    "name": "Deno",
+    "repository": "denoland/deno",
+    "reviewedCommit": null,
+    "policy": "WinXotic Media Tools",
+    "license": "MIT"
+  },
+  {
+    "name": "Chiaki-ng",
+    "repository": "chiaki-ng/chiaki-ng",
+    "reviewedCommit": null,
+    "policy": "Exotic PlayStation",
+    "license": "AGPL-3.0"
+  },
+  {
+    "name": "Moonlight",
+    "repository": "moonlight-stream/moonlight-qt",
+    "reviewedCommit": null,
+    "policy": "Existing installation managed by its owner",
+    "license": "GPL-3.0"
+  },
+  {
+    "name": "Sunshine",
+    "repository": "SunshineStream/Sunshine",
+    "reviewedCommit": null,
+    "policy": "Existing host installation managed by its owner",
+    "license": "GPL-3.0"
+  }
+]

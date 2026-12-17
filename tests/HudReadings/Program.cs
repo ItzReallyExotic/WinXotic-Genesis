@@ -1,0 +1,232 @@
+using GHelper.Helpers;
+using GHelper.Battery;
+using System.Diagnostics;
+using GHelper.UI;
+
+internal sealed class Harness : Form
+{
+    protected override bool ShowWithoutActivation => true;
+
+    [STAThread]
+    static int Main(string[] args)
+    {
+        if (args.Contains("--gpu")) { TestGpu(); return 0; }
+        if (args.Contains("--battery")) { TestBattery(); return 0; }
+        if (args.Contains("--media")) { TestMedia(); return 0; }
+        if (args.Contains("--layout")) { GHelper.SettingsForm.TestLayout(); return 0; }
+        using var host = new Harness { ShowInTaskbar=false, StartPosition=FormStartPosition.Manual,
+            Bounds=new Rectangle(-18000,-18000,520,130), FormBorderStyle=FormBorderStyle.None,
+            BackColor=Color.FromArgb(12,16,28), ForeColor=Color.White };
+        using var surface=new Panel { Size=new Size(480,28) };
+        host.Controls.Add(surface);
+        var baseline=args.Contains("--baseline");
+        Action<int> update;
+        if (baseline)
+        {
+            var value=new CosmicLabel { TextAlign=ContentAlignment.TopRight,Bounds=new Rectangle(80,0,400,28),
+                Font=CosmicTypography.Instrument };
+            surface.Controls.Add(value);
+            update=i=>value.Text=$"CPU: {52+i%10} C  Fan: {2200+i%90} RPM";
+        }
+        else
+        {
+            var row=new HudReadings(null) {Dock=DockStyle.Fill, Font=CosmicTypography.Body};
+            surface.Controls.Add(row);
+            update=i=>row.Publish(new HudSample($"{52+i%10} C",null,$"{2200+i%90}RPM",-13.5m,20,14.7f,65,"Performance"));
+            if (args.Contains("--compact")) { TestCompact(row); return 0; }
+            if (args.Contains("--check")) { Test(row); return 0; }
+        }
+
+        int result=1;
+        host.Shown+=async (_,_) =>
+        {
+            try
+            {
+                using var frame=new Bitmap(surface.Width,surface.Height);
+                void PaintFrame(int i)
+                {
+                    update(i);
+                    surface.DrawToBitmap(frame,surface.ClientRectangle);
+                }
+                for (int i=0;i<40;i++) PaintFrame(i);
+                await Task.Delay(200);
+                using var process=Process.GetCurrentProcess();
+                process.Refresh();
+                double working=process.WorkingSet64/1048576d;
+                double reserved=process.PrivateMemorySize64/1048576d;
+                var before=process.TotalProcessorTime;
+                var sw=Stopwatch.StartNew();
+                await Task.Delay(3000);
+                double idle=sw.Elapsed.TotalMilliseconds;
+                process.Refresh();
+                double idleCpu=(process.TotalProcessorTime-before).TotalMilliseconds;
+                var samples=new double[300];
+                before=process.TotalProcessorTime;
+                long bytes=GC.GetAllocatedBytesForCurrentThread();
+                for (int i=0;i<samples.Length;i++)
+                {
+                    var start=Stopwatch.GetTimestamp();
+                    PaintFrame(i);
+                    samples[i]=Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                }
+                long allocated=(GC.GetAllocatedBytesForCurrentThread()-bytes)/samples.Length;
+                process.Refresh();
+                double paintCpu=(process.TotalProcessorTime-before).TotalMilliseconds;
+                Array.Sort(samples);
+                Console.WriteLine(FormattableString.Invariant($"baseline={baseline} dpi={surface.DeviceDpi} idleMs={idle:F1} idleCpuMs={idleCpu:F2} workingMiB={working:F2} privateMiB={reserved:F2} medianMs={samples[149]:F4} p95Ms={samples[284]:F4} activeCpuMs={paintCpu:F2} bytesPerPaint={allocated}"));
+                result=0;
+            }
+            catch(Exception ex){Console.Error.WriteLine(ex.Message);}
+            finally {host.Close();}
+        };
+        Application.Run(host);
+        return result;
+    }
+
+    static void TestMedia()
+    {
+        void Check(bool value, string label)
+        {
+            if(!value) throw new Exception(label);
+            Console.WriteLine("PASS "+label);
+        }
+        var transport=new MediaTransport();
+        int first=transport.Begin()!.Value;
+        Check(transport.Begin()==null,"double click rejected");
+        transport.Hide();
+        Check(!transport.Current(first),"hidden result discarded");
+        transport.End();
+        Check(transport.Begin() is int next && transport.Current(next),"new page can refresh");
+        string? Choose(params string[] ids)=>MediaTransport.Unique(ids,id=>id,"Spotify");
+        Check(Choose("UnrelatedSpotifyPlayer","Spotify")=="Spotify","unrelated substring ignored");
+        Check(Choose(@"C:\Synthetic\Spotify.exe")!=null,"desktop source");
+        Check(Choose("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify")!=null,"packaged source");
+        Check(Choose("SpotifyMusicPlayer","SpotifyAB.SpotifyMusic_unknown!Player")==null,"unrecognized source ignored");
+        Check(Choose("Spotify","Spotify.exe")==null,"ambiguous session disabled");
+        Check(Choose()==null,"no session disabled");
+        var playing=new MediaControls(true,true,true,true,false,true);
+        var paused=playing with {Playing=false};
+        Check(playing.Primary==MediaOperation.Pause && paused.Primary==MediaOperation.Play,"directional actions take priority");
+        Check(!paused.Allows(MediaOperation.Pause,playing),"stale direction refused");
+        var toggle=playing with {Pause=false,Play=false};
+        Check(toggle.Primary==MediaOperation.Toggle && toggle.Allows(MediaOperation.Toggle,toggle),"toggle-only player");
+        Check(!(toggle with {Playing=false}).Allows(MediaOperation.Toggle,toggle),"late toggle state change");
+        Check((playing with {Pause=false,Toggle=false}).Primary==MediaOperation.None,"play-only disabled while playing");
+        Check((paused with {Play=false,Toggle=false}).Primary==MediaOperation.None,"pause-only disabled while paused");
+        Check(playing.Allows(MediaOperation.Next,playing) && !playing.Allows(MediaOperation.Previous,playing),"skip availability");
+        Check(!(playing with {Next=false}).Allows(MediaOperation.Next,playing),"withdrawn command refused");
+        Check(!default(MediaControls).Allows(MediaOperation.None,default),"empty operation refused");
+    }
+
+    static void TestCompact(HudReadings row)
+    {
+        static void Check(bool ok,string label)
+        {
+            if(!ok) throw new Exception(label);
+            Console.WriteLine("PASS "+label);
+        }
+        row.Dock=DockStyle.None;
+        row.Configure("Profile,BatteryFlow,ConfiguredTdp,ApuPower,Fan");
+        row.Publish(new HudSample(null,null,"3200RPM",-118.7m,30,17.9f,null,"A very long experimental power profile"));
+        foreach(int width in new[]{480,420,360,640})
+        {
+            row.Size=new Size(width,32);
+            using var image=new Bitmap(width,row.Height);
+            row.DrawToBitmap(image,row.ClientRectangle);
+            var captions=row.Captions.ToArray();
+            Check(Enumerable.Range(0,5).Sum(row.CellWidth)==width,"single row fits "+width);
+            for(int i=1;i<5;i++)
+                Check(row.CellWidth(i)-4>=TextRenderer.MeasureText(captions[i],row.Font,Size.Empty,
+                    TextFormatFlags.SingleLine|TextFormatFlags.NoPadding|TextFormatFlags.NoPrefix).Width,
+                    "numeric reading "+i+" with units fits "+width);
+        }
+        Check(row.AccessibleName!.Contains("experimental power profile"),"complete profile accessible");
+        row.Configure("BatteryFlow,ApuPower");
+        using var resized=new Bitmap(row.Width,row.Height);
+        row.DrawToBitmap(resized,row.ClientRectangle);
+        Check(row.CellWidth(0)+row.CellWidth(1)==row.Width,"reconfigure recomputes widths");
+    }
+
+    static void TestGpu()
+    {
+        void Check(bool ok,string note)
+        {
+            if (!ok) throw new InvalidOperationException(note);
+            Console.WriteLine("PASS "+note);
+        }
+        foreach (var invalid in new float?[]{null,0,-1,125,float.NaN,float.PositiveInfinity})
+            Check(GpuReading.From(invalid,70,68,4096)==default,"invalid temperature allows fallback and masks stale readings");
+        Check(GpuReading.From(50,null,null,null)==new GpuReading(true,null,null,null),"absent metrics remain unavailable");
+        Check(GpuReading.From(50,0,0,0)==new GpuReading(true,0,0,0),"idle zeroes preserved");
+        Check(GpuReading.From(50,101,55,-1)==new GpuReading(true,null,55,null),"invalid usage does not mask valid memory");
+        Check(GpuReading.From(50,30,-1,1024)==new GpuReading(true,30,null,1024),"invalid memory percent independent of storage");
+    }
+
+    static void TestBattery()
+    {
+        void Check(bool ok,string note)
+        {
+            if (!ok) throw new InvalidOperationException(note);
+            Console.WriteLine("PASS "+note);
+        }
+        var sample = new BatteryMeasurement(1000,-12m,20000,80000);
+        BatteryDisplay Read(byte flags=255, byte percent=255, long now=1500) =>
+            BatteryDisplay.Resolve(flags,percent,255,-1,sample,now);
+        Check(BatteryChargeStatus.Unknown.HasFlag(BatteryChargeStatus.NoSystemBattery),"unknown flags reproduce false absence");
+        Check(Read() is {Absent:false, Charging:false, Percent:25, Rate:-12m, Seconds:null, Line:PowerLineStatus.Unknown},
+            "unknown status uses recent measured energy only");
+        Check(Read(128,95) is {Absent:true, Percent:null, Rate:null, Remaining:null},"confirmed absence overrides cached sample");
+        Check(Read(8,0) is {Charging:true, Percent:0},"zero percent survives presentation");
+        Check(Read(0,100).Percent==100,"native percent preferred over capacity");
+        Check(Read(now:8001) is {Percent:null, Remaining:null, Rate:null},"expired measurement unavailable");
+        Check(Read(now:999).Percent==null,"negative sample age refused");
+        Check(Read(percent:200).Percent==25,"invalid native percent uses fresh fallback");
+        sample=sample with {Remaining=uint.MaxValue,Rate=decimal.MaxValue};
+        Check(Read() is {Percent:null,Rate:null,Remaining:null},"sentinels stay unavailable");
+        sample=sample with {Remaining=90000};
+        Check(Read().Percent==null,"inconsistent capacities stay unavailable");
+        sample=sample with {Remaining=0};
+        Check(Read().Percent==0,"zero measured remaining energy distinct from unavailable");
+        Check(BatteryDisplay.Resolve(255,255,0,900,null,1) is {Percent:null,Line:PowerLineStatus.Offline,Seconds:900},
+            "Windows runtime independent of missing wattage");
+    }
+
+    static void Test(HudReadings row)
+    {
+        void Check(bool ok, string note)
+        {
+            if (!ok) throw new Exception("FAIL "+note);
+            Console.WriteLine("PASS "+note);
+        }
+        var snapshot=new HudSample("58 C","44 C","2250RPM",-12m,18,11.5f,79,"Balanced");
+        Check(row.WantsApu && row.LayoutKey.Split(',').Length==5,"default single row, five readings");
+        Check(row.Publish(snapshot) && !row.Publish(snapshot),"skip unchanged redraws");
+        Check(snapshot.Format(HudMetric.BatteryFlow)=="-12W","battery discharge direction");
+        Check((snapshot with {BatteryWatts=25m}).Format(HudMetric.BatteryFlow)=="+25W","battery charge direction");
+        Check(snapshot.Format(HudMetric.ConfiguredTdp)=="18W" && snapshot.Format(HudMetric.ApuPower)==$"{11.5f:0.#}W",
+            "configured limit is separate from sensor reading");
+        Check((snapshot with { TdpSource=TdpSource.Configured }).Format(HudMetric.ConfiguredTdp)=="18W target",
+            "unverified limit is marked as a target");
+        Check((snapshot with { TdpSource=TdpSource.HardwareVerified }).Format(HudMetric.ConfiguredTdp)=="18W",
+            "verified hardware limit has no target suffix");
+        Check(TdpReading.Resolve(17,null)==new TdpReading(17,TdpSource.Configured),"missing readback uses configured target");
+        Check(TdpReading.Resolve(17,24)==new TdpReading(24,TdpSource.HardwareVerified),"verified readback wins over configured target");
+        Check(TdpReading.Resolve(-1,null)==TdpReading.Unavailable && TdpReading.Resolve(0,0)==TdpReading.Unavailable,
+            "no fabricated TDP when both sources are unavailable");
+        Check(TdpReading.Resolve(null, -12)==TdpReading.Unavailable,
+            "negative value is not accepted as TDP");
+        Check((snapshot with {ApuWatts=float.NaN}).Format(HudMetric.ApuPower)=="\u2014","invalid power omitted");
+        Check((snapshot with {ApuWatts=null}).Format(HudMetric.ApuPower)=="\u2014","no fallback to TDP or battery rate");
+        Check((snapshot with {TdpWatts=-1}).Format(HudMetric.ConfiguredTdp)=="\u2014","unconfigured TDP omitted");
+        Check(default(HudSample).Format(HudMetric.BatteryFlow)=="\u2014","no battery value unavailable");
+        Check(snapshot.Format(HudMetric.Fan)=="2250","CPU fan formatting");
+        row.Configure("Profile,Cpu,Charge,Invalid,Charge");
+        Check(row.LayoutKey=="Profile,Cpu,Charge" && !row.WantsApu,"persistent order and disabled APU sampling");
+        Check(!row.Publish(snapshot with {ApuWatts=20}),"hidden changes do not redraw");
+        Check(HudReadings.Parse(row.LayoutKey).SequenceEqual(new[]{HudMetric.Profile,HudMetric.Cpu,HudMetric.Charge}),
+            "preference roundtrip");
+        Check(HudReadings.Parse("Cpu,Gpu,Fan,Profile,Charge,BatteryFlow").Length==5,"field count bounded");
+        row.Configure("BAD_NAME");
+        Check(row.WantsApu && row.AccessibleName!.Contains("Configured TDP limit"),"invalid config recovers safe defaults");
+    }
+}

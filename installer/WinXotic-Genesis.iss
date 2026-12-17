@@ -1,0 +1,182 @@
+#ifndef Payload
+  #error Define Payload as the absolute path to the published Windows x64 build
+#endif
+#ifndef Output
+  #error Define Output as the absolute path for release assets
+#endif
+#define BuildVersion GetStringFileInfo(Payload + "\WinXoticGenesis.exe", "ProductVersion")
+#define ProductName "WinXotic Genesis"
+#define ProductId "WinXotic.Genesis"
+#define AppExe "WinXoticGenesis.exe"
+
+[Setup]
+AppId={#ProductId}
+AppName={#ProductName}
+AppVersion={#BuildVersion}
+AppVerName={#ProductName} v{#BuildVersion}
+AppPublisher=ItzReallyExotic
+AppPublisherURL=https://github.com/ItzReallyExotic/WinXotic-Genesis
+AppSupportURL=https://github.com/ItzReallyExotic/WinXotic-Genesis/issues
+DefaultDirName={localappdata}\Programs\{#ProductName}
+DefaultGroupName={#ProductName}
+DisableDirPage=no
+DisableProgramGroupPage=yes
+PrivilegesRequired=lowest
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+UninstallDisplayIcon={app}\{#AppExe}
+UninstallDisplayName={#ProductName}
+SetupIconFile=..\app\favicon.ico
+LicenseFile=..\LICENSE
+OutputDir={#Output}
+OutputBaseFilename=WinXotic-Genesis-Setup-v{#BuildVersion}
+Compression=lzma2/fast
+SolidCompression=yes
+WizardStyle=modern
+CloseApplications=yes
+RestartApplications=no
+#ifdef ProductionSigning
+SignTool=WinXotic
+SignedUninstaller=yes
+SignedUninstallerDir={#SignedUninstallerOutput}
+#endif
+
+[Tasks]
+Name: desktopicon; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"
+Name: startup; Description: "Start WinXotic Genesis when I sign in (required for controller-to-mouse switching before the HUD opens)"; GroupDescription: "Startup:"; Flags: checkedonce
+Name: playstation; Description: "Set up Exotic PlayStation (official Chiaki-ng download, about 119 MB if needed)"; GroupDescription: "Optional streaming components:"
+
+[Files]
+Source: "{#Payload}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[Icons]
+Name: "{group}\{#ProductName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"
+Name: "{group}\Uninstall {#ProductName}"; Filename: "{uninstallexe}"
+Name: "{autodesktop}\{#ProductName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Tasks: desktopicon
+
+[Run]
+Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Description: "Launch {#ProductName}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#AppExe}"; Parameters: "schedule-startup"; Flags: runhidden waituntilterminated; Tasks: startup
+Filename: "{app}\{#AppExe}"; Parameters: "remove-startup"; Flags: runhidden waituntilterminated; Tasks: not startup
+
+[UninstallRun]
+Filename: "{app}\{#AppExe}"; Parameters: "remove-startup"; Flags: runhidden waituntilterminated; RunOnceId: "WinXoticGenesisRemoveStartup"
+
+[Code]
+var
+  LegacyUninstall: String;
+  LegacyLocation: String;
+
+function ExtractExecutable(const Command: String): String;
+var
+  P: Integer;
+begin
+  if Copy(Command, 1, 1) = '"' then
+  begin
+    P := Pos('"', Copy(Command, 2, Length(Command) - 1));
+    if P > 0 then
+      Result := Copy(Command, 2, P - 1)
+    else
+      Result := Command;
+  end
+  else
+    Result := Trim(Command);
+end;
+
+procedure DetectLegacyInstallation;
+var
+  Ids: array[0..1] of String;
+  I: Integer;
+  Key: String;
+  UninstallString: String;
+begin
+  LegacyUninstall := '';
+  LegacyLocation := '';
+  Ids[0] := 'WinXotic.Desktop_is1';
+  Ids[1] := 'WinXotic.Desktop.Preview_is1';
+  for I := 0 to 1 do
+  begin
+    Key := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\' + Ids[I];
+    if RegQueryStringValue(HKCU, Key, 'UninstallString', UninstallString) then
+    begin
+      LegacyUninstall := ExtractExecutable(UninstallString);
+      RegQueryStringValue(HKCU, Key, 'InstallLocation', LegacyLocation);
+    end;
+  end;
+end;
+
+function InitializeSetup(): Boolean;
+var
+  Version: TWindowsVersion;
+begin
+  GetWindowsVersionEx(Version);
+  if (Version.Major < 10) then
+  begin
+    MsgBox('WinXotic Genesis requires Windows 10 version 2004 or newer (x64).', mbError, MB_OK);
+    Result := False;
+    Exit;
+  end;
+  DetectLegacyInstallation;
+  Result := True;
+end;
+
+procedure BackupUserSettings;
+var
+  Source, Target: String;
+  Stamp: String;
+begin
+  Source := ExpandConstant('{userappdata}\GHelper\config.json');
+  if not FileExists(Source) then Exit;
+  Stamp := GetDateTimeString('yyyymmdd-hhnnss', '-', ':');
+  Target := ExpandConstant('{userappdata}\GHelper\config.pre-genesis-' + Stamp + '.json');
+  if not CopyFile(Source, Target, False) then
+    Log('WinXotic Genesis: settings backup could not be created at ' + Target)
+  else
+    Log('WinXotic Genesis: settings backup created at ' + Target);
+end;
+
+procedure RunHelper(const Parameters: String);
+var
+  ResultCode: Integer;
+begin
+  Exec(ExpandConstant('{app}\{#AppExe}'), Parameters, ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  ResultCode: Integer;
+begin
+  if CurStep = ssInstall then
+  begin
+    BackupUserSettings;
+    Exit;
+  end;
+  if CurStep <> ssPostInstall then Exit;
+
+  if WizardIsTaskSelected('startup') then
+  begin
+    WizardForm.StatusLabel.Caption := 'Registering WinXotic Genesis startup for this account...';
+    RunHelper('schedule-startup');
+  end
+  else
+  begin
+    WizardForm.StatusLabel.Caption := 'Removing the previous WinXotic startup entry...';
+    RunHelper('remove-startup');
+  end;
+
+  if (LegacyUninstall <> '') and FileExists(LegacyUninstall) then
+  begin
+    WizardForm.StatusLabel.Caption := 'Migrating from the previous WinXotic installation...';
+    Exec(LegacyUninstall, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Log('WinXotic Genesis: previous WinXotic uninstall result ' + IntToStr(ResultCode));
+  end;
+
+  if WizardIsTaskSelected('playstation') then
+  begin
+    WizardForm.StatusLabel.Caption := 'Checking the official PlayStation Remote Play component...';
+    if (not Exec(ExpandConstant('{app}\{#AppExe}'), 'provision-playstation',
+      ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode)) or (ResultCode <> 0) then
+      SuppressibleMsgBox('WinXotic Genesis was installed. The PlayStation component needs another attempt. Open Exotic PlayStation in WinXotic Genesis to finish setup.',
+        mbInformation, MB_OK, IDOK);
+  end;
+end;

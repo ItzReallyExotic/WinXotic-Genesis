@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>annotations</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="System.Management" Version="10.0.12"/>
+    <Compile Include="../../app/Display/LcdBrightness.cs"/>
+    <Compile Include="../../app/Mode/PowerNative.cs;../../app/Mode/CpuBoostPolicy.cs;../../app/Mode/TemporaryProfile.cs;../../app/Mode/BoostRecovery.cs;../../app/Helpers/SettingsStore.cs"/>
+  </ItemGroup>
+</Project>

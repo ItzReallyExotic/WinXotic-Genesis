@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>annotations</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <DefineConstants>$(DefineConstants);STREAM_ROUTE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../FullscreenRoute/Adapters.cs;../../app/Streaming/ExoticPlayStationPage.cs;../../app/Helpers/SettingsStore.cs;../Streaming/Adapters.cs;../../app/BackgroundActivity.cs;../../app/UI/ScreenNavigation.cs;../../app/UI/ControllerNavigation.cs;../../app/UI/HudSidebarButton.cs;../../app/UI/Slider.cs;../../app/UI/RComboBox.cs;../../app/UI/ControllerComboBox.cs"/>
+  </ItemGroup>
+</Project>

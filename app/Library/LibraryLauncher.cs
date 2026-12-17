@@ -1,0 +1,148 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+
+namespace GHelper.Library;
+
+internal enum LibraryActionKind { Executable, Shortcut, Storefront, Emulator, TrustedScript, PlayStation }
+
+internal sealed record LibraryAction(string Name, LibraryActionKind Kind, string Target, string Arguments = "",
+    string WorkingDirectory = "", string Rom = "", string TrackingExecutable = "",
+    GHelper.Streaming.PlayStationConsole? Console = null)
+{
+    public override string ToString() => Name;
+}
+
+internal static class LibraryLauncher
+{
+    internal static IReadOnlyList<LibraryAction> Actions(LibraryGame game) =>
+        game.Actions is { } configured ? configured :
+        Path.GetExtension(game.Path).Equals(".exe", StringComparison.OrdinalIgnoreCase)
+            ? [new LibraryAction("Play", LibraryActionKind.Executable, game.Path)] : [];
+
+    internal static Process? Start(LibraryAction action)
+    {
+        var info = Build(action);
+        return Process.Start(info);
+    }
+
+    internal static HashSet<int> ExistingProcessIds(string executable)
+    {
+        if (string.IsNullOrWhiteSpace(executable)) return [];
+        var name = Path.GetFileNameWithoutExtension(executable);
+        if (string.IsNullOrWhiteSpace(name)) return [];
+        var ids = new HashSet<int>();
+        foreach (var process in Process.GetProcessesByName(name))
+        {
+            using (process) ids.Add(process.Id);
+        }
+        return ids;
+    }
+
+    internal static async Task<Process?> WaitForTrackedProcessAsync(string executable, HashSet<int> existing, CancellationToken token)
+    {
+        if (string.IsNullOrWhiteSpace(executable)) return null;
+        string full = Path.GetFullPath(executable);
+        string name = Path.GetFileNameWithoutExtension(full);
+        var deadline = Stopwatch.StartNew();
+        while (deadline.Elapsed < TimeSpan.FromSeconds(45))
+        {
+            token.ThrowIfCancellationRequested();
+            Process? match = null;
+            foreach (var candidate in Process.GetProcessesByName(name))
+            {
+                try
+                {
+                    if (match == null && !existing.Contains(candidate.Id) && !candidate.HasExited &&
+                        string.Equals(candidate.MainModule?.FileName, full, StringComparison.OrdinalIgnoreCase))
+                    {
+                        match = candidate;
+                        continue;
+                    }
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+                candidate.Dispose();
+            }
+            if (match != null) return match;
+            await Task.Delay(1000, token).ConfigureAwait(false);
+        }
+        return null;
+    }
+
+    internal static ProcessStartInfo Build(LibraryAction action)
+    {
+        if (action.Kind == LibraryActionKind.PlayStation)
+        {
+            var console = action.Console ?? throw new InvalidOperationException("Re-add this console from Exotic PlayStation.");
+            string client = GHelper.Streaming.PlayStationBackend.Find() ??
+                throw new IOException("Install Chiaki-ng from Exotic PlayStation before connecting.");
+            return GHelper.Streaming.PlayStationBackend.BuildStart(client,
+                GHelper.Streaming.PlayStationBackend.StreamArguments(console.Nickname, console.Address, console.Profile, console.Presentation));
+        }
+        if (action.Kind == LibraryActionKind.Storefront)
+        {
+            if (!Uri.TryCreate(action.Target, UriKind.Absolute, out var uri) ||
+                uri.Scheme is not ("steam" or "com.epicgames.launcher" or "goggalaxy" or "ms-xbox"))
+                throw new InvalidOperationException("Use a supported storefront URI.");
+            return new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true };
+        }
+
+        string target = Path.GetFullPath(action.Target);
+        string extension = Path.GetExtension(target);
+        string expected = action.Kind switch
+        {
+            LibraryActionKind.Shortcut => ".lnk",
+            LibraryActionKind.TrustedScript => ".ps1",
+            _ => ".exe"
+        };
+        if (!extension.Equals(expected, StringComparison.OrdinalIgnoreCase) || !File.Exists(target))
+            throw new FileNotFoundException($"Select an existing {expected} file.", target);
+
+        string working = string.IsNullOrWhiteSpace(action.WorkingDirectory) ? Path.GetDirectoryName(target)! : Path.GetFullPath(action.WorkingDirectory);
+        string executable = action.Kind == LibraryActionKind.TrustedScript
+            ? Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe") : target;
+        var info = new ProcessStartInfo(executable)
+        {
+            WorkingDirectory = working,
+            UseShellExecute = action.Kind != LibraryActionKind.TrustedScript
+        };
+        if (action.Kind == LibraryActionKind.TrustedScript)
+        {
+            info.ArgumentList.Add("-NoProfile");
+            info.ArgumentList.Add("-File");
+            info.ArgumentList.Add(target);
+        }
+        if (action.Kind == LibraryActionKind.Emulator)
+        {
+            if (!File.Exists(action.Rom)) throw new FileNotFoundException("The ROM file could not be found.", action.Rom);
+            string rom = Path.GetFullPath(action.Rom);
+            var args = SplitArguments(action.Arguments);
+            foreach (var value in args)
+                info.ArgumentList.Add(value.Replace("{rom}", rom, StringComparison.OrdinalIgnoreCase));
+            if (!args.Any(value => value.Contains("{rom}", StringComparison.OrdinalIgnoreCase))) info.ArgumentList.Add(rom);
+        }
+        else
+        {
+            foreach (var value in SplitArguments(action.Arguments)) info.ArgumentList.Add(value);
+        }
+        return info;
+    }
+
+    private static string[] SplitArguments(string arguments)
+    {
+        if (string.IsNullOrWhiteSpace(arguments)) return [];
+        nint result = CommandLineToArgvW("winxotic " + arguments, out int count);
+        if (result == 0) throw new InvalidOperationException("Windows could not parse the launch arguments.");
+        try
+        {
+            return Enumerable.Range(1, count - 1).Select(i =>
+                Marshal.PtrToStringUni(Marshal.ReadIntPtr(result, i * IntPtr.Size)) ?? "").ToArray();
+        }
+        finally { LocalFree(result); }
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern nint CommandLineToArgvW(string command, out int count);
+
+    [DllImport("kernel32.dll")]
+    private static extern nint LocalFree(nint memory);
+}
