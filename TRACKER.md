@@ -41,4 +41,4 @@ Status key: Implemented / Compiled / Automatically tested / Installed / Publishe
 | Axiom v2.0.0 installer | Built / Installed | Slim installer 105,833,645 bytes, SHA-256 5e277fe919b946c44554b396950b7f06df0b036bb19ed3f380bcc63a5a611787; installed over v1.0.1; installed app launches from installed path. |
 | Axiom startup task | Blocked | Existing GHelper_* task points to old development build and cannot be replaced without elevation. |
 | Axiom 2.0 acceptance suite | Pending | Clean Windows install, real microphone speech, Cyberpunk/PresentMon, game adapters, touch/controller regression, audio/video evidence and full A-G tests not run. |
-| Axiom v2.0.0 release | Not published | Release candidate only; open gates above must pass before GitHub publication. |
+| Axiom v2.0.0 release | Draft uploaded | Source pushed to `public-main`; draft prerelease `v2.0.0` (id 487183135) has the 101 MB installer and `SHA256SUMS.txt`. Not published; open gates must pass first. |

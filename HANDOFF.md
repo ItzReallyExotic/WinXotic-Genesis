@@ -14,6 +14,7 @@
 - Memory and routines are DPAPI-encrypted under `%LOCALAPPDATA%WinXoticIntelligence`. Model acquisition uses `%LOCALAPPDATA%WinXoticIntelligenceModels`.
 - Slim installer: `dist/release-slim/WinXotic-Genesis-Setup-v2.0.0.exe` (105,833,645 bytes, SHA-256 `5e277fe919b946c44554b396950b7f06df0b036bb19ed3f380bcc63a5a611787`). Build with `dotnet publish app/GHelper.csproj -c Release -r win-x64 --self-contained true -p:Platform=x64 -p:IncludeAxiomModel=false --output dist/publish-slim`, then ISCC without `/DRequireModel`.
 - Installed v2.0.0 at `%LOCALAPPDATA%ProgramsWinXotic Genesis`; model copied to `%LOCALAPPDATA%WinXoticIntelligenceModels`.
+- GitHub: source pushed to `public-main`; draft prerelease `v2.0.0` (id 487183135) has the installer and checksum. It is not published.
 - Open blockers: startup task `GHelper_<SID>` still points to the old development build and needs an elevated replacement; clean Windows install, real microphone speech, Cyberpunk/PresentMon, game adapters, touch/controller regression and audio/video evidence are not validated. Release not published.
 
 ## WinXotic Intelligence (v1.1.0)
