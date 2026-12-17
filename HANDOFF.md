@@ -3,10 +3,18 @@
 ## Current product
 
 - Product: **WinXotic Genesis**
-- Version: **1.1.0 (release candidate; public v1.0.1 remains stable)**
+- Version: **2.0.0 (Axiom Intelligence 2.0 release candidate; public v1.0.1 remains stable)**
 - Public repository: `https://github.com/ItzReallyExotic/WinXotic-Genesis`
 - Baseline: WinXotic RC6 (`v3.1.1-rc.6`, initial branch commit `45b8bb3`) on top of the fullscreen-native RC6 baseline. The original WinXotic repository and its release history are unchanged.
 - License: GPL-3.0 (existing `LICENSE` / `NOTICE.md` from the WinXotic codebase).
+
+## Axiom Intelligence 2.0 (v2.0.0)
+
+- New files: `app/Intelligence/AxiomMemory.cs`, `AxiomRoutines.cs`, `ModelProvisioner.cs`, `IntelligenceService.Axiom.cs`.
+- Memory and routines are DPAPI-encrypted under `%LOCALAPPDATA%WinXoticIntelligence`. Model acquisition uses `%LOCALAPPDATA%WinXoticIntelligenceModels`.
+- Slim installer: `dist/release-slim/WinXotic-Genesis-Setup-v2.0.0.exe` (105,833,645 bytes, SHA-256 `5e277fe919b946c44554b396950b7f06df0b036bb19ed3f380bcc63a5a611787`). Build with `dotnet publish app/GHelper.csproj -c Release -r win-x64 --self-contained true -p:Platform=x64 -p:IncludeAxiomModel=false --output dist/publish-slim`, then ISCC without `/DRequireModel`.
+- Installed v2.0.0 at `%LOCALAPPDATA%ProgramsWinXotic Genesis`; model copied to `%LOCALAPPDATA%WinXoticIntelligenceModels`.
+- Open blockers: startup task `GHelper_<SID>` still points to the old development build and needs an elevated replacement; clean Windows install, real microphone speech, Cyberpunk/PresentMon, game adapters, touch/controller regression and audio/video evidence are not validated. Release not published.
 
 ## WinXotic Intelligence (v1.1.0)
 

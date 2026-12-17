@@ -40,9 +40,9 @@ public sealed class AtomicCoreControl : WC.UserControl
         Focusable = true;
         IsTabStop = true;
         Cursor = System.Windows.Input.Cursors.Hand;
-        AutomationProperties.SetName(this, "WinXotic Intelligence");
-        AutomationProperties.SetHelpText(this, "Open WinXotic Intelligence");
-        ToolTip = "WinXotic Intelligence";
+        AutomationProperties.SetName(this, "Axiom Intelligence");
+        AutomationProperties.SetHelpText(this, "Open Axiom Intelligence");
+        ToolTip = "Axiom Intelligence";
         SnapsToDevicePixels = true;
         UseLayoutRounding = true;
         Content = new WC.Viewbox { Stretch = WM.Stretch.Uniform, Child = root };

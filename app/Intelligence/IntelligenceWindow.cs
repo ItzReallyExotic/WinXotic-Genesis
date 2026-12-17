@@ -13,7 +13,7 @@ internal sealed class IntelligenceWindow : Form
 
     private IntelligenceWindow(bool compact)
     {
-        Text = "WinXotic Intelligence";
+        Text = "Axiom Intelligence";
         BackColor = Color.FromArgb(8, 13, 25);
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.Manual;

@@ -4,7 +4,7 @@
 
 # WinXotic Genesis
 
-**Version 1.1.0 (release candidate; public v1.0.1 remains stable)** · Windows handheld gaming shell for ASUS ROG Ally and compatible x64 Windows devices.
+**Version 2.0.0 (Axiom Intelligence 2.0 release candidate; public v1.0.1 remains stable)** · Windows handheld gaming shell for ASUS ROG Ally and compatible x64 Windows devices.
 
 WinXotic Genesis combines the proven WinXotic RC6 backend with the fullscreen Genesis interface. It is an independent product built on the GPL-3.0 WinXotic/G-Helper foundation. Existing `%APPDATA%\GHelper` settings and `%LOCALAPPDATA%\WinXotic` data remain compatible.
 
@@ -33,6 +33,19 @@ The installer and binaries are **unsigned**. Windows SmartScreen can show a warn
 5. If a previous WinXotic installation exists, the installer backs up `config.json` to `%APPDATA%\GHelper\config.pre-genesis-<timestamp>.json`, installs Genesis in its own folder, and removes the previous WinXotic program installation without touching user settings or media data.
 
 ## What is included
+
+## Axiom Intelligence 2.0 (v2.0.0)
+
+WinXotic Genesis now carries the **Powered by Axiom Intelligence** identity. The native Atomic Core icon remains above primary navigation in the Side Hub, WinXotic Fullscreen Home and Genesis Fullscreen.
+
+- **Memory:** explicit preferences, aliases, corrections and configuration notes are stored in a DPAPI-encrypted local store with provenance, confidence, scope and revision history. Use "Remember that ...", "Remember this", "Forget that", "What have I taught you?" or "When I say PlayStation, I mean Remote Play". Memory can be exported and imported as an encrypted `.axiom` file.
+- **Routines:** teach ordered routines in plain language, for example "When I say bedtime mode, lower brightness to 20 percent, enable silent mode and set the refresh rate to 60 Hz". Routines use only typed, verified actions and report failures.
+- **Model acquisition:** the slim installer is 101 MB and fits GitHub. On first use, Axiom downloads the exact Qwen3-4B-Instruct-2507 Q4_K_M GGUF from the official unsloth repository and verifies its SHA-256. A local model in `%LOCALAPPDATA%WinXoticIntelligenceModels` is used first when present.
+- **Local-first:** no paid APIs, cloud fallback, accounts or API keys. Memory and routines stay local and are protected with Windows DPAPI for the current account.
+
+### Axiom validation status
+
+Validated on this device: build succeeded; service harness 24/24 including memory and routine tests; v2.0.0 installed over v1.0.1; installed app launches from the installed path; Axiom panel and Atomic Core visually checked. Still open: clean Windows install, real spoken microphone commands, Cyberpunk/PresentMon measurements, game configuration adapters, physical touch/controller regression, synchronized audio/video evidence, full Axiom 2.0 acceptance suite, and replacing the old startup task that points to the development build (requires elevation). The v2.0.0 release is not published until these gates pass.
 
 ## WinXotic Intelligence (v1.1.0)
 

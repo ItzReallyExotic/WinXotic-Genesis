@@ -16,6 +16,7 @@ public interface IIntelligenceHost
     Task<ActionResult> SetProfileAsync(string profile, CancellationToken token);
     Task<ActionResult> SetBrightnessAsync(int percent, CancellationToken token);
     Task<ActionResult> SetControllerModeAsync(string mode, CancellationToken token);
+    Task<ActionResult> SetRefreshRateAsync(int hz, CancellationToken token) => Task.FromResult(new ActionResult(false, "Refresh rate control is not available in this host.", false));
     Task<ActionResult> ImportTrailerAsync(string game, string source, CancellationToken token);
     Task<ActionResult> RunDiagnosticsAsync(string topic, CancellationToken token);
     Task<ActionResult> ApplyOptimizationAsync(OptimizationPlan plan, CancellationToken token);
@@ -33,6 +34,7 @@ public static class IntelligenceActions
         new("set_profile", "Apply a performance profile.", ["profile"], "hardware change", "Host reads back the active profile."),
         new("set_brightness", "Set display brightness percent.", ["percent"], "hardware change", "Host reads back the brightness value."),
         new("set_controller_mode", "Switch controller mode.", ["mode"], "input change", "Host reads back the controller mode."),
+        new("set_refresh_rate", "Set a supported display refresh rate in Hz.", ["hz"], "hardware change", "Host reads back the active refresh rate."),
         new("import_trailer", "Import a Steam, YouTube or automatic trailer.", ["game", "source"], "library change", "Host validates the stored media file."),
         new("diagnostics", "Inspect telemetry, logs and application state.", ["topic"], "read-only", "Host returns measured readings and log findings."),
         new("optimize_game", "Plan a game optimization for FPS, graphics and battery targets.", ["game", "fps", "battery_hours", "graphics"], "approval required", "Plan is shown before any change."),

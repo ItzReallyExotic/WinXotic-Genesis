@@ -167,9 +167,9 @@ internal partial class GenesisFullscreenView : WC.UserControl
         {
             Height = 62, HorizontalContentAlignment = W.HorizontalAlignment.Left,
             HorizontalAlignment = W.HorizontalAlignment.Stretch, Padding = new W.Thickness(4),
-            ToolTip = "WinXotic Intelligence"
+            ToolTip = "Axiom Intelligence"
         };
-        System.Windows.Automation.AutomationProperties.SetName(button, "WinXotic Intelligence");
+        System.Windows.Automation.AutomationProperties.SetName(button, "Axiom Intelligence");
         var panel = new WC.StackPanel { Orientation = WC.Orientation.Horizontal };
         var core = new GHelper.Intelligence.AtomicCoreControl
         {
@@ -178,7 +178,7 @@ internal partial class GenesisFullscreenView : WC.UserControl
         };
         var text = new WC.TextBlock
         {
-            Text = "Intelligence", FontSize = 21, Foreground = ColorOf("#F5F9FF"),
+            Text = "Axiom", FontSize = 21, Foreground = ColorOf("#F5F9FF"),
             VerticalAlignment = W.VerticalAlignment.Center, TextTrimming = W.TextTrimming.CharacterEllipsis
         };
         panel.Children.Add(core);

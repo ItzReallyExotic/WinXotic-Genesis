@@ -1,5 +1,17 @@
 # Changelog
 
+## WinXotic Genesis v2.0.0 — 2026-12-17 (Axiom Intelligence 2.0, release candidate)
+
+Adds the Axiom Intelligence 2.0 layer on top of the v1.1.0 native intelligence work. The public v1.0.1 release remains the stable release until the open validation gates pass and release is authorized.
+
+- **Axiom identity:** the assistant is branded **Axiom Intelligence** with the line **Powered by Axiom Intelligence** in the Side Hub, WinXotic Fullscreen Home and Genesis Fullscreen. The approved Atomic Core SVG and native animated control are preserved. Product version is 2.0.0.
+- **Persistent memory:** new `AxiomMemoryStore` stores explicit preferences, aliases, configuration notes and corrections in a DPAPI-encrypted local file. Records include category, scope, confidence, source, timestamps and revision history. Commands: "Remember that ...", "Remember this", "Forget that", "Forget ...", "What have I taught you?", "When I say X, I mean Y". Memory can be exported and imported as a DPAPI-encrypted `.axiom` file and cleared from Axiom settings.
+- **Teachable routines:** new `AxiomRoutineStore` and parser turn natural language such as "When I say bedtime mode, lower brightness to 20 percent, enable silent mode and set the refresh rate to 60 Hz" into ordered typed steps. Routines support brightness, profile, refresh rate, TDP, controller mode, navigation and game launch. They run through the same verified host actions and report partial failures. Refresh-rate control was added to the host with readback and undo.
+- **Model acquisition:** a slim installer no longer needs the 2.4 GB model in the payload. `ModelProvisioner` downloads the exact Qwen3-4B-Instruct-2507 Q4_K_M GGUF from the official unsloth repository, verifies SHA-256 `3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597`, and stores it under `%LOCALAPPDATA%\WinXotic\Intelligence\Models`. A local model file is used first when present. The setting "Download model when missing" controls this behavior.
+- **Installer:** slim v2.0.0 installer is 105,833,645 bytes (101 MB), SHA-256 `5e277fe919b946c44554b396950b7f06df0b036bb19ed3f380bcc63a5a611787`, so it fits GitHub's 2 GiB asset limit. The installer verifies the Atomic Core SVG and notices; the full-model build can additionally require the model with `/DRequireModel=1`.
+- **Installed on this Ally:** v2.0.0 installed over v1.0.1 in `%LOCALAPPDATA%\Programs\WinXotic Genesis`; the verified model was placed in `%LOCALAPPDATA%\WinXotic\Intelligence\Models`. The installed app starts from the installed path and shows the Axiom Intelligence panel with Atomic Core.
+- **Validation:** managed build succeeded; service harness passed 24/24 including memory remember/list/alias/export/import/forget and routine create/run. Installed app launch and Axiom panel were visually checked. Not yet validated: clean Windows install, real spoken microphone commands, Cyberpunk/PresentMon measurements, game configuration adapters, physical touch/controller regression, synchronized audio/video evidence, and the full Axiom 2.0 acceptance suite. The existing startup task still points to the old development build and could not be replaced without elevation.
+
 ## WinXotic Genesis v1.1.0 — 2026-12-17 (release candidate, not published)
 
 Adds **WinXotic Intelligence** as a native component of WinXotic Genesis. The public v1.0.1 release is unchanged and remains stable until validation and release authorization are complete.

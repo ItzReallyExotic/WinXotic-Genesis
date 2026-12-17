@@ -5,7 +5,7 @@ internal sealed class FakeHost : IIntelligenceHost
 {
     public string HubName => "Genesis Fullscreen";
     public string? SelectedGame => "Cyberpunk 2077";
-    public int Tdp; public string? Profile; public int Brightness; public string? ControllerMode;
+    public int Tdp; public string? Profile; public int Brightness; public string? ControllerMode; public int Refresh;
     public string? Navigated; public string? Launched; public string? TrailerGame; public string? TrailerSource;
     public string? DiagnosticsTopic; public bool UndoCalled; public bool Applied; public OptimizationPlan? AppliedPlan;
     public int Calls;
@@ -16,6 +16,7 @@ internal sealed class FakeHost : IIntelligenceHost
     public Task<ActionResult> SetProfileAsync(string profile, CancellationToken token) { Calls++; Profile = profile; return Task.FromResult(new ActionResult(true, $"Profile set to {profile}.", true)); }
     public Task<ActionResult> SetBrightnessAsync(int percent, CancellationToken token) { Calls++; Brightness = percent; return Task.FromResult(new ActionResult(true, $"Brightness set to {percent}%.", true)); }
     public Task<ActionResult> SetControllerModeAsync(string mode, CancellationToken token) { Calls++; ControllerMode = mode; return Task.FromResult(new ActionResult(true, $"Controller mode set to {mode}.", true)); }
+    public Task<ActionResult> SetRefreshRateAsync(int hz, CancellationToken token) { Calls++; Refresh = hz; return Task.FromResult(new ActionResult(true, $"Refresh rate set to {hz} Hz.", true)); }
     public Task<ActionResult> ImportTrailerAsync(string game, string source, CancellationToken token) { Calls++; TrailerGame = game; TrailerSource = source; return Task.FromResult(new ActionResult(true, $"Imported {source} trailer for {game}.", true)); }
     public Task<ActionResult> RunDiagnosticsAsync(string topic, CancellationToken token) { Calls++; DiagnosticsTopic = topic; return Task.FromResult(new ActionResult(true, "Measured telemetry: CPU 18W, GPU 22W, battery 84%. No stutter source confirmed in logs.", true)); }
     public Task<ActionResult> ApplyOptimizationAsync(OptimizationPlan plan, CancellationToken token) { Calls++; Applied = true; AppliedPlan = plan; return Task.FromResult(new ActionResult(true, $"Applied {plan.RecommendedTdpWatts}W plan for {plan.Game}.", true)); }
@@ -35,7 +36,7 @@ internal static class ServiceTests
             var svc = IntelligenceService.Shared;
             var host = new FakeHost();
             svc.AttachHost(host);
-            svc.ClearHistory(); svc.ClearProfiles();
+            svc.ClearHistory(); svc.ClearProfiles(); svc.Memory.Clear(); svc.Routines.Clear();
             int pass = 0, total = 0;
             void Check(string name, bool ok, string detail = "")
             {
@@ -73,9 +74,29 @@ internal static class ServiceTests
             r = Ask("Help me understand this screen.").GetAwaiter().GetResult();
             Check("help-current", r.Text.Contains("Genesis Fullscreen", StringComparison.OrdinalIgnoreCase), $"msg={r.Text}");
             r = Ask("Hello.").GetAwaiter().GetResult();
-            Check("greeting", r.Text.Contains("WinXotic Intelligence", StringComparison.OrdinalIgnoreCase), $"msg={r.Text}");
+            Check("greeting", r.Text.Contains("Axiom Intelligence", StringComparison.OrdinalIgnoreCase), $"msg={r.Text}");
             r = Ask("Where do I change my TDP?").GetAwaiter().GetResult();
             Check("navigate-tdp", host.Navigated == "performance" && r.Verified, $"nav={host.Navigated}");
+
+            r = Ask("Remember that I prefer 60 FPS over maximum graphics.").GetAwaiter().GetResult();
+            Check("memory-remember", svc.Memory.All().Any(m => m.Text.Contains("60 FPS", StringComparison.OrdinalIgnoreCase)) && r.Verified, $"count={svc.Memory.Count}");
+            r = Ask("What have I taught you?").GetAwaiter().GetResult();
+            Check("memory-list", r.Text.Contains("60 FPS", StringComparison.OrdinalIgnoreCase), $"msg={r.Text}");
+            r = Ask("When I say PlayStation, I mean Remote Play.").GetAwaiter().GetResult();
+            Check("memory-alias", svc.Memory.All().Any(m => m.Category == "alias" && m.Text.Contains("PlayStation", StringComparison.OrdinalIgnoreCase)), $"count={svc.Memory.Count}");
+            r = Ask("When I say bedtime mode, lower brightness to 20 percent, enable silent mode and set the refresh rate to 60 Hz.").GetAwaiter().GetResult();
+            Check("routine-create", svc.Routines.All().Any(x => x.Name == "bedtime mode") && r.Verified, $"routines={svc.Routines.Count} msg={r.Text}");
+            r = Ask("bedtime mode").GetAwaiter().GetResult();
+            Check("routine-run", host.Brightness == 20 && host.Profile == "silent" && host.Refresh == 60 && r.Verified, $"brightness={host.Brightness} profile={host.Profile} refresh={host.Refresh}");
+            string export = Path.Combine(Path.GetTempPath(), "axiom-memory-" + Guid.NewGuid().ToString("N") + ".axiom");
+            svc.Memory.ExportEncrypted(export);
+            int beforeImport = svc.Memory.Count;
+            svc.Memory.Clear();
+            int imported = svc.Memory.ImportEncrypted(export);
+            Check("memory-export-import", imported == beforeImport && svc.Memory.Count == beforeImport, $"before={beforeImport} imported={imported}");
+            try { File.Delete(export); } catch { }
+            r = Ask("Forget that.").GetAwaiter().GetResult();
+            Check("memory-forget", r.Verified, $"count={svc.Memory.Count}");
 
             // Disabled mode must not call host
             IntelligenceSettings.Enabled = false;

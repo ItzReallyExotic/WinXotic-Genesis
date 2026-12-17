@@ -16,8 +16,8 @@ public sealed class AtomicCoreHost : UserControl
         SetStyle(ControlStyles.SupportsTransparentBackColor | ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint, true);
         BackColor = Color.Transparent;
         TabStop = true;
-        AccessibleName = "WinXotic Intelligence";
-        AccessibleDescription = "Open WinXotic Intelligence";
+        AccessibleName = "Axiom Intelligence";
+        AccessibleDescription = "Open Axiom Intelligence";
         Core = new AtomicCoreControl();
         host = new ElementHost { Dock = DockStyle.Fill, BackColor = Color.Transparent, TabStop = false, Child = Core };
         Controls.Add(host);
@@ -25,7 +25,7 @@ public sealed class AtomicCoreHost : UserControl
         Click += (_, _) => Activated?.Invoke();
         KeyDown += OnKeyDown;
         var tip = new ToolTip();
-        tip.SetToolTip(this, "WinXotic Intelligence");
+        tip.SetToolTip(this, "Axiom Intelligence");
     }
 
     private void OnKeyDown(object? sender, KeyEventArgs e)

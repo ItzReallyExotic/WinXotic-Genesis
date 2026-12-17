@@ -260,6 +260,12 @@ Recursive discovery tests use the .NET SDK and an inert file with an .exe suffix
 
 The linked .NET 10 Windows test harness uses the existing FFmpeg and FFprobe executables on PATH. The optional `--player` checks use the registered Windows Media Player ActiveX control on an interactive Windows desktop. No YouTube tool, provider login or network access is used by the harness.
 
+## Axiom Intelligence 2.0 additions
+
+- Persistent memory and routines use Windows DPAPI through `crypt32.dll`; no new third-party package is added.
+- Model acquisition downloads the same Qwen3-4B-Instruct-2507 Q4_K_M GGUF from `https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF` and verifies SHA-256 `3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597`.
+- The slim installer omits the model and uses the integrity-checked acquisition path on first use. A local model file in `%LOCALAPPDATA%WinXoticIntelligenceModels` is used first.
+
 ## WinXotic Intelligence (v1.1.0)
 
 | Component | Version / artifact | Source | Licence |

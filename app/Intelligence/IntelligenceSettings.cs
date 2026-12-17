@@ -21,6 +21,8 @@ public static class IntelligenceSettings
     public static int OutputDevice { get => AppConfig.Get("intelligence_output_device", -1); set => AppConfig.Set("intelligence_output_device", value); }
     public static int AutoUnloadSeconds { get => Math.Clamp(AppConfig.Get("intelligence_auto_unload_seconds", 180), 30, 3600); set => AppConfig.Set("intelligence_auto_unload_seconds", Math.Clamp(value, 30, 3600)); }
     public static string Backend { get => AppConfig.GetString("intelligence_backend", "auto"); set => AppConfig.Set("intelligence_backend", value ?? "auto"); }
+    public static bool AllowModelDownload { get => AppConfig.IsNotFalse("intelligence_allow_model_download"); set => AppConfig.Set("intelligence_allow_model_download", value ? 1 : 0); }
+    public static bool MemoryEnabled { get => AppConfig.IsNotFalse("intelligence_memory_enabled"); set => AppConfig.Set("intelligence_memory_enabled", value ? 1 : 0); }
 
     public static void ApplyToState()
     {

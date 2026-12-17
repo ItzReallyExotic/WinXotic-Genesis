@@ -139,11 +139,13 @@ procedure VerifyIntelligencePayload;
 var
   Model, Svg, Notices: String;
 begin
-  Model := ExpandConstant('{app}IntelligenceAssetsQwen3-4B-Instruct-2507-Q4_K_M.gguf');
-  Svg := ExpandConstant('{app}IntelligenceAssetsatomic-core.svg');
-  Notices := ExpandConstant('{app}IntelligenceAssetsTHIRD_PARTY_NOTICES.md');
+  Model := ExpandConstant('{app}\Intelligence\Assets\Qwen3-4B-Instruct-2507-Q4_K_M.gguf');
+  Svg := ExpandConstant('{app}\Intelligence\Assets\atomic-core.svg');
+  Notices := ExpandConstant('{app}\Intelligence\Assets\THIRD_PARTY_NOTICES.md');
+#ifdef RequireModel
   if not FileExists(Model) then
-    RaiseException('WinXotic Intelligence model is missing from the installer payload.');
+    RaiseException('Axiom Intelligence model is missing from the installer payload.');
+#endif
   if not FileExists(Svg) then
     RaiseException('Atomic Core asset is missing from the installer payload.');
   if not FileExists(Notices) then

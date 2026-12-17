@@ -63,8 +63,11 @@ public sealed class LocalLlm : IDisposable
         if (!string.IsNullOrWhiteSpace(env) && File.Exists(env)) return env;
         string bundled = Path.Combine(AppContext.BaseDirectory, "Intelligence", "Assets", ModelFileName);
         if (File.Exists(bundled)) return bundled;
+        string local = ModelProvisioner.DefaultModelPath;
+        if (File.Exists(local)) return local;
         string dev = Path.Combine(Environment.CurrentDirectory, "app", "Intelligence", "Assets", ModelFileName);
-        return File.Exists(dev) ? dev : bundled;
+        if (File.Exists(dev)) return dev;
+        return local;
     }
 
     public async Task<bool> LoadAsync(CancellationToken token = default)
@@ -74,7 +77,18 @@ public sealed class LocalLlm : IDisposable
         try
         {
             if (IsLoaded) return true;
-            if (!File.Exists(ModelPath)) { status = "Model file missing"; lastError = ModelPath; return false; }
+            if (!File.Exists(ModelPath))
+            {
+                if (!IntelligenceSettings.AllowModelDownload) { status = "Model file missing"; lastError = ModelPath; return false; }
+                IsLoading = true; status = "Downloading model"; lastError = null;
+                try
+                {
+                    var progress = new Progress<double>(p => status = $"Downloading model {p * 100:0}%");
+                    await ModelProvisioner.EnsureAsync(ModelPath, progress, token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) { status = "Model download cancelled"; throw; }
+                catch (Exception ex) { status = "Model download failed"; lastError = ex.Message; return false; }
+            }
             IsLoading = true; status = "Loading model"; lastError = null;
             var sw = Stopwatch.StartNew();
             var mp = new ModelParams(ModelPath)

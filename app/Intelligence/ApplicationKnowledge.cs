@@ -5,7 +5,7 @@ public sealed record KnowledgeEntry(string Id, string Title, string[] Keywords, 
 // Versioned local knowledge built from the actual WinXotic Genesis feature set.
 public static class ApplicationKnowledge
 {
-    public const string Version = "1.0.1";
+    public const string Version = "2.0.0";
 
     public static readonly KnowledgeEntry[] Entries =
     [
@@ -45,8 +45,8 @@ public static class ApplicationKnowledge
         new("atmosphere", "Atmosphere Engine", ["atmosphere", "rain", "snow", "weather", "environmental audio", "visual effects"],
             "The Atmosphere Engine is a separate planned WinXotic feature. The Intelligence action interface is ready, but the engine is not installed in this build.",
             "atmosphere", ["No action is available until the Atmosphere Engine is installed."]),
-        new("intelligence", "WinXotic Intelligence", ["intelligence", "atomic core", "assistant", "voice", "microphone", "speak", "talk"],
-            "WinXotic Intelligence is the local assistant. Atomic Core is its icon and shows idle, listening, thinking, speaking, executing, success and attention states.",
+        new("intelligence", "Axiom Intelligence", ["intelligence", "atomic core", "assistant", "voice", "microphone", "speak", "talk"],
+            "Axiom Intelligence is the local assistant. Atomic Core is its icon and shows idle, listening, thinking, speaking, executing, success and attention states.",
             "intelligence", ["Click Atomic Core in any hub.", "Type a request or use push-to-talk.", "Use Stop to cancel speech or inference."])
     ];
 

@@ -47,7 +47,8 @@ public sealed class IntelligencePanel : WC.UserControl
         header.ColumnDefinitions.Add(new WC.ColumnDefinition { Width = W.GridLength.Auto });
         var titles = new WC.StackPanel();
         titles.Children.Add(Text("WINXOTIC GENESIS", compact ? 11 : 13, "#80E9FF", true));
-        titles.Children.Add(Text("Intelligence", compact ? 24 : 38, "#F3FAFF", true));
+        titles.Children.Add(Text("Axiom Intelligence", compact ? 22 : 36, "#F3FAFF", true));
+        titles.Children.Add(Text("Powered by Axiom Intelligence", compact ? 10 : 12, "#B36BFF", true));
         if (!compact) titles.Children.Add(Text("Your gaming environment. Under your command.", 15, "#A8BBD2"));
         header.Children.Add(titles);
         var headerButtons = new WC.StackPanel { Orientation = WC.Orientation.Horizontal, VerticalAlignment = W.VerticalAlignment.Top };
@@ -203,7 +204,7 @@ public sealed class IntelligencePanel : WC.UserControl
     {
         bool user = string.Equals(message.Role, "user", StringComparison.OrdinalIgnoreCase);
         var stack = new WC.StackPanel();
-        string role = user ? "You" : "WinXotic" + (message.Verified ? " · verified" : "");
+        string role = user ? "You" : "Axiom" + (message.Verified ? " · verified" : "");
         stack.Children.Add(Text(role, 11, user ? "#A8BBD2" : "#80E9FF", true));
         var body = new WC.TextBlock
         {
@@ -230,7 +231,7 @@ public sealed class IntelligencePanel : WC.UserControl
         statusText.Text = $"{s.State} · {s.Status}";
         string voice = IntelligenceSettings.VoiceCommands ? "on" : "off";
         string spoken = IntelligenceSettings.SpokenResponses ? "on" : "off";
-        modelText.Text = $"Model: {service.Llm.Status} · Voice {voice} · Speech {spoken}";
+        modelText.Text = $"Model: {service.Llm.Status} · Voice {voice} · Speech {spoken} · Memory {service.Memory.Count} · Routines {service.Routines.Count}";
         micButton.Content = service.IsListening ? "Stop talking" : "Talk";
         voiceButton.Content = IntelligenceSettings.SpokenResponses ? "Voice on" : "Voice off";
         var plan = service.PendingPlan;
@@ -297,10 +298,12 @@ public sealed class IntelligencePanel : WC.UserControl
         var head = new WC.DockPanel { Margin = new W.Thickness(0, 0, 0, 12) };
         var close = Btn("Close", () => settingsPanel.Visibility = W.Visibility.Collapsed);
         WC.DockPanel.SetDock(close, WC.Dock.Right); head.Children.Add(close);
-        head.Children.Add(Text("Intelligence settings", 24, "#F3FAFF", true));
+        head.Children.Add(Text("Axiom settings", 24, "#F3FAFF", true));
         panel.Children.Add(head);
         panel.Children.Add(Text("Core", 12, "#80E9FF", true));
-        AddCheck(panel, "enabled", "Enable Intelligence", () => IntelligenceSettings.Enabled, v => IntelligenceSettings.Enabled = v);
+        AddCheck(panel, "enabled", "Enable Axiom", () => IntelligenceSettings.Enabled, v => IntelligenceSettings.Enabled = v);
+        AddCheck(panel, "memory", "Persistent memory", () => IntelligenceSettings.MemoryEnabled, v => IntelligenceSettings.MemoryEnabled = v);
+        AddCheck(panel, "download", "Download model when missing", () => IntelligenceSettings.AllowModelDownload, v => IntelligenceSettings.AllowModelDownload = v);
         AddCheck(panel, "voice", "Voice commands (push-to-talk)", () => IntelligenceSettings.VoiceCommands, v => IntelligenceSettings.VoiceCommands = v);
         AddCheck(panel, "spoken", "Spoken responses", () => IntelligenceSettings.SpokenResponses, v => IntelligenceSettings.SpokenResponses = v);
         AddCheck(panel, "continuous", "Continuous conversation", () => IntelligenceSettings.ContinuousConversation, v => IntelligenceSettings.ContinuousConversation = v);
@@ -335,6 +338,10 @@ public sealed class IntelligencePanel : WC.UserControl
         modelButtons.Children.Add(Btn("Unload model", () => { service.UnloadModel(); RefreshState(); }));
         modelButtons.Children.Add(Btn("Clear history", () => { service.ClearHistory(); historyPanel.Children.Clear(); RefreshState(); }));
         modelButtons.Children.Add(Btn("Clear learned profiles", () => { service.ClearProfiles(); RefreshState(); }));
+        modelButtons.Children.Add(Btn("Export memory", () => { try { string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinXotic", "Intelligence", "axiom-memory-export.axiom"); service.Memory.ExportEncrypted(path); service.Add("assistant", "Encrypted memory export saved to " + path, "memory", true); } catch (Exception ex) { service.Add("assistant", "Memory export failed: " + ex.Message, "memory", false); } RefreshState(); }));
+        modelButtons.Children.Add(Btn("Import memory", () => { try { string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinXotic", "Intelligence", "axiom-memory-export.axiom"); int n = service.Memory.ImportEncrypted(path); service.Add("assistant", $"Imported {n} memory entries.", "memory", true); } catch (Exception ex) { service.Add("assistant", "Memory import failed: " + ex.Message, "memory", false); } RefreshState(); }));
+        modelButtons.Children.Add(Btn("Clear memory", () => { service.Memory.Clear(); RefreshState(); }));
+        modelButtons.Children.Add(Btn("Verify model", () => { bool ok = ModelProvisioner.Verify(service.Llm.ModelPath, out string actual); service.Add("assistant", ok ? "Model checksum verified." : "Model checksum mismatch or file missing: " + actual, "model", ok); RefreshState(); }));
         foreach (WC.Button b in modelButtons.Children) b.Margin = new W.Thickness(0, 0, 6, 6);
         panel.Children.Add(modelButtons);
         panel.Children.Add(Text("All core intelligence runs locally. Conversation history and learned profiles stay in %LOCALAPPDATA%\\WinXotic\\Intelligence. Disabling Intelligence does not disable normal WinXotic controls.", 12, "#A8BBD2"));
@@ -387,7 +394,7 @@ public sealed class IntelligencePanel : WC.UserControl
         loadingSettings = true;
         try
         {
-            SetCheck("enabled", IntelligenceSettings.Enabled); SetCheck("voice", IntelligenceSettings.VoiceCommands);
+            SetCheck("enabled", IntelligenceSettings.Enabled); SetCheck("memory", IntelligenceSettings.MemoryEnabled); SetCheck("download", IntelligenceSettings.AllowModelDownload); SetCheck("voice", IntelligenceSettings.VoiceCommands);
             SetCheck("spoken", IntelligenceSettings.SpokenResponses); SetCheck("continuous", IntelligenceSettings.ContinuousConversation);
             SetCheck("adaptive", IntelligenceSettings.AdaptivePerformance); SetCheck("library", IntelligenceSettings.LibraryManagement);
             SetCheck("diagnostics", IntelligenceSettings.AutomaticDiagnostics); SetCheck("suspend", IntelligenceSettings.SuspendDuringGame);

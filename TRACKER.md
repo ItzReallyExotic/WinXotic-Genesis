@@ -34,3 +34,11 @@ Status key: Implemented / Compiled / Automatically tested / Installed / Publishe
 | Intelligence installer payload | Implemented / Compiled / Payload verified | Publish payload 2.7 GB includes model, SVG, notices, CPU/Vulkan runtimes. Installer script verifies model/SVG/notices. Built installer 2,564,575,585 bytes (2.39 GiB, SHA-256 `4455d4c6b095b624ee16b23095753b0238bb1d0cc55accf2b19bb5eac203c6fa`); exceeds GitHub 2 GiB per-asset limit; clean Windows install not yet run. |
 | Cyberpunk optimization / PresentMon | Pending | Planner produces hardware-aware plans and approval; no PresentMon FPS measurement or game configuration adapters yet. No FPS claimed. |
 | Release publication | Not published | Public v1.0.1 remains stable. v1.1.0 awaits validation gates and release authorization. |
+| Axiom Intelligence 2.0 branding | Implemented / Compiled / Visually checked | Axiom Intelligence and Powered by Axiom Intelligence in Side Hub, WinXotic Fullscreen Home and Genesis; Atomic Core preserved; version 2.0.0. |
+| Persistent memory | Implemented / Compiled / Automatically tested | DPAPI-encrypted local store with categories, scope, confidence, provenance and revisions; remember/list/forget/alias/export/import tested. |
+| Teachable routines | Implemented / Compiled / Automatically tested | Natural-language routine parser and typed execution; bedtime routine created and ran with brightness 20%, silent profile and 60 Hz readback in harness. |
+| Model acquisition | Implemented / Compiled / Payload verified | Slim installer 101 MB; model downloader verifies exact Qwen SHA-256; local model used first. Download path not exercised end-to-end in this pass. |
+| Axiom v2.0.0 installer | Built / Installed | Slim installer 105,833,645 bytes, SHA-256 5e277fe919b946c44554b396950b7f06df0b036bb19ed3f380bcc63a5a611787; installed over v1.0.1; installed app launches from installed path. |
+| Axiom startup task | Blocked | Existing GHelper_* task points to old development build and cannot be replaced without elevation. |
+| Axiom 2.0 acceptance suite | Pending | Clean Windows install, real microphone speech, Cyberpunk/PresentMon, game adapters, touch/controller regression, audio/video evidence and full A-G tests not run. |
+| Axiom v2.0.0 release | Not published | Release candidate only; open gates above must pass before GitHub publication. |

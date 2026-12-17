@@ -9,7 +9,7 @@ namespace GHelper;
 
 public partial class SettingsForm : IIntelligenceHost
 {
-    private sealed record IntelligenceSnapshot(int? Tdp, int? Profile, int? Brightness, ControllerMode? Controller);
+    private sealed record IntelligenceSnapshot(int? Tdp, int? Profile, int? Brightness, ControllerMode? Controller, int? Refresh = null);
 
     private IntelligenceSnapshot? intelligenceSnapshot;
     private bool intelligenceAttached;
@@ -59,7 +59,7 @@ public partial class SettingsForm : IIntelligenceHost
         if (dest == "intelligence")
         {
             OpenIntelligence();
-            return new ActionResult(true, "Opened WinXotic Intelligence.", true);
+            return new ActionResult(true, "Opened Axiom Intelligence.", true);
         }
         if (dest == "current")
             return new ActionResult(true, $"You are already in {HubName}.", true);
@@ -140,7 +140,7 @@ public partial class SettingsForm : IIntelligenceHost
     {
         if (watts < AsusACPI.MinTotal || watts > AsusACPI.MaxTotal)
             return new ActionResult(false, $"TDP must be between {AsusACPI.MinTotal} and {AsusACPI.MaxTotal} W on this device.", false);
-        intelligenceSnapshot = new IntelligenceSnapshot(AppConfig.GetMode("limit_total"), Modes.GetCurrent(), null, null);
+        intelligenceSnapshot = new IntelligenceSnapshot(AppConfig.GetMode("limit_total"), Modes.GetCurrent(), null, null, null);
         AppConfig.SetMode("limit_total", watts);
         Program.modeControl.SetPower();
         await Task.Delay(300, token).ConfigureAwait(false);
@@ -160,7 +160,7 @@ public partial class SettingsForm : IIntelligenceHost
             _ => -1
         };
         if (id < 0) return new ActionResult(false, "Use Silent, Balanced or Turbo.", false);
-        intelligenceSnapshot = new IntelligenceSnapshot(AppConfig.GetMode("limit_total"), Modes.GetCurrent(), null, null);
+        intelligenceSnapshot = new IntelligenceSnapshot(AppConfig.GetMode("limit_total"), Modes.GetCurrent(), null, null, null);
         Program.modeControl.SetPerformanceMode(id);
         await Task.Delay(1300, token).ConfigureAwait(false);
         bool verified = Modes.GetCurrent() == id;
@@ -174,14 +174,14 @@ public partial class SettingsForm : IIntelligenceHost
         var reading = LcdBrightness.Read();
         if (reading != null)
         {
-            intelligenceSnapshot = new IntelligenceSnapshot(null, null, reading.Percent, null);
+            intelligenceSnapshot = new IntelligenceSnapshot(null, null, reading.Percent, null, null);
             var (confirmed, current) = await LcdBrightness.ChangeAsync(reading.Instance, percent, LcdBrightness.Read, LcdBrightness.Set, token).ConfigureAwait(false);
             return new ActionResult(confirmed, confirmed ? $"Brightness set to {percent}%." : $"Brightness change was not confirmed. Current reading: {current?.Percent.ToString() ?? "unavailable"}%.", confirmed);
         }
         try
         {
             int before = ScreenBrightness.Get();
-            intelligenceSnapshot = new IntelligenceSnapshot(null, null, before, null);
+            intelligenceSnapshot = new IntelligenceSnapshot(null, null, before, null, null);
             ScreenBrightness.Set(percent);
             await Task.Delay(250, token).ConfigureAwait(false);
             int after = ScreenBrightness.Get();
@@ -203,11 +203,26 @@ public partial class SettingsForm : IIntelligenceHost
             _ => ControllerMode.Skip
         };
         if (target == ControllerMode.Skip) return new ActionResult(false, "Use Auto, Gamepad, WASD or Mouse.", false);
-        intelligenceSnapshot = new IntelligenceSnapshot(null, null, null, Program.allyControl.Mode);
+        intelligenceSnapshot = new IntelligenceSnapshot(null, null, null, Program.allyControl.Mode, null);
         Program.allyControl.SetControllerMode(target);
         await Task.Delay(200, token).ConfigureAwait(false);
         bool verified = Program.allyControl.Mode == target;
         return new ActionResult(verified, verified ? $"Controller mode set to {target}." : $"Requested {target}, but the controller reports {Program.allyControl.Mode}.", verified);
+    }
+
+    public async Task<ActionResult> SetRefreshRateAsync(int hz, CancellationToken token)
+    {
+        var screen = ScreenNative.FindLaptopScreen(true);
+        if (screen == null) return new ActionResult(false, "No supported laptop display was found.", false);
+        int max = ScreenNative.GetMaxRefreshRate(screen);
+        if (hz < 30 || (max > 0 && hz > max)) return new ActionResult(false, $"Refresh rate must be between 30 and {max} Hz on this display.", false);
+        int before = ScreenNative.GetRefreshRate(screen);
+        intelligenceSnapshot = new IntelligenceSnapshot(null, null, null, null, before > 0 ? before : null);
+        ScreenNative.SetRefreshRate(screen, hz);
+        await Task.Delay(350, token).ConfigureAwait(false);
+        int after = ScreenNative.GetRefreshRate(screen);
+        bool ok = after == hz;
+        return new ActionResult(ok, ok ? $"Refresh rate set to {hz} Hz." : $"Requested {hz} Hz, but the display reports {after} Hz.", ok);
     }
 
     public async Task<ActionResult> ImportTrailerAsync(string game, string source, CancellationToken token)
@@ -272,7 +287,7 @@ public partial class SettingsForm : IIntelligenceHost
 
     public async Task<ActionResult> ApplyOptimizationAsync(OptimizationPlan plan, CancellationToken token)
     {
-        intelligenceSnapshot = new IntelligenceSnapshot(AppConfig.GetMode("limit_total"), Modes.GetCurrent(), null, null);
+        intelligenceSnapshot = new IntelligenceSnapshot(AppConfig.GetMode("limit_total"), Modes.GetCurrent(), null, null, null);
         var steps = new List<string>();
         if (plan.ProfileMode is int profile)
         {
@@ -320,6 +335,11 @@ public partial class SettingsForm : IIntelligenceHost
         {
             var result = await SetBrightnessAsync(brightness, token).ConfigureAwait(false);
             steps.Add(result.Message);
+        }
+        if (snapshot.Refresh is int refresh)
+        {
+            var rr = await SetRefreshRateAsync(refresh, token).ConfigureAwait(false);
+            steps.Add(rr.Message);
         }
         if (snapshot.Controller is ControllerMode controller && Program.allyControl != null)
         {
