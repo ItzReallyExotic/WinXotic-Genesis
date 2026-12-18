@@ -509,7 +509,7 @@ internal partial class GenesisFullscreenView
             int gameIndex = CarouselPhysics.WrapIndex(index, games.Count, offset);
             var item = games[gameIndex];
             int cardOffset = offset;
-            var card = ActionButton("Browse " + item.Name, () => { if (cardOffset == 0) ToggleTrailerPlayback(); else Select(cardOffset); });
+            var card = ActionButton("Browse " + item.Name, () => { if (cardOffset == 0) _ = LaunchSelectedAsync(); else Select(cardOffset); });
             card.HorizontalContentAlignment = W.HorizontalAlignment.Stretch;
             card.VerticalContentAlignment = W.VerticalAlignment.Stretch;
             card.Padding = new W.Thickness(2);
@@ -536,14 +536,6 @@ internal partial class GenesisFullscreenView
             BindShelfCard(source);
             shelfCards.Add(new CarouselItem(card, offset));
             if (offset == 0) shelfCenter = card;
-            card.PreviewKeyDown += (_, e) =>
-            {
-                if (e.Key is WIn.Key.Left or WIn.Key.Right && WIn.Keyboard.FocusedElement is not WC.TextBox)
-                {
-                    e.Handled = true;
-                    Select(e.Key == WIn.Key.Left ? -1 : 1);
-                }
-            };
         }
         viewport.Loaded += (_, _) => { if (ReferenceEquals(shelfViewport, viewport)) ArrangeShelfCards(); };
         viewport.SizeChanged += (_, _) => { if (ReferenceEquals(shelfViewport, viewport)) ArrangeShelfCards(); };
@@ -1153,33 +1145,15 @@ internal partial class GenesisFullscreenView
             return;
         }
         if (WIn.Keyboard.FocusedElement is WC.TextBox or WC.Slider) return;
-        if (WIn.Keyboard.FocusedElement is WC.Button { Tag: "CategoryChip" })
+        if (panelOpen) return;
+        if (e.Key is WIn.Key.Left or WIn.Key.Right or WIn.Key.Up or WIn.Key.Down)
         {
-            if (e.Key is WIn.Key.Left or WIn.Key.Right)
-            {
-                MoveCategoryFocus(e.Key == WIn.Key.Left ? -1 : 1);
-                e.Handled = true;
-                return;
-            }
-            if (e.Key == WIn.Key.Down)
-            {
-                shelfCenter?.Focus();
-                e.Handled = true;
-                return;
-            }
-        }
-        if (e.Key == WIn.Key.Up && WIn.Keyboard.FocusedElement is WC.Button { Tag: "ShelfItem" })
-        {
-            FocusActiveCategoryChip();
+            int direction = e.Key switch { WIn.Key.Up => 1, WIn.Key.Down => 2, WIn.Key.Left => 4, _ => 8 };
+            RouteDirection(direction);
             e.Handled = true;
             return;
         }
-        if (e.Key is WIn.Key.Left or WIn.Key.Right)
-        {
-            MoveSelection(e.Key == WIn.Key.Left ? -1 : 1);
-            e.Handled = true;
-        }
-        else if (e.Key == WIn.Key.Space && WIn.Keyboard.FocusedElement is not WC.Button)
+        if (e.Key == WIn.Key.Space && WIn.Keyboard.FocusedElement is not WC.Button)
         {
             TogglePausePlay();
             e.Handled = true;
@@ -1188,10 +1162,16 @@ internal partial class GenesisFullscreenView
 
     internal void FocusFirst()
     {
+        focusRegion = FocusRegion.Carousel;
         _ = Dispatcher.InvokeAsync(() =>
         {
             if (closed) return;
-            if (shelfCenter is { IsLoaded: true }) shelfCenter.Focus();
+            if (shelfCenter != null)
+            {
+                focusRegion = FocusRegion.Carousel;
+                shelfCenter.Focus();
+                shelfCenter.BringIntoView();
+            }
             else playButton?.Focus();
         }, WTh.DispatcherPriority.Input);
     }

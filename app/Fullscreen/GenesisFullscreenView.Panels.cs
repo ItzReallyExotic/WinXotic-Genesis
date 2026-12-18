@@ -196,7 +196,12 @@ internal partial class GenesisFullscreenView
         _ = Dispatcher.InvokeAsync(() =>
         {
             if (closed || panelOpen) return;
-            if (shelfCenter is { IsLoaded: true }) shelfCenter.Focus();
+            if (shelfCenter != null)
+            {
+                focusRegion = FocusRegion.Carousel;
+                shelfCenter.Focus();
+                shelfCenter.BringIntoView();
+            }
             else playButton?.Focus();
         }, WTh.DispatcherPriority.Input);
     }

@@ -75,6 +75,7 @@ internal partial class GenesisFullscreenView : WC.UserControl
         toastTimer.Tick += (_, _) => { toastTimer.Stop(); Toast.Visibility = W.Visibility.Collapsed; };
         searchTimer.Tick += (_, _) => { searchTimer.Stop(); if (!closed && started) RefreshList(Current?.Path); };
         PreviewKeyDown += OnPreviewKeyDown;
+        AddHandler(WIn.Keyboard.GotKeyboardFocusEvent, new WIn.KeyboardFocusChangedEventHandler(OnViewFocusChanged), true);
         Loaded += (_, _) => MotionState();
     }
 
@@ -214,7 +215,8 @@ internal partial class GenesisFullscreenView : WC.UserControl
         Rail.Children.Add(NavButton("Library", "\uE8F1", () => SetView(0)));
         Rail.Children.Add(NavButton("Recent", "\uE81C", () => SetView(1)));
         Rail.Children.Add(NavButton("Favorites", "\uE734", () => SetView(2)));
-        Rail.Children.Add(NavButton("Collections", "\uE8B7", CycleCollection, t => collectionsLabel = t));
+        collectionsButton = NavButton("Collections", "\uE8B7", CycleCollection, t => collectionsLabel = t);
+        Rail.Children.Add(collectionsButton);
         Rail.Children.Add(NavButton("Trailer actions", "\uE768", () => OpenTrailerActionsPanel()));
         Rail.Children.Add(NavButton("Trailer queue", "\uE8FD", ShowQueue));
         Rail.Children.Add(NavButton("Trailer settings", "\uE713", OpenTrailerSettings));
@@ -620,11 +622,14 @@ internal partial class GenesisFullscreenView : WC.UserControl
         if (index < 0 && filtered.Count > 0) index = 0;
         if (filtered.Count == 0) index = -1;
         selectedIndex = index;
+        bool restoreCarouselFocus = !panelOpen && focusRegion == FocusRegion.Carousel &&
+            (WIn.Keyboard.FocusedElement is null || WIn.Keyboard.FocusedElement is WC.Button { Tag: "ShelfItem" });
         UpdateTabs();
         UpdateCategoryRow();
         UpdateCollectionsLabel();
         BuildShelf();
         ShowSelection(true);
+        if (restoreCarouselFocus) FocusCarouselCenter();
     }
 
     private int IndexOfPath(string path)
@@ -675,6 +680,9 @@ internal partial class GenesisFullscreenView : WC.UserControl
         selectedIndex = next;
         UpdateShelfSelection();
         ShowSelection(true);
+        if (focusRegion == FocusRegion.Carousel || WIn.Keyboard.FocusedElement is null ||
+            WIn.Keyboard.FocusedElement is WC.Button { Tag: "ShelfItem" })
+            FocusCarouselCenter();
     }
 
     private void ShowSelection(bool autoplay)
@@ -952,6 +960,7 @@ internal partial class GenesisFullscreenView : WC.UserControl
             double left = origin.X, right = left + width;
             double viewLeft = categoryHost.HorizontalOffset;
             double viewWidth = categoryHost.ViewportWidth > 0 ? categoryHost.ViewportWidth : categoryHost.ActualWidth;
+            if (viewWidth <= 0) return;
             double offset = viewLeft;
             if (left < viewLeft) offset = left;
             else if (right > viewLeft + viewWidth) offset = right - viewWidth;

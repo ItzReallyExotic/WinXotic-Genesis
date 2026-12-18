@@ -11,6 +11,7 @@ internal sealed class GenesisFullscreenForm : Form
     private readonly LibraryMediaQueue media;
     private readonly LibraryMediaQueue? ownedMedia;
     private readonly Action returnToHud;
+    private readonly ElementHost elementHost;
     private readonly System.Windows.Forms.Timer gamepad = new() { Interval = 65 };
     private ushort previousInput;
     private int heldDirection;
@@ -44,7 +45,7 @@ internal sealed class GenesisFullscreenForm : Form
         ShowInTaskbar = false;
         KeyPreview = true;
 
-        var elementHost = new ElementHost
+        elementHost = new ElementHost
         {
             Dock = DockStyle.Fill, BackColor = Color.FromArgb(3, 7, 19)
         };
@@ -73,6 +74,7 @@ internal sealed class GenesisFullscreenForm : Form
             if (Visible)
             {
                 view.SetActive(true);
+                elementHost.Focus();
                 view.FocusFirst();
             }
             else view.SetActive(false);
@@ -120,6 +122,12 @@ internal sealed class GenesisFullscreenForm : Form
     {
         if (closing || IsDisposed || !Visible || view == null) return;
         if (ScreenNavigation.HasChildRoute(this)) return;
+        if (!view.IsKeyboardFocusWithin && !closing)
+        {
+            // Controller input must work without a mouse or touch click first.
+            elementHost.Focus();
+            view.FocusFirst();
+        }
         ushort now = LibraryGamepad.Read();
         int pressed = now & ~previousInput;
         previousInput = now;
@@ -134,7 +142,7 @@ internal sealed class GenesisFullscreenForm : Form
         {
             heldDirection = 0;
             view.HandleGamepad(pressed & ~15);
-            if ((pressed & 15) == 0) return;
+            return;
         }
         int direction = now & 15;
         if (direction == 0)

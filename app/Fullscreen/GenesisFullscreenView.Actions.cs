@@ -170,7 +170,15 @@ internal partial class GenesisFullscreenView
 
     private async Task LaunchSelectedAsync()
     {
-        if (closed || launching || Current is not { } game) return;
+        if (closed || launching || launchPending || Current is not { } game) return;
+        launchPending = true;
+        try { await LaunchSelectedCoreAsync(game); }
+        finally { launchPending = false; }
+    }
+
+    private async Task LaunchSelectedCoreAsync(LibraryGame game)
+    {
+        if (closed || launching) return;
         var actions = LibraryLauncher.Actions(game);
         if (actions.Count == 0)
         {
@@ -300,7 +308,10 @@ internal partial class GenesisFullscreenView
             if (!closed)
             {
                 if (!host.Visible) ShowAfterGameplay();
-                Notify("Could not launch " + game.Name + ": " + ex.Message);
+                string message = ex is System.ComponentModel.Win32Exception
+                    ? ex.Message + " Check Launch actions for this game."
+                    : ex.Message;
+                Notify("Could not launch " + game.Name + ": " + message);
             }
         }
         finally
@@ -312,15 +323,197 @@ internal partial class GenesisFullscreenView
             {
                 media.Suspend(false);
                 RefreshList(game.Path);
+                FocusFirst();
             }
         }
     }
 
-    // ---------- Original controller router (LibraryGamepad) bindings ----------
+    // ---------- Explicit focus regions and controller routing ----------
+
+    private enum FocusRegion { None, Sidebar, Filters, Carousel }
+    private FocusRegion focusRegion = FocusRegion.Carousel;
+    private WC.Button? collectionsButton;
+    private W.UIElement? lastSidebarFocus;
+    private W.UIElement? lastFilterFocus;
+    private bool launchPending;
+
+    private void OnViewFocusChanged(object sender, WIn.KeyboardFocusChangedEventArgs e)
+    {
+        if (closed) return;
+        var region = RegionOf(e.NewFocus as W.DependencyObject);
+        if (region == FocusRegion.None) return;
+        focusRegion = region;
+        if (region == FocusRegion.Sidebar && e.NewFocus is W.UIElement sidebar) lastSidebarFocus = sidebar;
+        else if (region == FocusRegion.Filters && e.NewFocus is W.UIElement filter) lastFilterFocus = filter;
+    }
+
+    private FocusRegion RegionOf(W.DependencyObject? node)
+    {
+        if (node == null) return FocusRegion.None;
+        if (IsWithin(node, Rail)) return FocusRegion.Sidebar;
+        if (IsWithin(node, categoryStack)) return FocusRegion.Filters;
+        if (IsWithin(node, shelfHost) || IsWithin(node, shelfTrack)) return FocusRegion.Carousel;
+        return FocusRegion.None;
+    }
+
+    private static bool IsWithin(W.DependencyObject? node, W.DependencyObject? ancestor)
+    {
+        if (node == null || ancestor == null) return false;
+        while (node != null)
+        {
+            if (ReferenceEquals(node, ancestor)) return true;
+            node = node is W.Media.Visual or W.Media.Media3D.Visual3D
+                ? W.Media.VisualTreeHelper.GetParent(node)
+                : W.LogicalTreeHelper.GetParent(node);
+        }
+        return false;
+    }
+
+    private void FocusCarouselCenter()
+    {
+        focusRegion = FocusRegion.Carousel;
+        if (shelfCenter == null) return;
+        if (!shelfCenter.Focus())
+            _ = Dispatcher.InvokeAsync(() =>
+            {
+                if (!closed && shelfCenter != null) shelfCenter.Focus();
+            }, System.Windows.Threading.DispatcherPriority.Input);
+        if (shelfCenter.IsLoaded) shelfCenter.BringIntoView();
+    }
+
+    private void FocusFilterBar()
+    {
+        if (categoryChips.Count == 0) return;
+        WC.Button? target = lastFilterFocus as WC.Button;
+        if (target == null || !categoryChips.Any(item => ReferenceEquals(item.Button, target)))
+        {
+            var active = categoryChips.FirstOrDefault(item =>
+                item.Platform != null && platformFilter != null && platformFilter.Equals(item.Platform, StringComparison.OrdinalIgnoreCase) ||
+                item.Collection != null && collectionFilter != null && collectionFilter.Equals(item.Collection, StringComparison.OrdinalIgnoreCase));
+            target = active.Button ?? categoryChips[0].Button;
+        }
+        if (target == null) return;
+        focusRegion = FocusRegion.Filters;
+        target.Focus();
+        EnsureCategoryChipVisible(target);
+    }
+
+    private void FocusCollectionsSidebar()
+    {
+        W.UIElement? target = lastSidebarFocus;
+        if (target == null || !IsWithin(target, Rail) || !target.IsEnabled || target.Visibility != W.Visibility.Visible)
+            target = collectionsButton;
+        if (target == null) return;
+        focusRegion = FocusRegion.Sidebar;
+        target.Focus();
+    }
+
+    private int FocusedFilterIndex()
+    {
+        var focused = WIn.Keyboard.FocusedElement;
+        int index = categoryChips.FindIndex(item => ReferenceEquals(item.Button, focused));
+        if (index >= 0) return index;
+        if (lastFilterFocus != null) index = categoryChips.FindIndex(item => ReferenceEquals(item.Button, lastFilterFocus));
+        if (index >= 0) return index;
+        index = categoryChips.FindIndex(item =>
+            item.Platform != null && platformFilter != null && platformFilter.Equals(item.Platform, StringComparison.OrdinalIgnoreCase) ||
+            item.Collection != null && collectionFilter != null && collectionFilter.Equals(item.Collection, StringComparison.OrdinalIgnoreCase));
+        return index >= 0 ? index : 0;
+    }
+
+    private void MoveFilterFocus(int delta)
+    {
+        if (categoryChips.Count == 0) return;
+        int index = FocusedFilterIndex();
+        if (delta < 0 && index <= 0)
+        {
+            FocusCollectionsSidebar();
+            return;
+        }
+        int next = Math.Clamp(index + delta, 0, categoryChips.Count - 1);
+        if (next == index && delta > 0) return;
+        var target = categoryChips[next].Button;
+        focusRegion = FocusRegion.Filters;
+        target.Focus();
+        EnsureCategoryChipVisible(target);
+    }
+
+    private void MoveSidebarFocus(int delta)
+    {
+        var items = Rail.Children.OfType<W.UIElement>()
+            .Where(item => item.Focusable && item.IsEnabled && item.Visibility == W.Visibility.Visible)
+            .ToArray();
+        if (items.Length == 0) return;
+        var focused = WIn.Keyboard.FocusedElement as W.UIElement;
+        int index = Array.IndexOf(items, focused);
+        if (index < 0 && lastSidebarFocus != null) index = Array.IndexOf(items, lastSidebarFocus);
+        if (index < 0 && collectionsButton != null) index = Array.IndexOf(items, collectionsButton);
+        if (index < 0) index = 0;
+        int next = Math.Clamp(index + delta, 0, items.Length - 1);
+        focusRegion = FocusRegion.Sidebar;
+        items[next].Focus();
+    }
+
+    private bool RouteDirection(int direction)
+    {
+        if (closed) return false;
+        var focused = WIn.Keyboard.FocusedElement;
+        if (focused is WC.Slider) return false;
+        if (focused is WC.TextBox)
+        {
+            if (RegionOf(focused as W.DependencyObject) == FocusRegion.Sidebar && direction is 1 or 2)
+            {
+                MoveSidebarFocus(direction == 1 ? -1 : 1);
+                return true;
+            }
+            return false;
+        }
+        var region = RegionOf(focused as W.DependencyObject);
+        if (region == FocusRegion.None)
+        {
+            if (focused == null)
+            {
+                region = focusRegion == FocusRegion.None ? FocusRegion.Carousel : focusRegion;
+            }
+            else if (focused is W.UIElement element)
+            {
+                if (direction is 1 or 2)
+                {
+                    var request = new WIn.TraversalRequest(direction == 1
+                        ? WIn.FocusNavigationDirection.Up : WIn.FocusNavigationDirection.Down);
+                    if (!element.MoveFocus(request)) FocusCarouselCenter();
+                    return true;
+                }
+                region = FocusRegion.Carousel;
+            }
+            else return false;
+        }
+        switch (region)
+        {
+            case FocusRegion.Sidebar:
+                if (direction == 8) { FocusFilterBar(); return true; }
+                if (direction is 1 or 2) { MoveSidebarFocus(direction == 1 ? -1 : 1); return true; }
+                return true;
+            case FocusRegion.Filters:
+                if (direction == 2) { FocusCarouselCenter(); return true; }
+                if (direction == 4) { MoveFilterFocus(-1); return true; }
+                if (direction == 8) { MoveFilterFocus(1); return true; }
+                return true;
+            case FocusRegion.Carousel:
+                if (direction == 1) { FocusFilterBar(); return true; }
+                if (direction == 2) return true;
+                focusRegion = FocusRegion.Carousel;
+                if (direction == 4) MoveSelection(-1);
+                else if (direction == 8) MoveSelection(1);
+                FocusCarouselCenter();
+                return true;
+        }
+        return false;
+    }
 
     internal void HandleGamepad(int pressed)
     {
-        if (closed || launching) return;
+        if (closed) return;
         if (PanelOpen)
         {
             if ((pressed & 0x1000) != 0) { GamepadActivate(); return; }
@@ -328,6 +521,7 @@ internal partial class GenesisFullscreenView
             if (nav != 0) GamepadDirection(nav);
             return;
         }
+        if (launching) return;
         if ((pressed & 0x1000) != 0) { GamepadActivate(); return; }
         if ((pressed & 0x4000) != 0) { ToggleMute(); return; }
         if ((pressed & 0x8000) != 0) { ToggleFavorite(); return; }
@@ -340,7 +534,7 @@ internal partial class GenesisFullscreenView
 
     internal void GamepadDirection(int direction)
     {
-        if (closed) return;
+        if (closed || direction == 0) return;
         if (PanelOpen)
         {
             var focused = WIn.Keyboard.FocusedElement as W.UIElement;
@@ -355,37 +549,65 @@ internal partial class GenesisFullscreenView
                 (panelBack ?? focused)?.MoveFocus(new WIn.TraversalRequest(WIn.FocusNavigationDirection.Next));
             return;
         }
-        if (WIn.Keyboard.FocusedElement is WC.Button { Tag: "CategoryChip" })
-        {
-            if (direction is 4 or 8) MoveCategoryFocus(direction == 4 ? -1 : 1);
-            else if (direction == 2) shelfCenter?.Focus();
-            else FocusActiveCategoryChip();
-            return;
-        }
-        if (direction == 1 && WIn.Keyboard.FocusedElement is WC.Button { Tag: "ShelfItem" })
-        {
-            FocusActiveCategoryChip();
-            return;
-        }
-        if (direction == 4) { MoveSelection(-1); return; }
-        if (direction == 8) { MoveSelection(1); return; }
-        if (WIn.Keyboard.FocusedElement is W.UIElement element)
-        {
-            var request = new WIn.TraversalRequest(direction == 1
-                ? WIn.FocusNavigationDirection.Up : WIn.FocusNavigationDirection.Down);
-            if (!element.MoveFocus(request)) shelfCenter?.Focus();
-        }
+        RouteDirection(direction);
+    }
+
+    private static void ActivateButton(WCP.ButtonBase button)
+    {
+        if (!button.IsEnabled || !button.IsVisible) return;
+        button.RaiseEvent(new W.RoutedEventArgs(WCP.ButtonBase.ClickEvent));
     }
 
     internal void GamepadActivate()
     {
-        if (closed || launching) return;
-        if (WIn.Keyboard.FocusedElement is WCP.ButtonBase button)
+        if (closed) return;
+        if (PanelOpen)
         {
-            button.RaiseEvent(new W.RoutedEventArgs(WCP.ButtonBase.ClickEvent));
+            if (WIn.Keyboard.FocusedElement is WCP.ButtonBase panelButton) { ActivateButton(panelButton); return; }
+            if (panelBack != null) ActivateButton(panelBack);
             return;
         }
-        if (PanelOpen) return;
+        if (launching) return;
+        var focused = WIn.Keyboard.FocusedElement;
+        var region = RegionOf(focused as W.DependencyObject);
+        if (region == FocusRegion.None && focused == null)
+            region = focusRegion == FocusRegion.None ? FocusRegion.Carousel : focusRegion;
+        if (region == FocusRegion.Filters)
+        {
+            if (focused is WCP.ButtonBase chip && IsWithin(chip, categoryStack)) { ActivateButton(chip); return; }
+            if (lastFilterFocus is WCP.ButtonBase last && IsWithin(last, categoryStack)) { ActivateButton(last); return; }
+            FocusFilterBar();
+            return;
+        }
+        if (region == FocusRegion.Sidebar)
+        {
+            if (focused is WCP.ButtonBase side) { ActivateButton(side); return; }
+            if (lastSidebarFocus is WCP.ButtonBase lastSide) { ActivateButton(lastSide); return; }
+            if (collectionsButton != null) ActivateButton(collectionsButton);
+            return;
+        }
+        if (region == FocusRegion.Carousel)
+        {
+            if (focused is WC.Button { Tag: "ShelfItem" } card && !ReferenceEquals(card, shelfCenter))
+            {
+                var source = shelfSources.FirstOrDefault(item => ReferenceEquals(item.Card, card));
+                if (source != null)
+                {
+                    int target = IndexOfPath(source.Game.Path);
+                    if (target >= 0 && target != selectedIndex)
+                    {
+                        selectedIndex = target;
+                        UpdateShelfSelection();
+                        ShowSelection(true);
+                    }
+                }
+            }
+            FocusCarouselCenter();
+            _ = LaunchSelectedAsync();
+            return;
+        }
+        if (focused is WCP.ButtonBase button) { ActivateButton(button); return; }
+        if (Current != null) { _ = LaunchSelectedAsync(); return; }
         TogglePausePlay();
     }
 
