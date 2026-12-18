@@ -23,8 +23,18 @@ public sealed class AtomicCoreControl : WC.UserControl
     private readonly Stopwatch clock = Stopwatch.StartNew();
     private double lastTime, visualLevel, hoverGlow, successPulse, lastWaveAt = -10;
     private bool hovered, focused, attached, stateSubscribed;
-    private long frames;
+    private bool? lastStaticDisabled;
+    private long frames, lastRenderTicks;
     private double frameTimeSum, lastFrameMs, maxFrameMs;
+    private long perfLastLog, perfFrames;
+    // A DispatcherTimer avoids the WPF CompositionTarget.Rendering callback running at display
+    // rate while idle. Only property changes trigger a WPF render, which keeps an open Axiom
+    // window in low-power standby instead of software-rendering the window at 60 Hz.
+    private readonly System.Windows.Threading.DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(40) };
+    private const double IdleRenderInterval = 0.25;      // ~4 fps subtle breathing in standby
+    private const double ListeningRenderInterval = 0.12; // ~8 fps while listening in a conversation
+    private const double ReducedRenderInterval = 0.3;    // reduced motion
+    private const double ActiveRenderInterval = 0.016;   // ~60 fps during conversation
 
     public event Action? Activated;
     public double LastAudioLevel { get; private set; }
@@ -115,6 +125,7 @@ public sealed class AtomicCoreControl : WC.UserControl
             if (e.Key is System.Windows.Input.Key.Enter or System.Windows.Input.Key.Space) { Activated?.Invoke(); e.Handled = true; }
         };
         ApplyStatic();
+        timer.Tick += (_, _) => OnRendering(this, EventArgs.Empty);
     }
 
     public void Attach()
@@ -126,8 +137,9 @@ public sealed class AtomicCoreControl : WC.UserControl
             ApplyStatic();
         }
         if (attached) return;
-        attached = true; lastTime = clock.Elapsed.TotalSeconds;
-        WM.CompositionTarget.Rendering += OnRendering;
+        if (Environment.GetEnvironmentVariable("WINXOTIC_PROFILE_NO_ATOMIC") == "1") return;
+        attached = true; lastTime = clock.Elapsed.TotalSeconds; lastRenderTicks = 0;
+        timer.Start();
     }
 
     public void Detach()
@@ -139,11 +151,16 @@ public sealed class AtomicCoreControl : WC.UserControl
         }
         if (!attached) return;
         attached = false;
-        WM.CompositionTarget.Rendering -= OnRendering;
+        timer.Stop();
     }
 
     private void OnStateChanged()
     {
+        // Audio frames update the shared state at up to 40 Hz. The render loop already reads
+        // state directly, so only an enable/disable change needs to marshal to the UI thread.
+        var s = IntelligenceState.Shared;
+        bool isDisabled = !s.Enabled;
+        if (lastStaticDisabled == isDisabled) return;
         if (!Dispatcher.CheckAccess()) { Dispatcher.BeginInvoke(new Action(ApplyStatic)); return; }
         ApplyStatic();
     }
@@ -151,13 +168,40 @@ public sealed class AtomicCoreControl : WC.UserControl
     private void ApplyStatic()
     {
         var s = IntelligenceState.Shared;
-        if (s.State == IntelligenceVisualState.Disabled) { disabledOverlay.Opacity = 0.35; root.Opacity = 0.55; }
+        bool isDisabled = !s.Enabled;
+        if (lastStaticDisabled == isDisabled) return;
+        lastStaticDisabled = isDisabled;
+        if (isDisabled) { disabledOverlay.Opacity = 0.35; root.Opacity = 0.55; }
         else { disabledOverlay.Opacity = 0; root.Opacity = 1; }
+    }
+
+    private static void SetOpacity(W.UIElement element, double value)
+    {
+        if (Math.Abs(element.Opacity - value) > 0.0005) element.Opacity = value;
+    }
+
+    private static void SetScale(WM.ScaleTransform scale, double value)
+    {
+        if (Math.Abs(scale.ScaleX - value) > 0.0005) scale.ScaleX = scale.ScaleY = value;
     }
 
     private void OnRendering(object? sender, EventArgs e)
     {
         if (!attached || !IsVisible) return;
+        // Adaptive frame scheduling: active conversation states run at display rate, idle
+        // breathing at ~30 fps and reduced motion at ~20 fps. The control is attached only
+        // while visible, so hidden windows do no rendering at all.
+        var stateInfo = IntelligenceState.Shared;
+        bool activeNow = stateInfo.State is IntelligenceVisualState.Speaking or IntelligenceVisualState.Thinking
+            or IntelligenceVisualState.Executing or IntelligenceVisualState.Success or IntelligenceVisualState.Interrupted
+            || (stateInfo.State == IntelligenceVisualState.Listening && stateInfo.Level > 0.02)
+            || hovered || focused;
+        double interval = stateInfo.ReducedMotion ? ReducedRenderInterval : activeNow ? ActiveRenderInterval
+            : stateInfo.State == IntelligenceVisualState.Listening ? ListeningRenderInterval : IdleRenderInterval;
+        var wanted = TimeSpan.FromMilliseconds(interval * 1000);
+        if (Math.Abs((timer.Interval - wanted).TotalMilliseconds) > 1) timer.Interval = wanted;
+        long nowTicks = Stopwatch.GetTimestamp();
+        lastRenderTicks = nowTicks;
         double now = clock.Elapsed.TotalSeconds;
         double dt = Math.Clamp(now - lastTime, 0.0005, 0.1);
         lastTime = now;
@@ -239,13 +283,17 @@ public sealed class AtomicCoreControl : WC.UserControl
             emitWave = false;
         }
 
-        halo.Opacity = Math.Clamp(haloOpacity + hoverGlow * 0.08, 0, 1);
-        orbitRotation.Angle = (orbitRotation.Angle + rotationSpeed * dt * 180 / Math.PI) % 360;
-        nucleusScale.ScaleX = nucleusScale.ScaleY = nucleusScaleValue;
-        glowScale.ScaleX = glowScale.ScaleY = glowScaleValue;
-        amberRing.Opacity = amber;
-        focusGlow.Opacity = hoverGlow * 0.55;
-        perimeter.Opacity = 0.35 + hoverGlow * 0.35 + (state == IntelligenceVisualState.Listening ? 0.25 : 0);
+        SetOpacity(halo, Math.Clamp(haloOpacity + hoverGlow * 0.08, 0, 1));
+        if (rotationSpeed != 0)
+        {
+            double angle = (orbitRotation.Angle + rotationSpeed * dt * 180 / Math.PI) % 360;
+            if (Math.Abs(orbitRotation.Angle - angle) > 0.01) orbitRotation.Angle = angle;
+        }
+        SetScale(nucleusScale, nucleusScaleValue);
+        SetScale(glowScale, glowScaleValue);
+        SetOpacity(amberRing, amber);
+        SetOpacity(focusGlow, hoverGlow * 0.55);
+        SetOpacity(perimeter, 0.35 + hoverGlow * 0.35 + (state == IntelligenceVisualState.Listening ? 0.25 : 0));
 
         if (emitWave && now - lastWaveAt >= waveInterval)
         {
@@ -258,11 +306,11 @@ public sealed class AtomicCoreControl : WC.UserControl
         {
             double age = now - waveStart[i];
             double duration = state == IntelligenceVisualState.Executing ? 0.7 : 0.85;
-            if (age < 0 || age > duration) { waves[i].Opacity = 0; continue; }
+            if (age < 0 || age > duration) { SetOpacity(waves[i], 0); continue; }
             double p = age / duration;
             double scale = 1 + p * 0.85;
-            if (waves[i].RenderTransform is WM.ScaleTransform st) { st.ScaleX = st.ScaleY = scale; }
-            waves[i].Opacity = (1 - p) * (state == IntelligenceVisualState.Success ? 0.75 : 0.48);
+            if (waves[i].RenderTransform is WM.ScaleTransform st) SetScale(st, scale);
+            SetOpacity(waves[i], (1 - p) * (state == IntelligenceVisualState.Success ? 0.75 : 0.48));
         }
 
         long elapsed = Stopwatch.GetTimestamp() - frameStart;
@@ -270,6 +318,18 @@ public sealed class AtomicCoreControl : WC.UserControl
         frameTimeSum += lastFrameMs;
         if (lastFrameMs > maxFrameMs) maxFrameMs = lastFrameMs;
         frames++;
+        if (Environment.GetEnvironmentVariable("WINXOTIC_PERF_LOG") == "1")
+        {
+            perfFrames++;
+            long nowLog = Environment.TickCount64;
+            if (perfLastLog == 0) perfLastLog = nowLog;
+            else if (nowLog - perfLastLog >= 5000)
+            {
+                double secs = (nowLog - perfLastLog) / 1000.0;
+                Logger.WriteLine($"Perf atomic: fps={perfFrames / secs:0.0} state={state} interval={interval:0.000}");
+                perfFrames = 0; perfLastLog = nowLog;
+            }
+        }
     }
 
     private static WS.Ellipse Circle(double size, double left, WM.Brush? fill) => Circle(size, left, left, fill);

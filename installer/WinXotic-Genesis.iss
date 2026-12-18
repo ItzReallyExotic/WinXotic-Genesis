@@ -161,7 +161,7 @@ end;
 
 procedure VerifyIntelligencePayload;
 var
-  Model, Svg, Notices, Llama, Vulkan, Kokoro, Misaki, Onnx, Voice: String;
+  Model, Svg, Notices, Llama, Vulkan, Kokoro, Misaki, Onnx, Voice, WhisperBase, WhisperSmall, WhisperRuntime: String;
 begin
   // Inno Setup Pascal strings use backslash escapes; doubled backslashes are required here.
   // This check runs at ssPostInstall, after [Files] has copied the payload into {app}.
@@ -174,6 +174,9 @@ begin
   Misaki := ExpandConstant('{app}\\MisakiSharp.dll');
   Onnx := ExpandConstant('{app}\\onnxruntime.dll');
   Voice := ExpandConstant('{app}\\voices\\af_heart.npy');
+  WhisperBase := ExpandConstant('{app}\\Intelligence\\Assets\\ggml-base.en.bin');
+  WhisperSmall := ExpandConstant('{app}\\Intelligence\\Assets\\ggml-small.en-q5_1.bin');
+  WhisperRuntime := ExpandConstant('{app}\\runtimes\\win-x64\\whisper.dll');
 #ifdef RequireModel
   if not FileExists(Model) then
     RaiseException('Axiom Intelligence model is missing from the installer payload.');
@@ -194,6 +197,12 @@ begin
     RaiseException('Axiom ONNX runtime is missing from the installer payload.');
   if not FileExists(Voice) then
     RaiseException('Axiom neural voice files are missing from the installer payload.');
+  if not FileExists(WhisperBase) then
+    RaiseException('Axiom speech recognition base model is missing from the installer payload.');
+  if not FileExists(WhisperSmall) then
+    RaiseException('Axiom speech recognition accuracy model is missing from the installer payload.');
+  if not FileExists(WhisperRuntime) then
+    RaiseException('Axiom speech recognition runtime is missing from the installer payload.');
 end;
 
 procedure RunHelper(const Parameters: String);

@@ -53,6 +53,14 @@ public sealed class AudioReactiveAnalyzer
         smoothedLevel += (target - smoothedLevel) * alpha;
 
         // Three-band Goertzel energy: low (150 Hz), mid (900 Hz), high (3200 Hz).
+        // Skip the band transforms during true silence: output is zero and the state wakeups
+        // are unnecessary; this keeps idle listening cheap.
+        if (rms < 0.0012 && smoothedLevel < 0.0015)
+        {
+            smoothedLow *= 0.9; smoothedMid *= 0.9; smoothedHigh *= 0.9;
+            if (smoothedLevel < 0.0005) smoothedLevel = 0;
+            return new AudioFrame(rms, Math.Clamp(peak, 0, 1), smoothedLow, smoothedMid, smoothedHigh, 0, false);
+        }
         double low = Band(samples, sampleRate, 150);
         double mid = Band(samples, sampleRate, 900);
         double high = Band(samples, sampleRate, 3200);
@@ -74,6 +82,7 @@ public sealed class AudioReactiveAnalyzer
         noiseFloor = 0.004;
         smoothedLevel = smoothedLow = smoothedMid = smoothedHigh = 0;
         voice = false;
+        lastRms = lastPeak = 0;
     }
 
     private static double Band(ReadOnlySpan<float> samples, int sampleRate, double frequency)

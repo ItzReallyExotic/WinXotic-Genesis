@@ -21,7 +21,8 @@ public static class IntentRouter
 
     public static Intent Parse(string raw, string? selectedGame, string hub)
     {
-        string text = Regex.Replace((raw ?? "").Trim().ToLowerInvariant(), @"\s+", " ");
+        // Conversational filler such as "All right," or "hey" must not stop a clear command.
+        string text = Regex.Replace(GameMatcher.StripFiller((raw ?? "").Trim()).ToLowerInvariant(), @"\s+", " ");
         if (text.Length == 0) return new Intent(IntentKind.None, raw ?? "");
         string game = string.IsNullOrWhiteSpace(selectedGame) ? "this game" : selectedGame!.Trim();
 
@@ -214,7 +215,7 @@ public static class IntentRouter
     private static bool TryLaunch(string text, out string? game)
     {
         game = null;
-        var m = Regex.Match(text, @"^(?:launch|start|play|run|open)\s+(?:the\s+game\s+|game\s+|app\s+)?(.+)$");
+        var m = Regex.Match(text, @"^(?:please\s+)?(?:launch|start|play|run|open|boot up|boot|fire up|load up|put on|let'?s play|let'?s launch|i want to play|i wanna play|i'd like to play|can you launch|can you start|can you open)\s+(?:the\s+game\s+|game\s+|app\s+)?(.+)$");
         if (!m.Success) return false;
         string candidate = CleanGame(m.Groups[1].Value);
         if (candidate.Length == 0 || IsGeneric(candidate)) return false;

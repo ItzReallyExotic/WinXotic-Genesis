@@ -28,8 +28,20 @@
 - https://github.com/naudio/NAudio
 - License: MIT
 
+## Whisper.net 1.9.0 and whisper.cpp runtime
+- https://github.com/sandrohanea/whisper.net
+- https://github.com/ggml-org/whisper.cpp
+- License: MIT
+- Local CPU speech recognition on Windows x64 (AMD and Intel). No CUDA or NVIDIA runtime is bundled.
+
+## Whisper English models (whisper.cpp GGUF)
+- https://huggingface.co/ggerganov/whisper.cpp
+- Files: ggml-base.en.bin (primary, SHA-256 a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002) and ggml-small.en-q5_1.bin (selective second pass, SHA-256 bfdff4894dcb76bbf647d56263ea2a96645423f1669176f4844a1bf8e478ad30)
+- License: MIT (OpenAI Whisper model weights, converted for whisper.cpp)
+- Both models run locally and require no account, key or cloud service.
+
 ## System.Speech (Windows SAPI)
-- Offline speech synthesis and recognition through the Windows Speech API.
+- Offline speech synthesis and fallback recognition through the Windows Speech API.
 - Distributed as part of the .NET runtime package; Microsoft Windows license terms apply.
 
 ## FftSharp 2.2.0

@@ -280,7 +280,7 @@ The linked .NET 10 Windows test harness uses the existing FFmpeg and FFprobe exe
 | System.Speech (Windows SAPI) | 11.0.1 | Microsoft | Windows / .NET package terms |
 | FftSharp | 2.2.0 | https://github.com/swharden/FftSharp | MIT |
 
-The model and native runtimes are included in the publish payload under `Intelligence/Assets/` and `runtimes/`. Third-party notices are in `app/Intelligence/Assets/THIRD_PARTY_NOTICES.md`. Offline speech recognition and synthesis use the Windows SAPI engines and voices installed with Windows; no whisper.cpp binary or model is bundled in this build.
+The LLM model, speech recognition models and native runtimes are included in the publish payload under `Intelligence/Assets/` and `runtimes/`. Third-party notices are in `app/Intelligence/Assets/THIRD_PARTY_NOTICES.md`. Offline speech recognition uses whisper.cpp through Whisper.net 1.9.0 (CPU runtime, Windows x64) with `ggml-base.en.bin` and `ggml-small.en-q5_1.bin`; Windows SAPI remains a fallback for synthesis and for recognition when the Whisper model is missing and cannot be downloaded.
 
 ## Build and runtime requirements
 

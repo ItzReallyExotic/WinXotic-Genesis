@@ -39,7 +39,7 @@ public partial class SettingsForm
 
     private void InitializeHudController()
     {
-        var input = new System.Windows.Forms.Timer { Interval = 35 };
+        var input = new System.Windows.Forms.Timer { Interval = 50 };
         hudControllerTimer = input;
         ushort previous = 0;
         int heldDirection = 0;

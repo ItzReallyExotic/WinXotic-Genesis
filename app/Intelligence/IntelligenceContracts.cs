@@ -1,5 +1,8 @@
 namespace GHelper.Intelligence;
 
+// Suggestion returned when speech does not look like a clear command but matches a library title.
+public sealed record GameSuggestion(string? ConfirmGame, string Message, bool Confident);
+
 public sealed record ActionResult(bool Success, string Message, bool Verified = false, string? Detail = null);
 public sealed record ChatMessage(string Role, string Text, DateTimeOffset Time, string? Action = null, bool Verified = false);
 public sealed record OptimizationPlan(string Game, int? TargetFps, double? BatteryHours, string Graphics, int RecommendedTdpWatts, int? ProfileMode, double? BatteryBudgetWatts, string Summary, string[] Conflicts, bool NeedsApproval = true);
@@ -22,6 +25,8 @@ public interface IIntelligenceHost
     Task<ActionResult> ApplyOptimizationAsync(OptimizationPlan plan, CancellationToken token);
     Task<ActionResult> UndoAsync(CancellationToken token);
     string TelemetrySummary();
+    // Optional fuzzy game suggestion for unclear speech. Hosts may keep the default null.
+    Task<GameSuggestion?> SuggestGameAsync(string text, CancellationToken token) => Task.FromResult<GameSuggestion?>(null);
 }
 
 public static class IntelligenceActions

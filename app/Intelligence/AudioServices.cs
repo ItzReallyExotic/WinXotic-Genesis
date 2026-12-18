@@ -25,6 +25,8 @@ public sealed class MicrophoneCapture : IDisposable
     public long FramesAnalyzed => frames;
     public double NoiseFloor => analyzer.NoiseFloor;
     public event Action<AudioFrame>? Frame;
+    // Raw 16 kHz mono PCM frames for the conversation speech segmenter.
+    public event Action<float[]>? Samples;
 
     public static string[] Devices()
     {
@@ -97,9 +99,25 @@ public sealed class MicrophoneCapture : IDisposable
         double dt = count / 16000.0;
         var frame = analyzer.Process(samples, 16000, dt);
         lastRms = frame.Rms; lastPeak = frame.Peak; frames++;
-        IntelligenceState.Shared.SetAudio(frame);
+        // Publish audio to the shared visual state only when it changed meaningfully. During
+        // digital silence this avoids 40 Hz WPF/UI wakeups while keeping attacks responsive.
+        long now = Environment.TickCount64;
+        bool changed = VisualAudioEnabled && (frame.VoiceActivity || Math.Abs(frame.Level - publishedLevel) > 0.006
+            || Math.Abs(frame.Rms - publishedRms) > 0.0015 || now - lastPublish >= 150);
+        if (changed)
+        {
+            publishedLevel = frame.Level; publishedRms = frame.Rms; lastPublish = now;
+            IntelligenceState.Shared.SetAudio(frame);
+        }
         Frame?.Invoke(frame);
+        Samples?.Invoke(samples);
     }
+
+    private double publishedLevel, publishedRms;
+    private long lastPublish;
+    // Standby wake-word listening keeps the microphone pipeline alive but does not publish
+    // audio frames to the shared visual state, so the UI makes no per-frame wakeups.
+    public volatile bool VisualAudioEnabled = true;
 
     public void Dispose() => Stop(false);
 }
@@ -118,12 +136,15 @@ public sealed class SpeechService : IDisposable
     private double lastPositionMs;
 
     public bool IsSpeaking => IntelligenceState.Shared.State == IntelligenceVisualState.Speaking;
+    public double PlaybackLevel { get; private set; }
     public long PlaybackFrames => Interlocked.Read(ref playbackFrames);
     public double LastSyncMs => lastSyncMs;
     public double LastPositionMs => lastPositionMs;
     public event Action? SpeakingStarted;
     public event Action? SpeakingEnded;
 
+    public static WhisperRecognizer SharedRecognizer { get; } = new();
+    public WhisperRecognizer Recognizer => SharedRecognizer;
     public static IReadOnlyList<VoiceDescriptor> VoiceCatalog => NeuralVoiceCatalog.Voices;
     public static string EngineStatus => IntelligenceSettings.UseNeuralVoice ? NeuralVoiceService.Status : "Windows SAPI fallback";
 
@@ -173,6 +194,7 @@ public sealed class SpeechService : IDisposable
             var waveOut = new WaveOutEvent { DeviceNumber = IntelligenceSettings.OutputDevice, DesiredLatency = 80, Volume = Math.Clamp(IntelligenceSettings.SpeechVolume / 100f, 0f, 1f) };
             lock (gate) output = waveOut;
             waveOut.Init(reader);
+            PlaybackLevel = 0;
             IntelligenceState.Shared.SetState(IntelligenceVisualState.Speaking, "Speaking");
             SpeakingStarted?.Invoke();
             waveOut.Play();
@@ -190,6 +212,7 @@ public sealed class SpeechService : IDisposable
                 var slice = new float[len];
                 all.CopyTo(start, slice, 0, len);
                 var frame = analyzer.Process(slice, sampleRate, 0.025);
+                PlaybackLevel = frame.Level;
                 IntelligenceState.Shared.SetAudio(frame);
                 playbackFrames++;
                 frames++;
@@ -198,6 +221,7 @@ public sealed class SpeechService : IDisposable
                 await Task.Delay(20).ConfigureAwait(false);
             }
             bool cancelled = cts.IsCancellationRequested;
+            PlaybackLevel = 0;
             try { waveOut.Stop(); } catch { }
             try { waveOut.Dispose(); } catch { }
             lock (gate) { if (ReferenceEquals(output, waveOut)) output = null; }
@@ -281,6 +305,16 @@ public sealed class SpeechService : IDisposable
 
     public static RecognitionResult RecognizeFile(string wavPath)
     {
+        // Primary engine: local whisper.cpp (small.en). Windows SAPI dictation is kept only
+        // as a fallback when the whisper model is absent and cannot be downloaded.
+        try
+        {
+            var result = SharedRecognizer.TranscribeAsync(wavPath, CancellationToken.None).GetAwaiter().GetResult();
+            if (result.Success) return new RecognitionResult(true, result.Text, result.Confidence, null);
+            bool modelMissing = result.Error != null && (result.Error.Contains("not installed", StringComparison.OrdinalIgnoreCase) || result.Error.Contains("could not load", StringComparison.OrdinalIgnoreCase));
+            if (!modelMissing) return new RecognitionResult(false, "", 0, result.Error);
+        }
+        catch (Exception ex) { Logger.WriteLine("Whisper recognition failed, trying SAPI fallback: " + ex.Message); }
         try
         {
             var info = SpeechRecognitionEngine.InstalledRecognizers().FirstOrDefault();
@@ -295,6 +329,7 @@ public sealed class SpeechService : IDisposable
         }
         catch (Exception ex) { return new RecognitionResult(false, "", 0, ex.Message); }
     }
+
 
     public void Dispose()
     {

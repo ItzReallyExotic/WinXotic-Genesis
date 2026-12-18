@@ -1,3 +1,4 @@
+using System.IO;
 using GHelper.Intelligence;
 
 string mode = args.Length > 0 ? args[0] : "all";
@@ -15,3 +16,9 @@ if (mode is "llm-vulkan") { IntelligenceSettings.Backend = "vulkan"; try { LlmTe
 if (mode is "service" or "all") ServiceTests.Run();
 if (mode is "anim" or "all") AnimationTests.Run();
 if (mode is "probe") PlaybackProbe.Run();
+if (mode is "matcher" or "all") QualityTests.RunMatcher();
+if (mode is "segmenter" or "all") QualityTests.RunSegmenter();
+if (mode is "speech") QualityTests.RunSpeech();
+if (mode is "speech-base") QualityTests.RunSpeech(args.Length > 1 ? args[1] : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Temp", "whisper-models", "ggml-base.en.bin"));
+if (mode is "speech-small") QualityTests.RunSpeech(args.Length > 1 ? args[1] : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Temp", "whisper-models", "ggml-small.en-q5_1.bin"));
+if (mode is "stt-one") QualityTests.RunSpeechOne(args.Length > 1 ? args[1] : null);

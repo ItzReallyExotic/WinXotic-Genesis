@@ -26,6 +26,14 @@ public sealed class IntelligencePanel : WC.UserControl
     private readonly WC.Button micButton, voiceButton, settingsButton;
     private readonly AtomicCoreControl core;
     private bool attached, loadingSettings, historyLoaded;
+    private string lastStatus = "", lastModel = "", lastMicContent = "", lastVoiceContent = "";
+    private bool lastMicOn;
+    private bool lastApproval;
+    private static readonly WM.Brush MicOnBrush = FreezeBrush("#1B4A5C");
+    private static readonly WM.Brush MicOffBrush = FreezeBrush("#121D30");
+    private static WM.Brush FreezeBrush(string hex) { var b = (WM.SolidColorBrush)new WM.BrushConverter().ConvertFromString(hex); b.Freeze(); return b; }
+    private IntelligenceVisualState lastVisualState;
+    private string lastVisualStatus = "";
 
     public event Action? CloseRequested;
 
@@ -175,7 +183,9 @@ public sealed class IntelligencePanel : WC.UserControl
         service.Initialize();
         service.MessageAdded += OnMessageAdded;
         service.Changed += OnServiceChanged;
+        service.ConversationChanged += OnConversationChanged;
         IntelligenceState.Shared.Changed += OnStateChanged;
+        service.AttachPanel();
         if (!historyLoaded)
         {
             historyLoaded = true;
@@ -193,12 +203,23 @@ public sealed class IntelligencePanel : WC.UserControl
         attached = false;
         service.MessageAdded -= OnMessageAdded;
         service.Changed -= OnServiceChanged;
+        service.ConversationChanged -= OnConversationChanged;
         IntelligenceState.Shared.Changed -= OnStateChanged;
+        service.DetachPanel();
     }
 
     private void OnMessageAdded(ChatMessage message) => Dispatcher.BeginInvoke(new Action(() => { AddMessageVisual(message); ScrollToEnd(); RefreshState(); }));
     private void OnServiceChanged() => Dispatcher.BeginInvoke(new Action(RefreshState));
-    private void OnStateChanged() => Dispatcher.BeginInvoke(new Action(RefreshState));
+    private void OnStateChanged()
+    {
+        var s = IntelligenceState.Shared;
+        var state = s.State; var status = s.Status;
+        // Audio-only updates change neither the displayed state nor its status.
+        if (state == lastVisualState && status == lastVisualStatus) return;
+        lastVisualState = state; lastVisualStatus = status;
+        Dispatcher.BeginInvoke(new Action(RefreshState));
+    }
+    private void OnConversationChanged() => Dispatcher.BeginInvoke(new Action(RefreshState));
 
     private void AddMessageVisual(ChatMessage message)
     {
@@ -228,15 +249,35 @@ public sealed class IntelligencePanel : WC.UserControl
     {
         if (!Dispatcher.CheckAccess()) { Dispatcher.BeginInvoke(new Action(RefreshState)); return; }
         var s = IntelligenceState.Shared;
-        statusText.Text = $"{s.State} · {s.Status}";
+        string conversation = service.MicrophoneEnabled ? $"{service.Conversation} · {service.ConversationStatus}" : "Microphone off";
+        // Only touch WPF properties when their displayed value changed. Audio frames update the
+        // shared state several times a second; assigning new brush/text objects every time forced
+        // the whole Axiom window to remeasure and render during silent standby.
+        string status = $"{s.State} · {conversation}";
+        if (status != lastStatus) { lastStatus = status; statusText.Text = status; }
         string voice = IntelligenceSettings.VoiceCommands ? "on" : "off";
         string spoken = IntelligenceSettings.SpokenResponses ? "on" : "off";
-        modelText.Text = $"Model: {service.Llm.Status} · Voice {voice} · Speech {spoken} · Memory {service.Memory.Count} · Routines {service.Routines.Count}";
-        if (voiceStatusText != null) voiceStatusText.Text = $"Speech engine: {SpeechService.EngineStatus} · Voice: {NeuralVoiceCatalog.Get(IntelligenceSettings.VoiceName).Name} · Personality: {AxiomPersonalities.Get(IntelligenceSettings.Personality).Name}";
-        micButton.Content = service.IsListening ? "Stop talking" : "Talk";
-        voiceButton.Content = IntelligenceSettings.SpokenResponses ? "Voice on" : "Voice off";
+        string model = $"Model: {service.Llm.Status} · Voice {voice} · Speech {spoken} · Memory {service.Memory.Count} · Routines {service.Routines.Count}";
+        string heard = service.LastTranscript != null && service.MicrophoneEnabled ? $" · Heard: \"{(service.LastTranscript.Length > 90 ? service.LastTranscript[..90] + "…" : service.LastTranscript)}\"" : "";
+        string modelLine = model + heard;
+        if (modelLine != lastModel) { lastModel = modelLine; modelText.Text = modelLine; }
+        if (voiceStatusText != null)
+        {
+            string voiceStatus = $"Speech engine: {SpeechService.EngineStatus} · Listening: {SpeechService.SharedRecognizer.Status} · Voice: {NeuralVoiceCatalog.Get(IntelligenceSettings.VoiceName).Name} · Personality: {AxiomPersonalities.Get(IntelligenceSettings.Personality).Name}";
+            if (voiceStatusText.Text != voiceStatus) voiceStatusText.Text = voiceStatus;
+        }
+        bool listening = service.IsConversationActive || service.IsListening;
+        string micContent = IntelligenceSettings.HandsFree
+            ? (listening ? "Stop listening" : "Start listening")
+            : (service.IsListening ? "Stop talking" : "Talk");
+        if (micContent != lastMicContent) { lastMicContent = micContent; micButton.Content = micContent; }
+        bool micOn = service.MicrophoneEnabled;
+        if (micOn != lastMicOn) { lastMicOn = micOn; micButton.Background = micOn ? MicOnBrush : MicOffBrush; }
+        string voiceContent = IntelligenceSettings.SpokenResponses ? "Voice on" : "Voice off";
+        if (voiceContent != lastVoiceContent) { lastVoiceContent = voiceContent; voiceButton.Content = voiceContent; }
         var plan = service.PendingPlan;
-        approvalBar.Visibility = plan != null ? W.Visibility.Visible : W.Visibility.Collapsed;
+        bool approval = plan != null;
+        if (approval != lastApproval) { lastApproval = approval; approvalBar.Visibility = approval ? W.Visibility.Visible : W.Visibility.Collapsed; }
         if (plan != null) approvalText.Text = plan.Summary + (plan.Conflicts.Length > 0 ? " " + string.Join(" ", plan.Conflicts) : "");
     }
 
@@ -257,6 +298,15 @@ public sealed class IntelligencePanel : WC.UserControl
 
     private async Task ToggleTalkAsync()
     {
+        if (IntelligenceSettings.HandsFree)
+        {
+            // Persistent microphone enable/disable control for hands-free conversation.
+            service.ToggleMicrophone();
+            if (service.MicrophoneEnabled && service.Conversation == ConversationState.Error)
+                service.Add("assistant", "No microphone is available, or voice input is off in Settings.", "voice", false);
+            RefreshState();
+            return;
+        }
         if (service.IsListening)
         {
             await service.StopPushToTalkAsync();
@@ -308,10 +358,14 @@ public sealed class IntelligencePanel : WC.UserControl
         AddCheck(panel, "enabled", "Enable Axiom", () => IntelligenceSettings.Enabled, v => IntelligenceSettings.Enabled = v);
         AddCheck(panel, "memory", "Persistent memory", () => IntelligenceSettings.MemoryEnabled, v => IntelligenceSettings.MemoryEnabled = v);
         AddCheck(panel, "download", "Download model when missing", () => IntelligenceSettings.AllowModelDownload, v => IntelligenceSettings.AllowModelDownload = v);
-        AddCheck(panel, "voice", "Voice commands (push-to-talk)", () => IntelligenceSettings.VoiceCommands, v => IntelligenceSettings.VoiceCommands = v);
+        AddCheck(panel, "voice", "Voice commands", () => IntelligenceSettings.VoiceCommands, v => IntelligenceSettings.VoiceCommands = v);
         AddCheck(panel, "spoken", "Spoken responses", () => IntelligenceSettings.SpokenResponses, v => IntelligenceSettings.SpokenResponses = v);
         AddCheck(panel, "neural", "Use neural voice (Kokoro)", () => IntelligenceSettings.UseNeuralVoice, v => IntelligenceSettings.UseNeuralVoice = v);
-        AddCheck(panel, "continuous", "Continuous conversation", () => IntelligenceSettings.ContinuousConversation, v => IntelligenceSettings.ContinuousConversation = v);
+        AddCheck(panel, "continuous", "Hands-free conversation (off = push-to-talk)", () => IntelligenceSettings.HandsFree, v => IntelligenceSettings.HandsFree = v);
+        AddCheck(panel, "wake", "Wake word “Axiom” (standby until named)", () => IntelligenceSettings.WakeWord, v => IntelligenceSettings.WakeWord = v);
+        AddCheck(panel, "interrupt", "Interrupt Axiom by speaking", () => IntelligenceSettings.InterruptWhileSpeaking, v => IntelligenceSettings.InterruptWhileSpeaking = v);
+        AddCheck(panel, "mic", "Microphone enabled", () => IntelligenceSettings.MicrophoneEnabled, v => { IntelligenceSettings.MicrophoneEnabled = v; service.SetMicrophoneEnabled(v); });
+        AddCheck(panel, "noise", "Noise suppression (speech band filter)", () => IntelligenceSettings.NoiseSuppression, v => IntelligenceSettings.NoiseSuppression = v);
         AddCheck(panel, "adaptive", "Adaptive performance", () => IntelligenceSettings.AdaptivePerformance, v => IntelligenceSettings.AdaptivePerformance = v);
         AddCheck(panel, "library", "Intelligent library management", () => IntelligenceSettings.LibraryManagement, v => IntelligenceSettings.LibraryManagement = v);
         AddCheck(panel, "diagnostics", "Automatic diagnostics", () => IntelligenceSettings.AutomaticDiagnostics, v => IntelligenceSettings.AutomaticDiagnostics = v);
@@ -319,6 +373,9 @@ public sealed class IntelligencePanel : WC.UserControl
         AddCheck(panel, "motion", "Reduced motion", () => IntelligenceSettings.ReducedMotion, v => IntelligenceSettings.ReducedMotion = v);
         panel.Children.Add(Text("Voice and animation", 12, "#80E9FF", true));
         AddSlider(panel, "intensity", "Animation intensity", 20, 150, 5, () => IntelligenceSettings.AnimationIntensityPercent, v => IntelligenceSettings.AnimationIntensityPercent = v, v => v + "%");
+        AddSlider(panel, "silence", "End-of-speech pause", 400, 3000, 100, () => IntelligenceSettings.EndOfSpeechSilenceMs, v => IntelligenceSettings.EndOfSpeechSilenceMs = v, v => v + " ms");
+        AddSlider(panel, "timeout", "End conversation after silence", 5, 120, 5, () => IntelligenceSettings.ConversationTimeoutSeconds, v => IntelligenceSettings.ConversationTimeoutSeconds = v, v => v + " s");
+        AddSlider(panel, "micgain", "Microphone sensitivity", 0, 100, 5, () => IntelligenceSettings.MicSensitivity, v => IntelligenceSettings.MicSensitivity = v, v => v + "%");
         AddSlider(panel, "volume", "Speech volume", 0, 100, 5, () => IntelligenceSettings.SpeechVolume, v => IntelligenceSettings.SpeechVolume = v, v => v + "%");
         AddSlider(panel, "rate", "Speech speed", -5, 5, 1, () => IntelligenceSettings.SpeechRate, v => IntelligenceSettings.SpeechRate = v, v => (v >= 0 ? "+" : "") + v);
         var personalityRow = new WC.StackPanel { Orientation = WC.Orientation.Horizontal, Margin = new W.Thickness(0, 6, 0, 6) };
@@ -407,6 +464,12 @@ public sealed class IntelligencePanel : WC.UserControl
     private void ApplySettingsChange()
     {
         IntelligenceSettings.ApplyToState();
+        // Restart the segmenter configuration so new sensitivity and pause values apply live.
+        if (service.IsConversationActive && !loadingSettings)
+        {
+            bool wanted = IntelligenceSettings.MicrophoneEnabled && IntelligenceSettings.VoiceCommands && IntelligenceSettings.Enabled;
+            service.SetMicrophoneEnabled(wanted);
+        }
         service.NotifyChanged();
         RefreshState();
     }
@@ -417,12 +480,13 @@ public sealed class IntelligencePanel : WC.UserControl
         try
         {
             SetCheck("enabled", IntelligenceSettings.Enabled); SetCheck("memory", IntelligenceSettings.MemoryEnabled); SetCheck("download", IntelligenceSettings.AllowModelDownload); SetCheck("voice", IntelligenceSettings.VoiceCommands);
-            SetCheck("spoken", IntelligenceSettings.SpokenResponses); SetCheck("neural", IntelligenceSettings.UseNeuralVoice); SetCheck("continuous", IntelligenceSettings.ContinuousConversation);
+            SetCheck("spoken", IntelligenceSettings.SpokenResponses); SetCheck("neural", IntelligenceSettings.UseNeuralVoice);             SetCheck("continuous", IntelligenceSettings.HandsFree); SetCheck("wake", IntelligenceSettings.WakeWord);
+            SetCheck("interrupt", IntelligenceSettings.InterruptWhileSpeaking); SetCheck("mic", IntelligenceSettings.MicrophoneEnabled); SetCheck("noise", IntelligenceSettings.NoiseSuppression);
             SetCheck("adaptive", IntelligenceSettings.AdaptivePerformance); SetCheck("library", IntelligenceSettings.LibraryManagement);
             SetCheck("diagnostics", IntelligenceSettings.AutomaticDiagnostics); SetCheck("suspend", IntelligenceSettings.SuspendDuringGame);
             SetCheck("motion", IntelligenceSettings.ReducedMotion);
             SetSlider("intensity", IntelligenceSettings.AnimationIntensityPercent); SetSlider("volume", IntelligenceSettings.SpeechVolume);
-            SetSlider("rate", IntelligenceSettings.SpeechRate);
+            SetSlider("rate", IntelligenceSettings.SpeechRate); SetSlider("silence", IntelligenceSettings.EndOfSpeechSilenceMs); SetSlider("micgain", IntelligenceSettings.MicSensitivity); SetSlider("timeout", IntelligenceSettings.ConversationTimeoutSeconds);
             if (voiceCombo != null)
             {
                 var current = NeuralVoiceCatalog.Get(IntelligenceSettings.VoiceName);
