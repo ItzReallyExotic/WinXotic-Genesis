@@ -114,6 +114,8 @@ public sealed partial class IntelligenceService
         foreach (var step in routine.Steps)
         {
             token.ThrowIfCancellationRequested();
+            if (!CommandExecutionGuard.EnsureAuthorized())
+                return Add("assistant", "Routine cancelled because its wake activation ended.", "cancelled", false);
             ActionResult result = step.Capability switch
             {
                 "set_brightness" => await host.SetBrightnessAsync(step.Number ?? 50, token),

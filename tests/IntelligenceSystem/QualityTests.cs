@@ -103,6 +103,7 @@ internal static class QualityTests
         Check("echo-overlap", GameMatcher.TranscriptOverlap("I'm here. What do you need?", "I am here what do you need") >= 0.8
             && GameMatcher.TranscriptOverlap("launch dark souls three", "you got it launching dark souls three") < 0.8);
         Check("conversation-end", GameMatcher.IsConversationEnd("That's all, thanks.") && GameMatcher.IsConversationEnd("goodbye") && !GameMatcher.IsConversationEnd("launch Dark Souls Three"));
+        Check("conversation-dismiss", GameMatcher.IsConversationEnd("Nothing.") && GameMatcher.IsCancellation("Nothing.") && GameMatcher.IsCancellation("Never mind.") && GameMatcher.IsCancellation("stop") && !GameMatcher.IsConversationEnd("nothing is impossible"));
         Console.WriteLine($"MATCHER TOTAL {pass}/{total}");
     }
 

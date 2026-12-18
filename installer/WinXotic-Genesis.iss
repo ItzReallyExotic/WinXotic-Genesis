@@ -161,7 +161,7 @@ end;
 
 procedure VerifyIntelligencePayload;
 var
-  Model, Svg, Notices, Llama, Vulkan, Kokoro, Misaki, Onnx, Voice, WhisperBase, WhisperSmall, WhisperRuntime: String;
+  Model, Svg, Notices, Llama, Vulkan, Kokoro, Misaki, Onnx, Voice, WhisperBase, WhisperSmall, WhisperRuntime, KwsEncoder, KwsTokens, Sherpa: String;
 begin
   // Inno Setup Pascal strings use backslash escapes; doubled backslashes are required here.
   // This check runs at ssPostInstall, after [Files] has copied the payload into {app}.
@@ -177,6 +177,9 @@ begin
   WhisperBase := ExpandConstant('{app}\\Intelligence\\Assets\\ggml-base.en.bin');
   WhisperSmall := ExpandConstant('{app}\\Intelligence\\Assets\\ggml-small.en-q5_1.bin');
   WhisperRuntime := ExpandConstant('{app}\\runtimes\\win-x64\\whisper.dll');
+  KwsEncoder := ExpandConstant('{app}\\Intelligence\\Assets\\kws\\encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx');
+  KwsTokens := ExpandConstant('{app}\\Intelligence\\Assets\\kws\\tokens.txt');
+  Sherpa := ExpandConstant('{app}\\sherpa-onnx.dll');
 #ifdef RequireModel
   if not FileExists(Model) then
     RaiseException('Axiom Intelligence model is missing from the installer payload.');
@@ -203,6 +206,12 @@ begin
     RaiseException('Axiom speech recognition accuracy model is missing from the installer payload.');
   if not FileExists(WhisperRuntime) then
     RaiseException('Axiom speech recognition runtime is missing from the installer payload.');
+  if not FileExists(KwsEncoder) then
+    RaiseException('Axiom local wake-word model is missing from the installer payload.');
+  if not FileExists(KwsTokens) then
+    RaiseException('Axiom wake-word vocabulary is missing from the installer payload.');
+  if not FileExists(Sherpa) then
+    RaiseException('Axiom wake-word runtime is missing from the installer payload.');
 end;
 
 procedure RunHelper(const Parameters: String);

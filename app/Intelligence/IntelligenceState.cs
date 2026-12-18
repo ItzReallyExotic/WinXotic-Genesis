@@ -3,6 +3,7 @@ namespace GHelper.Intelligence;
 public enum IntelligenceVisualState
 {
     Disabled,
+    Muted,
     Idle,
     Listening,
     Thinking,
@@ -11,6 +12,17 @@ public enum IntelligenceVisualState
     Success,
     Attention,
     Interrupted
+}
+
+// Explicit runtime lifecycle enforced by the Axiom conversation service.
+public enum RuntimeState
+{
+    MUTED,
+    STANDBY,
+    LISTENING,
+    PROCESSING,
+    RESPONDING,
+    INTERRUPTED
 }
 
 public readonly record struct AudioFrame(double Rms, double Peak, double Low, double Mid, double High, double Level, bool VoiceActivity);

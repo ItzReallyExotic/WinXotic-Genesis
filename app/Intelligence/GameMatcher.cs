@@ -495,10 +495,30 @@ internal static class GameMatcher
         return 2.0 * common / (x.Length + y.Length);
     }
 
+    public enum InterruptionKind { None, Stop, StopListening, Sleep }
+
+    // Dedicated priority interruption phrases. This path never depends on the LLM. It is
+    // matched both from the local priority keyword spotter and as a safety net from a
+    // transcript when the keyword spotter did not catch the phrase.
+    public static InterruptionKind ParseInterruption(string? text)
+    {
+        string raw = (text ?? "").Trim().Trim('.', '!', '?').ToLowerInvariant();
+        if (raw.Length == 0) return InterruptionKind.None;
+        string[] tokens = Regex.Replace(raw, @"[^a-z0-9'\s]", " ").Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        int i = 0;
+        if (i < tokens.Length && IsAttentionWord(tokens[i])) i++;
+        if (i < tokens.Length && IsWakeName(tokens[i].Replace("'", ""))) i++;
+        string rest = string.Join(" ", tokens.Skip(i));
+        if (rest is "stop listening") return InterruptionKind.StopListening;
+        if (rest is "go to sleep" or "sleep" or "go to sleep now") return InterruptionKind.Sleep;
+        if (rest is "stop" or "be quiet" or "shut up" or "quiet") return InterruptionKind.Stop;
+        return InterruptionKind.None;
+    }
+
     public static bool IsConversationEnd(string text)
     {
         string t = Normalize(text);
-        if (t is "goodbye" or "bye" or "thats all" or "that s all" or "thats it" or "that s it" or "we re done" or "were done" or "i m done" or "1 m done" or "im done" or "stop listening" or "end conversation" or "nothing else") return true;
+        if (t is "goodbye" or "bye" or "thats all" or "that s all" or "thats it" or "that s it" or "we re done" or "were done" or "i m done" or "1 m done" or "im done" or "stop listening" or "end conversation" or "nothing" or "nothing else" or "nothing thank you") return true;
         return t.StartsWith("that s all", StringComparison.Ordinal) || t.StartsWith("thats all", StringComparison.Ordinal)
             || t.StartsWith("that s it", StringComparison.Ordinal) || t.StartsWith("thats it", StringComparison.Ordinal)
             || t.StartsWith("goodbye", StringComparison.Ordinal);
@@ -507,6 +527,6 @@ internal static class GameMatcher
     public static bool IsCancellation(string text)
     {
         string t = (text ?? "").Trim().Trim('.', '!', '?').ToLowerInvariant();
-        return t is "no" or "nope" or "nah" or "cancel" or "never mind" or "nevermind" or "stop" or "no thanks" or "wrong" or "not that" or "don't" or "dont";
+        return t is "no" or "nope" or "nah" or "cancel" or "never mind" or "nevermind" or "stop" or "no thanks" or "wrong" or "not that" or "don't" or "dont" or "nothing" or "nothing else" or "nothing thank you";
     }
 }

@@ -115,6 +115,7 @@ internal sealed class AtomicCoreLite : Control
         switch (state)
         {
             case IntelligenceVisualState.Disabled:
+            case IntelligenceVisualState.Muted:
                 haloValue = 0.18; break;
             case IntelligenceVisualState.Listening:
                 haloValue = 0.50 + 0.40 * visualLevel;
@@ -161,7 +162,7 @@ internal sealed class AtomicCoreLite : Control
         if (reduced)
         {
             rotationSpeed = 0;
-            haloValue = state == IntelligenceVisualState.Disabled ? 0.18 : 0.55;
+            haloValue = state is IntelligenceVisualState.Disabled or IntelligenceVisualState.Muted ? 0.18 : 0.55;
             nucleusValue = 1 + (nucleusValue - 1) * 0.35;
             glowValue = 1 + (glowValue - 1) * 0.35;
             emitWave = false;
@@ -170,8 +171,9 @@ internal sealed class AtomicCoreLite : Control
         orbitAngle = (orbitAngle + rotationSpeed * dt * 180 / Math.PI) % 360;
         nucleusScale = nucleusValue;
         glowScale = glowValue;
-        disabledOpacity = state == IntelligenceVisualState.Disabled ? 0.35 : 0;
-        rootOpacity = state == IntelligenceVisualState.Disabled ? 0.55 : 1;
+        bool dimmed = state is IntelligenceVisualState.Disabled or IntelligenceVisualState.Muted;
+        disabledOpacity = dimmed ? 0.35 : 0;
+        rootOpacity = dimmed ? 0.55 : 1;
         if (emitWave && now - lastWaveAt >= waveInterval)
         {
             lastWaveAt = now;
@@ -250,6 +252,22 @@ internal sealed class AtomicCoreLite : Control
         {
             using var brush = new SolidBrush(Color.FromArgb((int)(disabledOpacity * 255), 107, 114, 128));
             g.FillEllipse(brush, 14, 14, 72, 72);
+        }
+        if (state == IntelligenceVisualState.Muted)
+        {
+            // Microphone-disabled indicator: small capsule with a red slash on a dim badge.
+            using var badgeBrush = new SolidBrush(Color.FromArgb(235, 11, 20, 38));
+            using var badgePen = new Pen(Color.FromArgb(220, 107, 114, 128), 1f);
+            using var glyph = new SolidBrush(Color.FromArgb(230, 148, 163, 184));
+            using var slashPen = new Pen(Color.FromArgb(255, 255, 96, 96), 2.2f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+            g.FillEllipse(badgeBrush, 68, 68, 26, 26);
+            g.DrawEllipse(badgePen, 68, 68, 26, 26);
+            g.FillEllipse(glyph, 78, 73, 6, 10);
+            using var arcPen = new Pen(Color.FromArgb(230, 148, 163, 184), 1.8f);
+            g.DrawArc(arcPen, 75, 77, 12, 10, 0, 180);
+            g.FillRectangle(glyph, 80.2f, 85, 1.6f, 4);
+            g.FillRectangle(glyph, 77, 88.5f, 8, 1.6f);
+            g.DrawLine(slashPen, 73, 72, 90, 91);
         }
     }
 

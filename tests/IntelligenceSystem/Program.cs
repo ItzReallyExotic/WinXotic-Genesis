@@ -24,3 +24,5 @@ if (mode is "speech-base") QualityTests.RunSpeech(args.Length > 1 ? args[1] : Pa
 if (mode is "speech-small") QualityTests.RunSpeech(args.Length > 1 ? args[1] : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Temp", "whisper-models", "ggml-small.en-q5_1.bin"));
 if (mode is "stt-one") QualityTests.RunSpeechOne(args.Length > 1 ? args[1] : null);
 if (mode == "whisper-idle") QualityTests.RunWhisperIdle();
+if (mode is "kws") Environment.ExitCode = WakeWordTests.Run(args.Skip(1).ToArray(), args.Length > 1 && int.TryParse(Environment.GetEnvironmentVariable("AXIOM_KWS_SENSITIVITY"), out int sens) ? sens : 50);
+if (mode is "guard" or "all") Environment.ExitCode = Math.Max(Environment.ExitCode, SecurityTests.Run());

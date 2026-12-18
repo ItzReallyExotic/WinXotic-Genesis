@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Management;
 using System.Security.AccessControl;
 using System.Security.Principal;
 
@@ -17,6 +18,26 @@ namespace GHelper.Helpers
         }, LazyThreadSafetyMode.ExecutionAndPublication);
 
         public static bool IsRunningAsSystem() => _isSystem.Value;
+
+        // The independent Axiom background agent shares this executable name but must never be
+        // killed by the tray's single-instance cleanup; otherwise starting a new tray would
+        // silently stop the always-listening agent and start a fresh one.
+        private static bool IsAxiomAgentProcess(int processId)
+        {
+            try
+            {
+                using var searcher = new ManagementObjectSearcher(
+                    "SELECT CommandLine FROM Win32_Process WHERE ProcessId = " + processId);
+                foreach (ManagementObject item in searcher.Get())
+                {
+                    if (item["CommandLine"] is string commandLine
+                        && commandLine.IndexOf("axiom-agent", StringComparison.OrdinalIgnoreCase) >= 0)
+                        return true;
+                }
+            }
+            catch { }
+            return false;
+        }
 
         public static void CheckAlreadyRunning()
         {
@@ -61,6 +82,11 @@ namespace GHelper.Helpers
                     foreach (Process process in processes)
                         if (process.Id != currentProcess.Id)
                         {
+                            if (IsAxiomAgentProcess(process.Id))
+                            {
+                                Logger.WriteLine($"Single instance: kept independent Axiom agent PID {process.Id}");
+                                continue;
+                            }
                             try
                             {
                                 process.Kill();

@@ -14,6 +14,7 @@ public sealed class AtomicCoreControl : WC.UserControl
 {
     private readonly WC.Canvas root = new() { Width = 100, Height = 100, Background = WM.Brushes.Transparent };
     private readonly WS.Ellipse halo, foundation, perimeter, focusGlow, amberRing, glow, nucleus, disabledOverlay;
+    private readonly WC.Canvas micOffBadge = new() { Width = 100, Height = 100, Opacity = 0, IsHitTestVisible = false };
     private readonly WC.Canvas orbitAssembly = new() { Width = 100, Height = 100 };
     private readonly WM.RotateTransform orbitRotation = new(0, 50, 50);
     private readonly WM.ScaleTransform glowScale = new(1, 1, 50, 50);
@@ -111,6 +112,25 @@ public sealed class AtomicCoreControl : WC.UserControl
         root.Children.Add(focusGlow);
         disabledOverlay = Circle(72, 14, ColorBrush("#6B7280")); disabledOverlay.Opacity = 0;
         root.Children.Add(disabledOverlay);
+        // Microphone-disabled indicator for the MUTED state: dim badge with a slashed capsule.
+        var badge = Circle(26, 68, 68, ColorBrush("#0B1426")); badge.Stroke = ColorBrush("#6B7280"); badge.StrokeThickness = 1;
+        micOffBadge.Children.Add(badge);
+        var micBody = new WS.Rectangle { Width = 6, Height = 10, RadiusX = 3, RadiusY = 3, Fill = ColorBrush("#94A3B8") };
+        WC.Canvas.SetLeft(micBody, 78); WC.Canvas.SetTop(micBody, 73); micOffBadge.Children.Add(micBody);
+        var micArc = new WS.Ellipse { Width = 12, Height = 10, Stroke = ColorBrush("#94A3B8"), StrokeThickness = 1.8, Clip = new WM.RectangleGeometry(new W.Rect(0, 5, 12, 5)) };
+        WC.Canvas.SetLeft(micArc, 75); WC.Canvas.SetTop(micArc, 77); micOffBadge.Children.Add(micArc);
+        var micStem = new WS.Rectangle { Width = 1.6, Height = 4, Fill = ColorBrush("#94A3B8") };
+        WC.Canvas.SetLeft(micStem, 80.2); WC.Canvas.SetTop(micStem, 85); micOffBadge.Children.Add(micStem);
+        var micBase = new WS.Rectangle { Width = 8, Height = 1.6, Fill = ColorBrush("#94A3B8") };
+        WC.Canvas.SetLeft(micBase, 77); WC.Canvas.SetTop(micBase, 88.5); micOffBadge.Children.Add(micBase);
+        var micSlash = new WS.Line
+        {
+            X1 = 73, Y1 = 72, X2 = 90, Y2 = 91,
+            Stroke = ColorBrush("#FF6060"), StrokeThickness = 2.2,
+            StrokeStartLineCap = WM.PenLineCap.Round, StrokeEndLineCap = WM.PenLineCap.Round
+        };
+        micOffBadge.Children.Add(micSlash);
+        root.Children.Add(micOffBadge);
 
         Loaded += (_, _) => Attach();
         Unloaded += (_, _) => Detach();
@@ -177,7 +197,7 @@ public sealed class AtomicCoreControl : WC.UserControl
 
     private static void SetOpacity(W.UIElement element, double value)
     {
-        if (Math.Abs(element.Opacity - value) > 0.0005) element.Opacity = value;
+        if (Math.Abs(element.Opacity - Math.Clamp(value, 0, 1)) > 0.0005) element.Opacity = Math.Clamp(value, 0, 1);
     }
 
     private static void SetScale(WM.ScaleTransform scale, double value)
@@ -218,7 +238,7 @@ public sealed class AtomicCoreControl : WC.UserControl
         if (state == IntelligenceVisualState.Interrupted) visualLevel *= Math.Exp(-dt / 0.04);
         LastRenderedLevel = visualLevel;
 
-        double hoverTarget = (hovered || focused) && state != IntelligenceVisualState.Disabled ? 1 : 0;
+        double hoverTarget = (hovered || focused) && state is not (IntelligenceVisualState.Disabled or IntelligenceVisualState.Muted) ? 1 : 0;
         hoverGlow += (hoverTarget - hoverGlow) * (1 - Math.Exp(-dt / 0.12));
 
         double t = now;
@@ -230,6 +250,7 @@ public sealed class AtomicCoreControl : WC.UserControl
         switch (state)
         {
             case IntelligenceVisualState.Disabled:
+            case IntelligenceVisualState.Muted:
                 haloOpacity = 0.18; break;
             case IntelligenceVisualState.Listening:
                 haloOpacity = 0.50 + 0.40 * visualLevel;
@@ -277,7 +298,7 @@ public sealed class AtomicCoreControl : WC.UserControl
         if (reduced)
         {
             rotationSpeed = 0;
-            haloOpacity = state == IntelligenceVisualState.Disabled ? 0.18 : 0.55;
+            haloOpacity = state is IntelligenceVisualState.Disabled or IntelligenceVisualState.Muted ? 0.18 : 0.55;
             nucleusScaleValue = 1 + (nucleusScaleValue - 1) * 0.35;
             glowScaleValue = 1 + (glowScaleValue - 1) * 0.35;
             emitWave = false;
@@ -292,6 +313,7 @@ public sealed class AtomicCoreControl : WC.UserControl
         SetScale(nucleusScale, nucleusScaleValue);
         SetScale(glowScale, glowScaleValue);
         SetOpacity(amberRing, amber);
+        SetOpacity(micOffBadge, state == IntelligenceVisualState.Muted ? 1 : 0);
         SetOpacity(focusGlow, hoverGlow * 0.55);
         SetOpacity(perimeter, 0.35 + hoverGlow * 0.35 + (state == IntelligenceVisualState.Listening ? 0.25 : 0));
 

@@ -1,5 +1,82 @@
 namespace GHelper.Intelligence;
 
+// One valid, unexpired activation minted only by a local wake-word detection. The execution
+// layer rejects a voice-originated command when the activation is missing, expired, or was
+// invalidated by an interruption, mute or shutdown. Typed/UI requests carry no voice
+// activation and stay authorized by the open Axiom interface.
+public sealed record VoiceActivation(long Id, long IssuedTick, int TtlMs);
+
+public static class CommandExecutionGuard
+{
+    private static readonly object gate = new();
+    private static readonly AsyncLocal<VoiceActivation?> current = new();
+    private static long currentId;
+    private static long issuedTick;
+    private static int ttlMs;
+    private static bool armed;
+
+    public static VoiceActivation Arm(int ttlMs = 5000)
+    {
+        lock (gate)
+        {
+            currentId++;
+            issuedTick = Environment.TickCount64;
+            CommandExecutionGuard.ttlMs = Math.Clamp(ttlMs, 1, 120000);
+            armed = true;
+            return new VoiceActivation(currentId, issuedTick, CommandExecutionGuard.ttlMs);
+        }
+    }
+
+    public static void Invalidate()
+    {
+        lock (gate)
+        {
+            armed = false;
+            currentId++;
+        }
+    }
+
+    public static bool IsValid(VoiceActivation? activation)
+    {
+        if (activation == null) return false;
+        lock (gate)
+        {
+            long now = Environment.TickCount64;
+            return armed && activation.Id == currentId
+                && now - activation.IssuedTick <= activation.TtlMs
+                && now - issuedTick <= ttlMs;
+        }
+    }
+
+    public static bool HasValidActivation
+    {
+        get
+        {
+            lock (gate) return armed && Environment.TickCount64 - issuedTick <= ttlMs;
+        }
+    }
+
+    public static bool IsVoiceOriginated => current.Value != null;
+
+    // Execution points call this immediately before a side effect. Voice turns must still
+    // hold a live activation; typed/UI turns are allowed.
+    public static bool EnsureAuthorized() => current.Value == null || IsValid(current.Value);
+
+    public static IDisposable Enter(VoiceActivation activation)
+    {
+        var previous = current.Value;
+        current.Value = activation;
+        return new Scope(previous);
+    }
+
+    private sealed class Scope : IDisposable
+    {
+        private readonly VoiceActivation? previous;
+        public Scope(VoiceActivation? previous) => this.previous = previous;
+        public void Dispose() => current.Value = previous;
+    }
+}
+
 // Suggestion returned when speech does not look like a clear command but matches a library title.
 public sealed record GameSuggestion(string? ConfirmGame, string Message, bool Confident);
 

@@ -96,6 +96,19 @@ namespace GHelper
                 Environment.ExitCode = Startup.UnSchedule(false) ? 0 : 1;
                 return;
             }
+            if (args.Length >= 1 && args[0] == "axiom-agent")
+            {
+                // Independent, headless Axiom background engine: own process, own lifetime.
+                Environment.ExitCode = GHelper.Intelligence.AxiomAgentRuntime.Run(args);
+                return;
+            }
+            if (args.Length >= 1 && args[0] == "wake-ack-cache")
+            {
+                // Short-lived helper: synthesizes the cached wake acknowledgement with the
+                // selected voice outside the long-lived microphone/wake-word agent process.
+                Environment.ExitCode = GHelper.Intelligence.SpeechService.GenerateWakeAckCache(args);
+                return;
+            }
             var startupClock = Stopwatch.StartNew();
             Application.SetHighDpiMode(HighDpiMode.SystemAware);
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
@@ -626,7 +639,9 @@ namespace GHelper
         static void OnExit(object sender, EventArgs e)
         {
             WinXoticHealth.Report("Application lifecycle", "Healthy", "Shutdown started");
-            try { GHelper.Intelligence.IntelligenceService.Shared.ExitBackgroundHost(); } catch { }
+            // Closing or quitting WinXotic never stops the independent Axiom background agent.
+            if (!GHelper.Intelligence.AxiomBridge.RemoteActive)
+                try { GHelper.Intelligence.IntelligenceService.Shared.ExitBackgroundHost(); } catch { }
             AppConfig.Flush();
             if (trayIcon is not null)
             {

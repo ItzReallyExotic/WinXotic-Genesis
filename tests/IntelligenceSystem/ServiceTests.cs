@@ -102,6 +102,21 @@ internal static class ServiceTests
             r = Ask("Forget that.").GetAwaiter().GetResult();
             Check("memory-forget", r.Verified, $"count={svc.Memory.Count}");
 
+            // Expired voice activation must be rejected before any host action.
+            CommandExecutionGuard.Invalidate();
+            var expired = CommandExecutionGuard.Arm(1);
+            Thread.Sleep(30);
+            int callsBeforeExpired = host.Calls;
+            int tdpBeforeExpired = host.Tdp;
+            r = svc.AskAsync("Set TDP to 12W", speak: false, default, expired).GetAwaiter().GetResult();
+            Check("expired-activation-rejected", host.Calls == callsBeforeExpired && host.Tdp == tdpBeforeExpired && r.Text.Contains("expired", StringComparison.OrdinalIgnoreCase), $"msg={r.Text}");
+
+            // A valid unexpired activation allows the voice-originated command.
+            var validActivation = CommandExecutionGuard.Arm(5000);
+            r = svc.AskAsync("Set TDP to 13W", speak: false, default, validActivation).GetAwaiter().GetResult();
+            Check("valid-activation-allows-voice-command", host.Tdp == 13 && r.Verified, $"tdp={host.Tdp} msg={r.Text}");
+            CommandExecutionGuard.Invalidate();
+
             // Disabled mode must not call host
             IntelligenceSettings.Enabled = false;
             int c2 = host.Calls;

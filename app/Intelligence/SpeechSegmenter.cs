@@ -69,7 +69,29 @@ public sealed class SpeechSegmenter
             highPassStateIn = highPassStateOut = 0;
             postPlaybackGuardMs = 0;
             playbackReference = 0;
+            seedFloor = 0;
             warmupMs = 450; // learn room noise before the first onset is allowed
+        }
+    }
+
+    // Seeds recent audio (for example the wake phrase detected by the keyword spotter) so the
+    // command spoken immediately after the wake word is kept without clipping. The seeded
+    // frames stay in the pre-roll until live speech starts.
+    public void SeedPreRoll(IReadOnlyList<float[]> frames)
+    {
+        lock (gate)
+        {
+            preRoll.Clear();
+            int start = Math.Max(0, frames.Count - 120); // 3 s maximum
+            for (int i = start; i < frames.Count; i++)
+                if (frames[i].Length > 0) preRoll.Add(frames[i]);
+            seedFloor = preRoll.Count;
+            captured.Clear();
+            inSpeech = false;
+            speechMs = silenceMs = voiceFrames = 0;
+            speechPeak = 0;
+            guardFrames = 0;
+            warmupMs = 0;
         }
     }
 
@@ -138,7 +160,7 @@ public sealed class SpeechSegmenter
             {
                 warmupMs -= (int)dtMs;
                 preRoll.Add(filtered);
-                if (preRoll.Count > preRollFrames) preRoll.RemoveAt(0);
+                if (preRoll.Count > Math.Max(preRollFrames, seedFloor)) preRoll.RemoveAt(0);
                 guardFrames = 0;
                 // During warm-up only the noise floor is learned; startup clicks and audio
                 // driver noise buffering must not become a false utterance.
@@ -149,7 +171,7 @@ public sealed class SpeechSegmenter
             if (!inSpeech)
             {
                 preRoll.Add(filtered);
-                if (preRoll.Count > preRollFrames) preRoll.RemoveAt(0);
+                if (preRoll.Count > Math.Max(preRollFrames, seedFloor)) preRoll.RemoveAt(0);
                 guardFrames = voiced ? guardFrames + 1 : 0;
                 int need = bargeInMode ? 8 : 2; // 200 ms sustained for barge-in, 50 ms for normal onset
                 if (guardFrames >= need)
@@ -159,6 +181,7 @@ public sealed class SpeechSegmenter
                     captured.Clear();
                     captured.AddRange(preRoll);
                     preRoll.Clear();
+                    seedFloor = 0;
                     captured.Add(filtered);
                     speechMs = guardFrames * 25;
                     silenceMs = 0;
@@ -213,4 +236,5 @@ public sealed class SpeechSegmenter
     }
 
     private int guardFrames;
+    private int seedFloor;
 }

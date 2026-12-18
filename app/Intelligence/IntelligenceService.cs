@@ -63,17 +63,29 @@ public sealed partial class IntelligenceService : IDisposable
 
     public void NotifyChanged() => Changed?.Invoke();
 
-    public async Task<ChatMessage> AskAsync(string text, bool speak = true, CancellationToken token = default)
+    public async Task<ChatMessage> AskAsync(string text, bool speak = true, CancellationToken token = default, VoiceActivation? activation = null)
     {
         Initialize();
         text = (text ?? "").Trim();
         if (text.Length == 0) return new ChatMessage("assistant", "Ask me anything about WinXotic or your games.", DateTimeOffset.Now);
+        // Voice-originated commands must hold a valid, unexpired activation minted by a fresh
+        // wake word. Expired, cancelled or interrupted activations are rejected before any
+        // command interpretation or side effect.
+        if (activation != null && !CommandExecutionGuard.IsValid(activation))
+            return Add("assistant", "That wake activation expired. Say Hey Axiom to try again.", "activation", false);
+        if (AxiomBridge.RemoteActive)
+        {
+            // The independent Axiom background agent owns conversation, speech and models.
+            var forwarded = await AxiomBridge.AskAsync(text, speak, token).ConfigureAwait(false);
+            return forwarded ?? Add("assistant", "The Axiom background agent did not answer. Try again.", "error", false);
+        }
         if (!IntelligenceSettings.Enabled)
         {
             IntelligenceState.Shared.SetState(IntelligenceVisualState.Disabled, "Intelligence is disabled");
             return Add("assistant", "Intelligence is disabled. Enable it in Intelligence settings. Normal WinXotic controls still work.", verified: false);
         }
         if (Host == null) return Add("assistant", "No WinXotic host is attached yet. Open Intelligence from a WinXotic hub.", verified: false);
+        using var guardScope = activation != null ? CommandExecutionGuard.Enter(activation) : null;
         CancelCurrent();
         var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
         lock (gate) currentCts = cts;
@@ -102,6 +114,11 @@ public sealed partial class IntelligenceService : IDisposable
                 else pendingGameConfirmation = null;
             }
             if (cancelledReply != null) reply = Add("assistant", cancelledReply, "cancelled", false);
+            else if (cts.IsCancellationRequested || !CommandExecutionGuard.EnsureAuthorized())
+            {
+                IntelligenceState.Shared.SetState(IntelligenceVisualState.Interrupted, "Stopped");
+                return Add("assistant", "Stopped.", "cancelled", false);
+            }
             else
             {
                 var direct = await TryHandleAxiomCommandAsync(routedText, cts.Token);
@@ -125,7 +142,7 @@ public sealed partial class IntelligenceService : IDisposable
                     else reply = await ExecuteIntentAsync(intent, cts.Token);
                 }
             }
-            if (cts.IsCancellationRequested)
+            if (cts.IsCancellationRequested || !CommandExecutionGuard.EnsureAuthorized())
             {
                 IntelligenceState.Shared.SetState(IntelligenceVisualState.Interrupted, "Stopped");
                 return reply;
@@ -157,6 +174,9 @@ public sealed partial class IntelligenceService : IDisposable
 
     private async Task<ChatMessage> ExecuteIntentAsync(Intent intent, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
+        if (!CommandExecutionGuard.EnsureAuthorized())
+            return Add("assistant", "That command was cancelled because its wake activation ended.", "cancelled", false);
         var host = Host!;
         IntelligenceState.Shared.SetState(IntelligenceVisualState.Executing, "Executing");
         StatusChanged?.Invoke("Executing");
@@ -301,12 +321,16 @@ public sealed partial class IntelligenceService : IDisposable
         if (string.IsNullOrWhiteSpace(spoken)) return;
         lastSpokenText = spoken;
         lastSpokenAt = Environment.TickCount64;
+        // Acoustic echo control: drop any partial keyword decode before playback and reset
+        // both local decoders afterwards so Axiom's own voice can never finish a wake phrase.
+        try { wakeEngine.Reset(); priorityEngine.Reset(); } catch { }
         if (microphoneSessionActive) SetConversation(ConversationState.Speaking, "Speaking");
 
         // User speech during playback can interrupt Axiom. The segmenter uses a higher
         // threshold and a short guard after playback starts so echo is less likely to trigger.
         bargeInCalibrating = microphoneSessionActive;
         var result = await Speech.SpeakAsync(spoken, token);
+        try { wakeEngine.Reset(); priorityEngine.Reset(); } catch { }
         if (!result.Played && result.Error != null && !token.IsCancellationRequested)
         {
             Logger.WriteLine("Speech reply failed: " + result.Error);
@@ -315,7 +339,8 @@ public sealed partial class IntelligenceService : IDisposable
         // A typed Ask (or a wake acknowledgement) does not go through ProcessUtterance's
         // finally block. Clear the Speaking conversation label as soon as playback ends so
         // the panel returns to Listening/Standby instead of showing a stale Speaking state.
-        if (microphoneSessionActive && Volatile.Read(ref processing) == 0 && !token.IsCancellationRequested)
+        // Never override an interruption or a new wake word that happened during playback.
+        if (microphoneSessionActive && Volatile.Read(ref processing) == 0 && !token.IsCancellationRequested && !wakeLatched)
         {
             if (conversationActive)
             {
@@ -324,7 +349,7 @@ public sealed partial class IntelligenceService : IDisposable
             }
             else
             {
-                SetConversation(ConversationState.Standby, "say Axiom");
+                SetConversation(ConversationState.Standby, "Say Hey Axiom");
                 IntelligenceState.Shared.SetState(IntelligenceVisualState.Idle, "Standby");
             }
         }
@@ -332,6 +357,11 @@ public sealed partial class IntelligenceService : IDisposable
 
     public async Task<ChatMessage?> ApprovePendingAsync(bool speak = true, CancellationToken token = default)
     {
+        if (AxiomBridge.RemoteActive)
+        {
+            await Task.Run(() => AxiomBridge.Send("approve", timeoutMs: 120000), token).ConfigureAwait(false);
+            return null;
+        }
         var plan = PendingPlan;
         if (plan == null || Host == null) return null;
         PendingPlan = null;
@@ -350,14 +380,29 @@ public sealed partial class IntelligenceService : IDisposable
 
     public ChatMessage CancelPending()
     {
+        if (AxiomBridge.RemoteActive)
+        {
+            AxiomBridge.Send("cancel_pending");
+            return new ChatMessage("assistant", "Plan cancelled. No settings were changed.", DateTimeOffset.Now);
+        }
         PendingPlan = null;
         IntelligenceState.Shared.SetState(IntelligenceVisualState.Idle, "Cancelled");
         return Add("assistant", "Plan cancelled. No settings were changed.", verified: false);
     }
 
+    public void PriorityInterrupt(string reason) => ApplyPriorityInterruption(reason);
+
     public void Stop()
     {
+        if (AxiomBridge.RemoteActive)
+        {
+            AxiomBridge.Send("priority_stop");
+            return;
+        }
         pendingGameConfirmation = null;
+        CommandExecutionGuard.Invalidate();
+        CancelActiveTurn();
+        activeActivation = null;
         CancelCurrent();
         Speech.Stop();
         if (!microphoneSessionActive && Microphone.IsCapturing)
@@ -375,13 +420,23 @@ public sealed partial class IntelligenceService : IDisposable
         }
         IntelligenceState.Shared.ResetAudio();
         IntelligenceState.Shared.SetState(IntelligenceVisualState.Interrupted, "Stopped");
-        if (microphoneSessionActive) SetConversation(ConversationState.Interrupted, "Stopped");
-        _ = Task.Delay(350).ContinueWith(_ =>
+        if (microphoneSessionActive)
         {
-            if (IntelligenceState.Shared.State == IntelligenceVisualState.Interrupted)
-                IntelligenceState.Shared.SetState(microphoneSessionActive ? IntelligenceVisualState.Listening : IntelligenceVisualState.Idle,
-                    microphoneSessionActive ? "Listening" : "Ready");
-        });
+            conversationActive = false;
+            wakeLatched = false;
+            segmenter?.Reset();
+            SetConversation(ConversationState.Interrupted, "Stopped");
+            runtime = RuntimeState.INTERRUPTED;
+            _ = Task.Delay(250).ContinueWith(_ =>
+            {
+                if (!microphoneSessionActive || wakeLatched) return;
+                if (IntelligenceState.Shared.State == IntelligenceVisualState.Interrupted)
+                {
+                    SetConversation(ConversationState.Standby, "Say Hey Axiom");
+                    IntelligenceState.Shared.SetState(IntelligenceVisualState.Idle, "Standby");
+                }
+            });
+        }
     }
 
     private void CancelCurrent()
@@ -435,6 +490,11 @@ public sealed partial class IntelligenceService : IDisposable
 
     public async Task<bool> LoadModelAsync(CancellationToken token = default)
     {
+        if (AxiomBridge.RemoteActive)
+        {
+            await Task.Run(() => AxiomBridge.Send("load_model", timeoutMs: 120000), token).ConfigureAwait(false);
+            return true;
+        }
         Initialize();
         IntelligenceState.Shared.SetState(IntelligenceVisualState.Thinking, "Loading local model");
         bool ok = await Llm.LoadAsync(token).ConfigureAwait(false);
@@ -445,6 +505,7 @@ public sealed partial class IntelligenceService : IDisposable
 
     public void UnloadModel()
     {
+        if (AxiomBridge.RemoteActive) { AxiomBridge.Send("unload_model"); return; }
         Llm.Unload();
         Changed?.Invoke();
     }
@@ -455,6 +516,10 @@ public sealed partial class IntelligenceService : IDisposable
         return $"State: {s.State}. Model: {Llm.Status}. Voice: {(IntelligenceSettings.VoiceCommands ? "on" : "off")}. Speech: {(IntelligenceSettings.SpokenResponses ? "on" : "off")}. Hub: {Host?.HubName ?? "none"}.";
     }
 
+    public long MessageSeq { get; private set; }
+    public ChatMessage? LastMessage { get; private set; }
+    // Exposed for the remote snapshot mirror (agent process state -> WinXotic interface).
+
     public ChatMessage Add(string role, string text, string? action = null, bool verified = false)
     {
         var message = new ChatMessage(role, text, DateTimeOffset.Now, action, verified);
@@ -462,6 +527,8 @@ public sealed partial class IntelligenceService : IDisposable
         {
             History.Add(message);
             if (History.Count > 200) History.RemoveRange(0, History.Count - 200);
+            MessageSeq++;
+            LastMessage = message;
         }
         SaveHistory();
         MessageAdded?.Invoke(message);

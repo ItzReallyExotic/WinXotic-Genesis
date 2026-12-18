@@ -253,7 +253,7 @@ public sealed class IntelligencePanel : WC.UserControl
         // Only touch WPF properties when their displayed value changed. Audio frames update the
         // shared state several times a second; assigning new brush/text objects every time forced
         // the whole Axiom window to remeasure and render during silent standby.
-        string status = $"{s.State} · {conversation}";
+        string status = $"{s.State} · {service.Runtime} · {conversation}";
         if (status != lastStatus) { lastStatus = status; statusText.Text = status; }
         string voice = IntelligenceSettings.VoiceCommands ? "on" : "off";
         string spoken = IntelligenceSettings.SpokenResponses ? "on" : "off";
@@ -375,7 +375,7 @@ public sealed class IntelligencePanel : WC.UserControl
         panel.Children.Add(Text("Voice and animation", 12, "#80E9FF", true));
         AddSlider(panel, "intensity", "Animation intensity", 20, 150, 5, () => IntelligenceSettings.AnimationIntensityPercent, v => IntelligenceSettings.AnimationIntensityPercent = v, v => v + "%");
         AddSlider(panel, "silence", "End-of-speech pause", 400, 3000, 100, () => IntelligenceSettings.EndOfSpeechSilenceMs, v => IntelligenceSettings.EndOfSpeechSilenceMs = v, v => v + " ms");
-        AddSlider(panel, "timeout", "End conversation after silence", 5, 120, 5, () => IntelligenceSettings.ConversationTimeoutSeconds, v => IntelligenceSettings.ConversationTimeoutSeconds = v, v => v + " s");
+        AddSlider(panel, "timeout", "Awaiting-command timeout (fixed 5 s)", 5, 5, 5, () => 5, _ => { }, v => v + " s");
         AddSlider(panel, "micgain", "Microphone sensitivity", 0, 100, 5, () => IntelligenceSettings.MicSensitivity, v => IntelligenceSettings.MicSensitivity = v, v => v + "%");
         AddSlider(panel, "volume", "Speech volume", 0, 100, 5, () => IntelligenceSettings.SpeechVolume, v => IntelligenceSettings.SpeechVolume = v, v => v + "%");
         AddSlider(panel, "rate", "Speech speed", -5, 5, 1, () => IntelligenceSettings.SpeechRate, v => IntelligenceSettings.SpeechRate = v, v => (v >= 0 ? "+" : "") + v);

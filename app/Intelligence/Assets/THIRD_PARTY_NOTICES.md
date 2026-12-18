@@ -44,6 +44,14 @@
 - Offline speech synthesis and fallback recognition through the Windows Speech API.
 - Distributed as part of the .NET runtime package; Microsoft Windows license terms apply.
 
+## sherpa-onnx 2.0.4 and keyword-spotting model
+- https://github.com/k2-fsa/sherpa-onnx (Apache License 2.0)
+- NuGet package: org.k2fsa.sherpa.onnx 2.0.4 (includes the native ONNX Runtime library)
+- Wake-word model: sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01, int8 encoder/decoder/joiner, from https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models
+- Files under `Intelligence/Assets/kws/`: encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx (SHA-256 1e721676515bcd42a186979733981213c66c80db680e1cc582dfedf3be76e678), decoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx (SHA-256 e40ff43297abe815e8898494c17e71bba2152d9d40fa3eb803f75d0f7533329a), joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx (SHA-256 eae9da0c7e1e6c6a3f4cc42d167899c388f6c6701b94cb96320e4f55df79624c), tokens.txt (SHA-256 fd2ded4050a55d2b1578870ba8697d02371980217806b7558bd0a5cc60f3ba53)
+- License note: the model repository declares Apache License 2.0. The model was trained on the GigaSpeech XL corpus, whose own terms are non-commercial research/education. It is bundled for personal, non-commercial use with no account, key or cloud service. Review the model weights licence before any commercial distribution.
+- Local CPU keyword spotting only. It decodes only the configured wake phrase and runs no speech recognition or language model.
+
 ## FftSharp 2.2.0
 - https://github.com/swharden/FftSharp
 - License: MIT
