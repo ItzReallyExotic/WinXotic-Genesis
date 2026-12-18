@@ -13,11 +13,14 @@ public sealed record RecognitionResult(bool Success, string Text, double Confide
 public sealed class MicrophoneCapture : IDisposable
 {
     private readonly AudioReactiveAnalyzer analyzer = new();
+    private readonly object captureGate = new();
     private WaveInEvent? input;
     private WaveFileWriter? writer;
     private string? recordPath;
     private long frames;
     private double lastRms, lastPeak;
+    private bool stopping;
+    private int generation;
 
     public bool IsCapturing { get; private set; }
     public double LastRms => lastRms;
@@ -27,6 +30,8 @@ public sealed class MicrophoneCapture : IDisposable
     public event Action<AudioFrame>? Frame;
     // Raw 16 kHz mono PCM frames for the conversation speech segmenter.
     public event Action<float[]>? Samples;
+    // Raised when Windows ends capture unexpectedly (device removed, driver reset, sleep, error).
+    public event Action<string?>? CaptureStopped;
 
     public static string[] Devices()
     {
@@ -42,52 +47,132 @@ public sealed class MicrophoneCapture : IDisposable
 
     public void Start(bool recordToFile = false)
     {
-        if (IsCapturing) return;
-        int device = IntelligenceSettings.MicrophoneDevice;
-        if (device < 0 || device >= WaveInEvent.DeviceCount) device = 0;
+        lock (captureGate)
+        {
+            if (IsCapturing) return;
+            int configured = IntelligenceSettings.MicrophoneDevice;
+            int count = WaveInEvent.DeviceCount;
+            // -1 is WAVE_MAPPER: it follows the Windows default input device, so headset
+            // switches and reconnect work without a manual device change.
+            int device = configured;
+            if (device < -1 || device >= count) device = -1;
+            if (device >= 0)
+            {
+                try
+                {
+                    StartCore(device, recordToFile);
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    // A configured USB or Bluetooth device can disappear. Fall back to the
+                    // default input for this session without overwriting the user's setting.
+                    Logger.WriteLine("Configured microphone unavailable, using default input: " + ex.Message);
+                    CleanupFailedStart();
+                }
+            }
+            if (count == 0 && device < 0)
+                throw new InvalidOperationException("No microphone input device is available.");
+            StartCore(-1, recordToFile);
+        }
+    }
+
+    private void StartCore(int device, bool recordToFile)
+    {
         analyzer.Reset();
         frames = 0;
         recordPath = null;
-        input = new WaveInEvent
+        int myGeneration = ++generation;
+        var source = new WaveInEvent
         {
             DeviceNumber = device,
             WaveFormat = new WaveFormat(16000, 16, 1),
             BufferMilliseconds = 25,
             NumberOfBuffers = 3
         };
+        input = source;
         if (recordToFile)
         {
             recordPath = Path.Combine(Path.GetTempPath(), "winxotic-voice-" + Guid.NewGuid().ToString("N") + ".wav");
-            writer = new WaveFileWriter(recordPath, input.WaveFormat);
+            writer = new WaveFileWriter(recordPath, source.WaveFormat);
         }
-        input.DataAvailable += OnData;
-        input.RecordingStopped += (_, _) => { IsCapturing = false; };
-        input.StartRecording();
+        source.DataAvailable += OnData;
+        source.RecordingStopped += (_, e) => OnRecordingStopped(myGeneration, e.Exception);
+        try
+        {
+            source.StartRecording();
+        }
+        catch
+        {
+            input = null;
+            try { source.Dispose(); } catch { }
+            try { writer?.Dispose(); } catch { }
+            writer = null;
+            if (recordPath != null) { try { File.Delete(recordPath); } catch { } recordPath = null; }
+            throw;
+        }
         IsCapturing = true;
+    }
+
+    private void CleanupFailedStart()
+    {
+        try { input?.Dispose(); } catch { }
+        input = null;
+        try { writer?.Dispose(); } catch { }
+        writer = null;
+        if (recordPath != null) { try { File.Delete(recordPath); } catch { } recordPath = null; }
+        IsCapturing = false;
+    }
+
+    private void OnRecordingStopped(int myGeneration, Exception? error)
+    {
+        // Ignore callbacks from an old device after an explicit stop or a new session start.
+        bool unexpected;
+        lock (captureGate)
+        {
+            if (myGeneration != generation) return;
+            unexpected = !stopping;
+            if (unexpected) IsCapturing = false;
+        }
+        if (!unexpected) return;
+        Logger.WriteLine("Microphone capture stopped unexpectedly" + (error != null ? ": " + error.Message : ""));
+        try { CaptureStopped?.Invoke(error?.Message); } catch { }
     }
 
     public string? Stop(bool keepRecording = false)
     {
-        if (!IsCapturing && input == null) return null;
-        try { input?.StopRecording(); } catch { }
-        try { input?.Dispose(); } catch { }
-        input = null;
-        IsCapturing = false;
-        string? path = recordPath;
-        try { writer?.Flush(); writer?.Dispose(); } catch { }
-        writer = null;
-        if (!keepRecording && path != null)
+        lock (captureGate)
         {
-            try { File.Delete(path); } catch { }
-            path = null;
+            stopping = true;
+            generation++;
+            if (!IsCapturing && input == null)
+            {
+                stopping = false;
+                return null;
+            }
+            var source = input;
+            input = null;
+            IsCapturing = false;
+            try { source?.StopRecording(); } catch { }
+            try { source?.Dispose(); } catch { }
+            string? path = recordPath;
+            try { writer?.Flush(); writer?.Dispose(); } catch { }
+            writer = null;
+            if (!keepRecording && path != null)
+            {
+                try { File.Delete(path); } catch { }
+                path = null;
+            }
+            recordPath = null;
+            stopping = false;
+            return path;
         }
-        recordPath = null;
-        return path;
     }
 
     private void OnData(object? sender, WaveInEventArgs e)
     {
         if (e.BytesRecorded <= 0) return;
+        if (sender is WaveInEvent source && !ReferenceEquals(source, input)) return;
         writer?.Write(e.Buffer, 0, e.BytesRecorded);
         int count = e.BytesRecorded / 2;
         var samples = new float[count];

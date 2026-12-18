@@ -78,7 +78,7 @@ public sealed class SpeechSegmenter
         lock (gate)
         {
             bargeInMode = active;
-            if (playbackJustStarted) postPlaybackGuardMs = 350;
+            if (playbackJustStarted) postPlaybackGuardMs = 500;
         }
     }
 
@@ -126,7 +126,9 @@ public sealed class SpeechSegmenter
 
             double baseGate = Math.Max(noiseFloor * gateMultiplier, 0.0055);
             // Barge-in needs a clearly sustained, louder signal so Axiom does not interrupt itself.
-            double gate = bargeInMode ? Math.Max(Math.Max(baseGate * 2.3, 0.055), 0.025 + playbackReference * 0.22) : baseGate;
+            // The playback reference is Axiom's own synthesized level. A real user speaking over
+            // it must be clearly louder, so the gate scales generously with playback level.
+            double gate = bargeInMode ? Math.Max(Math.Max(baseGate * 2.3, 0.055), 0.03 + playbackReference * 0.42) : baseGate;
             if (bargeInMode && postPlaybackGuardMs > 0)
             {
                 postPlaybackGuardMs -= dtMs;

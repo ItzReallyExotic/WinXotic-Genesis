@@ -31,6 +31,28 @@ public sealed partial class IntelligenceService
     private string? pendingGameConfirmation;
     private string? lastSpokenText;
     private long lastSpokenAt;
+    private long lastSpeakingTick;
+    private double lastPlaybackLevel;
+
+    // Listening supervisor: a lightweight 5 s timer restarts capture after device loss, sleep,
+    // driver errors, or stalled workers with bounded exponential backoff.
+    private readonly object supervisorGate = new();
+    private System.Threading.Timer? conversationWatchdog;
+    private bool conversationEventsHooked;
+    private long lastMicFrameTick;
+    private long sessionStartedTick;
+    private long healthySinceTick;
+    private long recoveryWindowStart;
+    private long processingStartedTick;
+    private int recoveryAttempts;
+    private int recoveryScheduled;
+    private int startingSession;
+    private const int WatchdogPeriodMs = 5000;
+    private const int FrameStallMs = 6000;
+    private const int StartGraceMs = 10000;
+    private const int TurnTimeoutSeconds = 120;
+    private const int TranscriptionTimeoutSeconds = 30;
+    private const int ProcessingStallMs = 150000;
 
     public ConversationState Conversation { get { lock (conversationGate) return conversation; } }
     public string ConversationStatus { get { lock (conversationGate) return conversationStatus; } }
@@ -94,6 +116,7 @@ public sealed partial class IntelligenceService
     public void StartConversation()
     {
         Initialize();
+        EnsureConversationSupervisor();
         if (backgroundHostSuppressed)
         {
             SetConversation(ConversationState.Disabled, "Axiom exited");
@@ -110,6 +133,7 @@ public sealed partial class IntelligenceService
             return;
         }
         if (microphoneSessionActive) return;
+        if (Interlocked.CompareExchange(ref startingSession, 1, 0) != 0) return;
         int generation = Interlocked.Increment(ref stopGeneration);
         lock (conversationGate)
         {
@@ -124,6 +148,8 @@ public sealed partial class IntelligenceService
     private async Task StartConversationCoreAsync(CancellationToken token, int generation)
     {
         SetConversation(ConversationState.Initializing, "Starting microphone");
+        Volatile.Write(ref sessionStartedTick, Environment.TickCount64);
+        Volatile.Write(ref lastMicFrameTick, 0);
         try
         {
             Speech.Stop();
@@ -174,6 +200,10 @@ public sealed partial class IntelligenceService
             SetConversation(ConversationState.Error, "Microphone unavailable: " + ex.Message);
             IntelligenceState.Shared.SetState(IntelligenceVisualState.Attention, "Microphone unavailable");
         }
+        finally
+        {
+            Interlocked.Exchange(ref startingSession, 0);
+        }
     }
 
     public void StopConversation(string? status = null)
@@ -201,6 +231,7 @@ public sealed partial class IntelligenceService
 
     private void OnMicSamples(float[] samples)
     {
+        Volatile.Write(ref lastMicFrameTick, Environment.TickCount64);
         var seg = segmenter;
         if (seg == null) return;
         var visual = IntelligenceState.Shared.State;
@@ -209,8 +240,19 @@ public sealed partial class IntelligenceService
         if (busy) return;
         // Playback-reference echo protection: gate rises with Axiom's own playback level so
         // its voice is not captured as user speech, while louder user barge-in still passes.
-        seg.SetPlaybackReference(speaking ? Speech.PlaybackLevel : 0);
-        seg.SetBargeIn(speaking && IntelligenceSettings.InterruptWhileSpeaking && conversationActive, bargeInCalibrating);
+        // Keep the guard for 500 ms after playback ends so room echo does not become a command.
+        long now = Environment.TickCount64;
+        if (speaking)
+        {
+            lastSpeakingTick = now;
+            lastPlaybackLevel = Speech.PlaybackLevel;
+        }
+        bool echoTail = !speaking && conversationActive && lastSpeakingTick > 0 && now - lastSpeakingTick < 500;
+        double reference = speaking ? Speech.PlaybackLevel : echoTail ? lastPlaybackLevel : 0;
+        seg.SetPlaybackReference(reference);
+        bool guardBargeIn = conversationActive && (speaking ? IntelligenceSettings.InterruptWhileSpeaking : echoTail);
+        seg.SetBargeIn(guardBargeIn, bargeInCalibrating);
+        if (echoTail && Volatile.Read(ref processing) == 0 && seg.InSpeech) seg.Reset();
         bargeInCalibrating = false;
         seg.Process(samples);
     }
@@ -241,6 +283,7 @@ public sealed partial class IntelligenceService
             pendingUtterance = samples;
             if (Volatile.Read(ref processing) != 0) return;
             processing = 1;
+            Volatile.Write(ref processingStartedTick, Environment.TickCount64);
         }
         _ = Task.Run(() => ProcessUtteranceAsync(samples, standbyMode));
     }
@@ -248,6 +291,8 @@ public sealed partial class IntelligenceService
     private async Task ProcessUtteranceAsync(float[] samples, bool standbyMode)
     {
         string? temp = null;
+        using var turnCts = new CancellationTokenSource(TimeSpan.FromSeconds(TurnTimeoutSeconds));
+        var turnToken = turnCts.Token;
         try
         {
             if (standbyMode)
@@ -263,7 +308,12 @@ public sealed partial class IntelligenceService
             temp = Path.Combine(Path.GetTempPath(), "winxotic-utterance-" + Guid.NewGuid().ToString("N") + ".wav");
             WhisperRecognizer.WriteWav(temp, samples);
             string prompt = BuildSpeechPrompt();
-            var result = await Speech.Recognizer.TranscribeAsync(temp, CancellationToken.None, prompt).ConfigureAwait(false);
+            TranscriptionResult result;
+            using (var sttCts = CancellationTokenSource.CreateLinkedTokenSource(turnToken))
+            {
+                sttCts.CancelAfter(TimeSpan.FromSeconds(TranscriptionTimeoutSeconds));
+                result = await Speech.Recognizer.TranscribeAsync(temp, sttCts.Token, prompt).ConfigureAwait(false);
+            }
             LastTranscriptionMs = result.LatencyMs;
             if (!result.Success || string.IsNullOrWhiteSpace(result.Text))
             {
@@ -294,7 +344,7 @@ public sealed partial class IntelligenceService
             else
             {
                 if (lastSpokenText != null && Environment.TickCount64 - lastSpokenAt < 12000
-                    && GameMatcher.TranscriptOverlap(text, lastSpokenText) >= 0.8)
+                    && GameMatcher.TranscriptOverlap(text, lastSpokenText) >= 0.55)
                 {
                     Logger.WriteLine($"Voice: ignored own playback echo '{text}'");
                     return;
@@ -336,7 +386,7 @@ public sealed partial class IntelligenceService
                 }
                 if (uncertain)
                 {
-                    var second = await Speech.Recognizer.TranscribeAsync(temp, CancellationToken.None, prompt, accurate: true).ConfigureAwait(false);
+                    var second = await Speech.Recognizer.TranscribeAsync(temp, turnToken, prompt, accurate: true).ConfigureAwait(false);
                     if (second.Success && !string.IsNullOrWhiteSpace(second.Text) && !string.Equals(second.Text, result.Text, StringComparison.Ordinal))
                     {
                         Logger.WriteLine($"Voice second pass ({second.LatencyMs} ms): {second.Text}");
@@ -352,11 +402,12 @@ public sealed partial class IntelligenceService
             Logger.WriteLine($"Voice transcript in {result.LatencyMs} ms: {text}");
             SetConversation(ConversationState.Thinking, "Thinking");
             IntelligenceState.Shared.SetState(IntelligenceVisualState.Thinking, "Thinking");
-            var reply = await AskAsync(text, speak: true).ConfigureAwait(false);
+            var reply = await AskAsync(text, speak: true, turnToken).ConfigureAwait(false);
             Logger.WriteLine($"Voice reply: {reply.Text}");
         }
         catch (OperationCanceledException)
         {
+            Logger.WriteLine("Conversation turn cancelled or timed out");
             SetConversation(ConversationState.Interrupted, "Interrupted");
         }
         catch (Exception ex)
@@ -376,8 +427,16 @@ public sealed partial class IntelligenceService
             if (next != null && ReferenceEquals(next, samples)) next = null;
             pendingUtterance = null;
             continueListening = microphoneSessionActive && IntelligenceSettings.MicrophoneEnabled;
-            if (next != null && continueListening) processing = 1;
-            else processing = 0;
+            if (next != null && continueListening)
+            {
+                processing = 1;
+                Volatile.Write(ref processingStartedTick, Environment.TickCount64);
+            }
+            else
+            {
+                processing = 0;
+                Volatile.Write(ref processingStartedTick, 0);
+            }
         }
         if (next != null && continueListening)
         {
@@ -471,6 +530,7 @@ public sealed partial class IntelligenceService
     public void StartBackgroundHost()
     {
         Initialize();
+        EnsureConversationSupervisor();
         if (!BackgroundHostActive)
         {
             if (!IntelligenceSettings.Enabled) SetConversation(ConversationState.Disabled, "Axiom disabled");
@@ -531,6 +591,176 @@ public sealed partial class IntelligenceService
     public void ShutdownConversation()
     {
         StopConversation("Closed");
+        StopConversationSupervisor();
         pendingGameConfirmation = null;
+    }
+
+    private bool ShouldKeepListening =>
+        !backgroundHostSuppressed &&
+        IntelligenceSettings.Enabled &&
+        IntelligenceSettings.VoiceCommands &&
+        IntelligenceSettings.MicrophoneEnabled &&
+        (IntelligenceSettings.BackgroundHost || Volatile.Read(ref attachedPanels) > 0);
+
+    // Installs the capture-stop hook, power-resume hook and 5 s watchdog once per process.
+    private void EnsureConversationSupervisor()
+    {
+        lock (supervisorGate)
+        {
+            if (!conversationEventsHooked)
+            {
+                conversationEventsHooked = true;
+                Microphone.CaptureStopped += OnCaptureStoppedUnexpectedly;
+                try { Microsoft.Win32.SystemEvents.PowerModeChanged += OnSystemPowerModeChanged; } catch { }
+            }
+            if (conversationWatchdog == null)
+                conversationWatchdog = new System.Threading.Timer(OnConversationWatchdog, null, WatchdogPeriodMs, WatchdogPeriodMs);
+        }
+    }
+
+    private void StopConversationSupervisor()
+    {
+        lock (supervisorGate)
+        {
+            conversationWatchdog?.Dispose();
+            conversationWatchdog = null;
+            if (conversationEventsHooked)
+            {
+                conversationEventsHooked = false;
+                Microphone.CaptureStopped -= OnCaptureStoppedUnexpectedly;
+                try { Microsoft.Win32.SystemEvents.PowerModeChanged -= OnSystemPowerModeChanged; } catch { }
+            }
+        }
+    }
+
+    private void OnCaptureStoppedUnexpectedly(string? error)
+    {
+        Volatile.Write(ref lastMicFrameTick, 0);
+        ScheduleConversationRecovery("microphone stopped unexpectedly" + (string.IsNullOrEmpty(error) ? "" : ": " + error));
+    }
+
+    private void OnSystemPowerModeChanged(object? sender, Microsoft.Win32.PowerModeChangedEventArgs e)
+    {
+        if (e.Mode != Microsoft.Win32.PowerModes.Resume) return;
+        // Give the audio endpoint a moment to come back after resume, then verify frame flow.
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(2500).ConfigureAwait(false);
+            if (!ShouldKeepListening) return;
+            long last = Volatile.Read(ref lastMicFrameTick);
+            if (!microphoneSessionActive || last == 0 || Environment.TickCount64 - last > 3000)
+                ScheduleConversationRecovery("system resumed from sleep");
+        });
+    }
+
+    // Watchdog: verifies frame delivery, worker progress and state. Permission to listen is
+    // derived from settings each tick, so mute, Exit Axiom and app shutdown never restart it.
+    private void OnConversationWatchdog(object? state)
+    {
+        try
+        {
+            if (!ShouldKeepListening)
+            {
+                healthySinceTick = 0;
+                return;
+            }
+            long now = Environment.TickCount64;
+            long lastFrame = Volatile.Read(ref lastMicFrameTick);
+            long sessionStart = Volatile.Read(ref sessionStartedTick);
+            bool active = microphoneSessionActive;
+            var conversationState = Conversation;
+            bool capturing = Microphone.IsCapturing;
+            bool framesOk = active && capturing && lastFrame > 0 && now - lastFrame <= FrameStallMs;
+            bool startingFresh = active && capturing && lastFrame == 0 && now - sessionStart < StartGraceMs;
+            if (framesOk || startingFresh)
+            {
+                if (healthySinceTick == 0) healthySinceTick = now;
+                else if (now - healthySinceTick > 30000) Interlocked.Exchange(ref recoveryAttempts, 0);
+                if (conversationState == ConversationState.Error || conversationState == ConversationState.Disabled)
+                {
+                    // Audio is flowing again: repair the label so the UI and tray match reality.
+                    if (conversationActive)
+                    {
+                        SetConversation(ConversationState.Listening, "Listening");
+                        IntelligenceState.Shared.SetState(IntelligenceVisualState.Listening, "Listening");
+                    }
+                    else
+                    {
+                        SetConversation(ConversationState.Standby, "say Axiom");
+                        IntelligenceState.Shared.SetState(IntelligenceVisualState.Idle, "Standby");
+                    }
+                }
+                // A worker that never finishes would make the microphone permanently ignore
+                // frames. Time it out and return to listening instead of staying deaf.
+                long started = Volatile.Read(ref processingStartedTick);
+                if (Volatile.Read(ref processing) != 0 && started > 0 && now - started > ProcessingStallMs)
+                {
+                    Logger.WriteLine("Conversation watchdog: processing worker stalled; resetting turn");
+                    Interlocked.Exchange(ref processing, 0);
+                    Volatile.Write(ref processingStartedTick, 0);
+                    CancelCurrent();
+                    Speech.Stop();
+                }
+                return;
+            }
+            healthySinceTick = 0;
+            if (conversationState == ConversationState.Initializing && !active) return;
+            string reason = !active ? "conversation not active"
+                : !capturing ? "microphone capture stopped"
+                : lastFrame == 0 ? "no microphone frames received"
+                : "microphone frames stalled";
+            ScheduleConversationRecovery(reason);
+        }
+        catch (Exception ex)
+        {
+            Logger.WriteLine("Conversation watchdog error: " + ex.Message);
+        }
+    }
+
+    private void ScheduleConversationRecovery(string reason)
+    {
+        if (!ShouldKeepListening) return;
+        if (Interlocked.Exchange(ref recoveryScheduled, 1) != 0) return;
+        int attempt;
+        lock (conversationGate)
+        {
+            long now = Environment.TickCount64;
+            if (now - recoveryWindowStart > 120000)
+            {
+                recoveryWindowStart = now;
+                recoveryAttempts = 0;
+            }
+            recoveryAttempts++;
+            attempt = recoveryAttempts;
+            if (attempt > 8)
+            {
+                // Bounded retries: wait for the next window instead of hammering the audio driver.
+                Logger.WriteLine($"Conversation recovery paused after {attempt} attempts: {reason}");
+                Interlocked.Exchange(ref recoveryScheduled, 0);
+                return;
+            }
+            if (conversation != ConversationState.Speaking && Volatile.Read(ref processing) == 0)
+            {
+                conversation = ConversationState.Error;
+                conversationStatus = "Recovering microphone";
+            }
+        }
+        int delayMs = Math.Min(15000, 1000 << Math.Min(attempt - 1, 4));
+        Logger.WriteLine($"Conversation recovery: {reason}; attempt {attempt} in {delayMs} ms");
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(delayMs).ConfigureAwait(false);
+                if (!ShouldKeepListening) return;
+                if (microphoneSessionActive || Microphone.IsCapturing) StopConversation("Recovering microphone");
+            }
+            finally
+            {
+                Interlocked.Exchange(ref recoveryScheduled, 0);
+            }
+            if (ShouldKeepListening) StartConversation();
+        });
+        ConversationChanged?.Invoke();
     }
 }
