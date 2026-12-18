@@ -22,7 +22,7 @@ public sealed class AtomicCoreControl : WC.UserControl
     private readonly double[] waveStart = [-10, -10, -10];
     private readonly Stopwatch clock = Stopwatch.StartNew();
     private double lastTime, visualLevel, hoverGlow, successPulse, lastWaveAt = -10;
-    private bool hovered, focused, attached;
+    private bool hovered, focused, attached, stateSubscribed;
     private long frames;
     private double frameTimeSum, lastFrameMs, maxFrameMs;
 
@@ -104,6 +104,7 @@ public sealed class AtomicCoreControl : WC.UserControl
 
         Loaded += (_, _) => Attach();
         Unloaded += (_, _) => Detach();
+        IsVisibleChanged += (_, _) => { if (IsVisible) Attach(); else Detach(); };
         MouseEnter += (_, _) => hovered = true;
         MouseLeave += (_, _) => hovered = false;
         GotFocus += (_, _) => focused = true;
@@ -113,12 +114,17 @@ public sealed class AtomicCoreControl : WC.UserControl
         {
             if (e.Key is System.Windows.Input.Key.Enter or System.Windows.Input.Key.Space) { Activated?.Invoke(); e.Handled = true; }
         };
-        IntelligenceState.Shared.Changed += OnStateChanged;
         ApplyStatic();
     }
 
     public void Attach()
     {
+        if (!stateSubscribed)
+        {
+            stateSubscribed = true;
+            IntelligenceState.Shared.Changed += OnStateChanged;
+            ApplyStatic();
+        }
         if (attached) return;
         attached = true; lastTime = clock.Elapsed.TotalSeconds;
         WM.CompositionTarget.Rendering += OnRendering;
@@ -126,6 +132,11 @@ public sealed class AtomicCoreControl : WC.UserControl
 
     public void Detach()
     {
+        if (stateSubscribed)
+        {
+            stateSubscribed = false;
+            IntelligenceState.Shared.Changed -= OnStateChanged;
+        }
         if (!attached) return;
         attached = false;
         WM.CompositionTarget.Rendering -= OnRendering;

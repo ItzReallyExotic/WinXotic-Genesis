@@ -137,11 +137,13 @@ namespace GHelper
                 return;
             }
             bool backgroundStartup = action == "startup";
+            StartupMouseControlRequested = backgroundStartup && AppConfig.Get("startup_mouse_control", 0) == 1;
             if (backgroundStartup)
             {
                 // Start each sign-in with the overlay off, including after a display wake.
                 if (AppConfig.IsOverlay()) AppConfig.Set("overlay", 0);
             }
+            if (StartupMouseControlRequested) Logger.WriteLine("Startup mouse control: requested before interface initialization");
 
             string language = AppConfig.GetString("language");
             try
@@ -431,6 +433,7 @@ namespace GHelper
 
 
         private static bool controllerInitialized;
+        public static bool StartupMouseControlRequested { get; private set; }
 
         public static bool SetAutoModes(bool powerChanged = false, bool init = false, bool wakeup = false)
         {

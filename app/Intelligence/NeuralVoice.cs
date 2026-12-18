@@ -41,10 +41,14 @@ public static class NeuralVoiceCatalog
 
 // Local neural speech through KokoroSharp (ONNX Runtime, CPU). The model downloads on first use
 // and is cached under %LOCALAPPDATA%\WinXotic\Intelligence\Voices.
+// Loading, downloading and synthesis always run off the caller's thread so the WinXotic UI stays responsive.
 public static class NeuralVoiceService
 {
     private static readonly object gate = new();
-    private static KokoroWavSynthesizer? synthesizer;
+    private static readonly SemaphoreSlim loadGate = new(1, 1);
+    private static readonly object synthLock = new();
+    // Stored as IDisposable so Unload() can run even in processes that never load KokoroSharp.
+    private static IDisposable? synthesizer;
     private static bool voicesLoaded;
     private static string status = "Neural voice not loaded";
     private static string? lastError;
@@ -81,48 +85,54 @@ public static class NeuralVoiceService
     public static async Task<bool> EnsureLoadedAsync(CancellationToken token = default)
     {
         if (IsReady) return true;
+        await loadGate.WaitAsync(token).ConfigureAwait(false);
         try
         {
-            EnsureVoices();
-            if (!File.Exists(ModelPath))
+            if (IsReady) return true;
+            try
             {
-                if (!IntelligenceSettings.AllowModelDownload)
+                await Task.Run(EnsureVoices, token).ConfigureAwait(false);
+                if (!File.Exists(ModelPath))
                 {
-                    SetError("Neural voice model is missing. Enable model download or choose a fallback voice.");
-                    return false;
+                    if (!IntelligenceSettings.AllowModelDownload)
+                    {
+                        SetError("Neural voice model is missing. Enable model download or choose a fallback voice.");
+                        return false;
+                    }
+                    SetStatus("Downloading neural voice model 0%");
+                    string downloaded = await KokoroLoader.DownloadModelAsync(KModel.float16, p =>
+                    {
+                        if (p >= 0 && p <= 1) SetStatus($"Downloading neural voice model {p * 100:0}%");
+                    }).ConfigureAwait(false);
+                    token.ThrowIfCancellationRequested();
+                    Directory.CreateDirectory(Path.GetDirectoryName(ModelPath)!);
+                    if (!string.Equals(Path.GetFullPath(downloaded), Path.GetFullPath(ModelPath), StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (File.Exists(ModelPath)) File.Delete(ModelPath);
+                        File.Move(downloaded, ModelPath, overwrite: true);
+                    }
                 }
-                SetStatus("Downloading neural voice model 0%");
-                var progress = new Progress<float>(p => SetStatus($"Downloading neural voice model {p * 100:0}%"));
-                string downloaded = await KokoroLoader.DownloadModelAsync(KModel.float16, p =>
-                {
-                    if (p >= 0 && p <= 1) SetStatus($"Downloading neural voice model {p * 100:0}%");
-                }).ConfigureAwait(false);
-                token.ThrowIfCancellationRequested();
-                Directory.CreateDirectory(Path.GetDirectoryName(ModelPath)!);
-                if (!string.Equals(Path.GetFullPath(downloaded), Path.GetFullPath(ModelPath), StringComparison.OrdinalIgnoreCase))
-                {
-                    if (File.Exists(ModelPath)) File.Delete(ModelPath);
-                    File.Move(downloaded, ModelPath, overwrite: true);
-                }
+                SetStatus("Loading neural voice model");
+                var loaded = await Task.Run(() => KokoroWavSynthesizer.LoadModel(ModelPath), token).ConfigureAwait(false);
+                lock (gate) { synthesizer = loaded; lastError = null; status = "Neural voice ready"; }
+                return true;
             }
-            SetStatus("Loading neural voice model");
-            var loaded = await Task.Run(() => KokoroWavSynthesizer.LoadModel(ModelPath), token).ConfigureAwait(false);
-            lock (gate) { synthesizer = loaded; lastError = null; status = "Neural voice ready"; }
-            return true;
+            catch (OperationCanceledException) { SetStatus("Neural voice load cancelled"); throw; }
+            catch (Exception ex)
+            {
+                SetError(ex.Message);
+                return false;
+            }
         }
-        catch (OperationCanceledException) { SetStatus("Neural voice load cancelled"); throw; }
-        catch (Exception ex)
-        {
-            SetError(ex.Message);
-            return false;
-        }
+        finally { loadGate.Release(); }
     }
 
-    public static byte[] Synthesize(string text, string? voiceId, float speed, CancellationToken token = default)
+    // Runs model loading and synthesis entirely on background threads. Never blocks the UI thread.
+    public static async Task<byte[]> SynthesizeAsync(string text, string? voiceId, float speed, CancellationToken token = default)
     {
-        if (!EnsureLoadedAsync(token).GetAwaiter().GetResult())
+        if (!await EnsureLoadedAsync(token).ConfigureAwait(false))
             throw new InvalidOperationException(LastError ?? "Neural voice is not ready.");
-        EnsureVoices();
+        await Task.Run(EnsureVoices, token).ConfigureAwait(false);
         var descriptor = NeuralVoiceCatalog.Get(voiceId);
         var voice = KokoroVoiceManager.GetVoice(descriptor.Id)
             ?? KokoroVoiceManager.GetVoice(NeuralVoiceCatalog.DefaultId)
@@ -132,9 +142,14 @@ public static class NeuralVoiceService
             Speed = Math.Clamp(speed, 0.6f, 1.6f),
             PreprocessText = true
         };
-        KokoroWavSynthesizer synth;
-        lock (gate) synth = synthesizer ?? throw new InvalidOperationException("Neural voice is not loaded.");
-        byte[] pcm = synth.Synthesize(text, voice, config);
+        byte[] pcm;
+        lock (synthLock)
+        {
+            KokoroWavSynthesizer synth;
+            lock (gate) synth = (KokoroWavSynthesizer)(synthesizer ?? throw new InvalidOperationException("Neural voice is not loaded."));
+            token.ThrowIfCancellationRequested();
+            pcm = synth.Synthesize(text, voice, config);
+        }
         using var wav = new MemoryStream();
         using (var writer = new WaveFileWriter(wav, KokoroPlayback.waveFormat))
             writer.Write(pcm, 0, pcm.Length);
@@ -143,11 +158,14 @@ public static class NeuralVoiceService
 
     public static void Unload()
     {
-        lock (gate)
+        lock (synthLock)
         {
-            try { synthesizer?.Dispose(); } catch { }
-            synthesizer = null;
-            status = "Neural voice not loaded";
+            lock (gate)
+            {
+                try { synthesizer?.Dispose(); } catch { }
+                synthesizer = null;
+                status = "Neural voice not loaded";
+            }
         }
     }
 }

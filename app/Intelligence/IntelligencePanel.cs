@@ -263,7 +263,7 @@ public sealed class IntelligencePanel : WC.UserControl
             RefreshState();
             return;
         }
-        if (!service.StartPushToTalk())
+        if (!await service.StartPushToTalkAsync())
             service.Add("assistant", "Voice input is off or no microphone is available. Enable voice commands in Settings, or type your request.", "voice", false);
         RefreshState();
     }
@@ -363,7 +363,7 @@ public sealed class IntelligencePanel : WC.UserControl
         modelButtons.Children.Add(Btn("Export memory", () => { try { string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinXotic", "Intelligence", "axiom-memory-export.axiom"); service.Memory.ExportEncrypted(path); service.Add("assistant", "Encrypted memory export saved to " + path, "memory", true); } catch (Exception ex) { service.Add("assistant", "Memory export failed: " + ex.Message, "memory", false); } RefreshState(); }));
         modelButtons.Children.Add(Btn("Import memory", () => { try { string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinXotic", "Intelligence", "axiom-memory-export.axiom"); int n = service.Memory.ImportEncrypted(path); service.Add("assistant", $"Imported {n} memory entries.", "memory", true); } catch (Exception ex) { service.Add("assistant", "Memory import failed: " + ex.Message, "memory", false); } RefreshState(); }));
         modelButtons.Children.Add(Btn("Clear memory", () => { service.Memory.Clear(); RefreshState(); }));
-        modelButtons.Children.Add(Btn("Verify model", () => { bool ok = ModelProvisioner.Verify(service.Llm.ModelPath, out string actual); service.Add("assistant", ok ? "Model checksum verified." : "Model checksum mismatch or file missing: " + actual, "model", ok); RefreshState(); }));
+        modelButtons.Children.Add(Btn("Verify model", () => _ = VerifyModelAsync()));
         foreach (WC.Button b in modelButtons.Children) b.Margin = new W.Thickness(0, 0, 6, 6);
         panel.Children.Add(modelButtons);
         panel.Children.Add(Text("All core intelligence runs locally. Conversation history and learned profiles stay in %LOCALAPPDATA%\\WinXotic\\Intelligence. Disabling Intelligence does not disable normal WinXotic controls.", 12, "#A8BBD2"));
@@ -453,6 +453,22 @@ public sealed class IntelligencePanel : WC.UserControl
         if (settingsModelText != null) settingsModelText.Text = "Loading local model...";
         bool ok = await service.LoadModelAsync();
         if (settingsModelText != null) settingsModelText.Text = ok ? $"Model ready. Load time: {service.Llm.LoadMs} ms." : "Model unavailable: " + (service.Llm.LastError ?? service.Llm.Status);
+        RefreshState();
+    }
+
+    private async Task VerifyModelAsync()
+    {
+        if (settingsModelText != null) settingsModelText.Text = "Verifying model...";
+        try
+        {
+            var result = await Task.Run(() =>
+            {
+                bool good = ModelProvisioner.Verify(service.Llm.ModelPath, out string hash);
+                return (good, hash);
+            });
+            service.Add("assistant", result.good ? "Model checksum verified." : "Model checksum mismatch or file missing: " + result.hash, "model", result.good);
+        }
+        catch (Exception ex) { service.Add("assistant", "Model verification failed: " + ex.Message, "model", false); }
         RefreshState();
     }
 

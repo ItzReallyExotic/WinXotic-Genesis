@@ -101,7 +101,7 @@ public sealed partial class IntelligenceService
             return Add("assistant", Routines.Describe(), "routine", false);
 
         var match = Routines.Match(text);
-        if (match != null) return await ExecuteRoutineAsync(match, token).ConfigureAwait(false);
+        if (match != null) return await ExecuteRoutineAsync(match, token);
         return null;
     }
 
@@ -116,13 +116,13 @@ public sealed partial class IntelligenceService
             token.ThrowIfCancellationRequested();
             ActionResult result = step.Capability switch
             {
-                "set_brightness" => await host.SetBrightnessAsync(step.Number ?? 50, token).ConfigureAwait(false),
-                "set_profile" => await host.SetProfileAsync(step.Text ?? "balanced", token).ConfigureAwait(false),
-                "set_refresh_rate" => await host.SetRefreshRateAsync(step.Number ?? 60, token).ConfigureAwait(false),
-                "set_tdp" => await host.SetTdpAsync(step.Number ?? 15, token).ConfigureAwait(false),
-                "set_controller_mode" => await host.SetControllerModeAsync(step.Text ?? "auto", token).ConfigureAwait(false),
-                "navigate" => await host.NavigateAsync(step.Text ?? "library", token).ConfigureAwait(false),
-                "launch_game" => await host.LaunchGameAsync(step.Text ?? "", token).ConfigureAwait(false),
+                "set_brightness" => await host.SetBrightnessAsync(step.Number ?? 50, token),
+                "set_profile" => await host.SetProfileAsync(step.Text ?? "balanced", token),
+                "set_refresh_rate" => await host.SetRefreshRateAsync(step.Number ?? 60, token),
+                "set_tdp" => await host.SetTdpAsync(step.Number ?? 15, token),
+                "set_controller_mode" => await host.SetControllerModeAsync(step.Text ?? "auto", token),
+                "navigate" => await host.NavigateAsync(step.Text ?? "library", token),
+                "launch_game" => await host.LaunchGameAsync(step.Text ?? "", token),
                 _ => new ActionResult(false, "Unsupported routine step: " + step.Capability, false)
             };
             steps.Add(result.Message);

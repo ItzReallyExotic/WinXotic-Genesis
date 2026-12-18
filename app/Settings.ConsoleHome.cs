@@ -9,15 +9,22 @@ namespace GHelper;
 public partial class SettingsForm
 {
     private ConsoleHome? consoleHome;
+    private bool openingConsoleHome;
 
     private async Task OpenConsoleHomeAsync()
     {
-        if (consoleHome != null || ScreenNavigation.HasChildRoute(this)) return;
+        if (consoleHome != null || openingConsoleHome || ScreenNavigation.HasChildRoute(this)) return;
         AttachIntelligence();
+        openingConsoleHome = true;
         try
         {
-            var library = new GameLibrary();
-            var recent = library.Games().OrderByDescending(game => library.Get(game.Path).LastPlayed).Take(5);
+            // Reading the game library can touch disk and scan hundreds of entries.
+            // Keep it off the UI thread so opening Full-screen Home never stalls the hub.
+            var recent = await Task.Run(() =>
+            {
+                var library = new GameLibrary();
+                return library.Games().OrderByDescending(game => library.Get(game.Path).LastPlayed).Take(5).ToArray();
+            });
             var titles = recent.Select(game => new ConsoleHome.Title(game.Name,
                 () => OpenFullscreenLibrary(selectedGame:game.Path,launchSelectedGame:true),
                 () => OpenFullscreenLibrary(selectedGame:game.Path),
@@ -117,6 +124,6 @@ public partial class SettingsForm
             Logger.Capture("Full-screen Home",ex);
             if(!IsDisposed && !Disposing) ShowMessage("Could not open the selected workspace. See WinXotic diagnostics.","Full-screen Home");
         }
-        finally { consoleHome=null; }
+        finally { consoleHome=null; openingConsoleHome=false; }
     }
 }

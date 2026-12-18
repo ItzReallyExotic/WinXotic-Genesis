@@ -84,15 +84,15 @@ public sealed partial class IntelligenceService : IDisposable
         {
             ChatMessage reply;
             string routedText = ApplyAliases(text);
-            var direct = await TryHandleAxiomCommandAsync(routedText, cts.Token).ConfigureAwait(false);
+            var direct = await TryHandleAxiomCommandAsync(routedText, cts.Token);
             if (direct != null) reply = direct;
             else
             {
                 var intent = IntentRouter.Parse(routedText, Host.SelectedGame, Host.HubName);
                 if (intent.Kind == IntentKind.None)
-                    reply = await AskLlmAsync(routedText, cts.Token).ConfigureAwait(false);
+                    reply = await AskLlmAsync(routedText, cts.Token);
                 else
-                    reply = await ExecuteIntentAsync(intent, cts.Token).ConfigureAwait(false);
+                    reply = await ExecuteIntentAsync(intent, cts.Token);
             }
             if (cts.IsCancellationRequested)
             {
@@ -100,7 +100,7 @@ public sealed partial class IntelligenceService : IDisposable
                 return reply;
             }
             if (speak && IntelligenceSettings.SpokenResponses && reply.Text.Length > 0)
-                await SpeakReplyAsync(reply.Text, cts.Token).ConfigureAwait(false);
+                await SpeakReplyAsync(reply.Text, cts.Token);
             else
                 IntelligenceState.Shared.SetState(reply.Verified ? IntelligenceVisualState.Success : IntelligenceVisualState.Idle, reply.Verified ? "Done" : "Ready");
             return reply;
@@ -144,31 +144,31 @@ public sealed partial class IntelligenceService : IDisposable
                 IntelligenceState.Shared.SetState(IntelligenceVisualState.Attention, "Atmosphere not installed");
                 return Add("assistant", "The Atmosphere Engine is not installed in this build. The Intelligence action interface is ready, so weather and environmental audio commands will work when Atmosphere is added.", "atmosphere", false);
             case IntentKind.Navigate:
-                result = await host.NavigateAsync(intent.Destination ?? "library", token).ConfigureAwait(false);
+                result = await host.NavigateAsync(intent.Destination ?? "library", token);
                 break;
             case IntentKind.LaunchGame:
-                result = await host.LaunchGameAsync(intent.Game ?? host.SelectedGame ?? "", token).ConfigureAwait(false);
+                result = await host.LaunchGameAsync(intent.Game ?? host.SelectedGame ?? "", token);
                 break;
             case IntentKind.SetTdp:
-                result = await host.SetTdpAsync(intent.Number ?? 15, token).ConfigureAwait(false);
+                result = await host.SetTdpAsync(intent.Number ?? 15, token);
                 break;
             case IntentKind.SetProfile:
-                result = await host.SetProfileAsync(intent.Mode ?? "balanced", token).ConfigureAwait(false);
+                result = await host.SetProfileAsync(intent.Mode ?? "balanced", token);
                 break;
             case IntentKind.SetBrightness:
-                result = await host.SetBrightnessAsync(intent.Number ?? 50, token).ConfigureAwait(false);
+                result = await host.SetBrightnessAsync(intent.Number ?? 50, token);
                 break;
             case IntentKind.SetControllerMode:
-                result = await host.SetControllerModeAsync(intent.Mode ?? "auto", token).ConfigureAwait(false);
+                result = await host.SetControllerModeAsync(intent.Mode ?? "auto", token);
                 break;
             case IntentKind.ImportTrailer:
-                result = await host.ImportTrailerAsync(intent.Game ?? host.SelectedGame ?? "", intent.Source ?? "auto", token).ConfigureAwait(false);
+                result = await host.ImportTrailerAsync(intent.Game ?? host.SelectedGame ?? "", intent.Source ?? "auto", token);
                 break;
             case IntentKind.Diagnostics:
-                result = await host.RunDiagnosticsAsync(intent.Topic ?? intent.Text, token).ConfigureAwait(false);
+                result = await host.RunDiagnosticsAsync(intent.Topic ?? intent.Text, token);
                 break;
             case IntentKind.Undo:
-                result = await host.UndoAsync(token).ConfigureAwait(false);
+                result = await host.UndoAsync(token);
                 break;
             case IntentKind.Remember:
                 result = SaveCurrentProfile();
@@ -213,7 +213,7 @@ public sealed partial class IntelligenceService : IDisposable
             "Available actions: " + string.Join(", ", IntelligenceActions.Definitions.Select(d => d.Name + "(" + string.Join(",", d.Parameters) + ")")) + ".\n" +
             $"Current hub: {host.HubName}. Selected game: {host.SelectedGame ?? "none"}. Telemetry: {host.TelemetrySummary()}";
         string? reply = null;
-        try { reply = await Llm.AskAsync(system, text, token).ConfigureAwait(false); }
+        try { reply = await Llm.AskAsync(system, text, token); }
         catch (OperationCanceledException) { throw; }
         catch { }
         if (!string.IsNullOrWhiteSpace(reply))
@@ -235,7 +235,7 @@ public sealed partial class IntelligenceService : IDisposable
         if (!IntelligenceSettings.SpokenResponses) return;
         string spoken = SpeechTextPreparer.Prepare(text);
         if (string.IsNullOrWhiteSpace(spoken)) return;
-        var result = await Speech.SpeakAsync(spoken, token).ConfigureAwait(false);
+        var result = await Speech.SpeakAsync(spoken, token);
         if (!result.Played && result.Error != null && !token.IsCancellationRequested)
         {
             Logger.WriteLine("Speech reply failed: " + result.Error);
@@ -249,7 +249,7 @@ public sealed partial class IntelligenceService : IDisposable
         if (plan == null || Host == null) return null;
         PendingPlan = null;
         IntelligenceState.Shared.SetState(IntelligenceVisualState.Executing, "Applying plan");
-        var result = await Host.ApplyOptimizationAsync(plan, token).ConfigureAwait(false);
+        var result = await Host.ApplyOptimizationAsync(plan, token);
         if (result.Success)
         {
             SaveLearnedProfile(plan, result.Message);
@@ -257,7 +257,7 @@ public sealed partial class IntelligenceService : IDisposable
         }
         else IntelligenceState.Shared.SetState(IntelligenceVisualState.Attention, "Plan not applied");
         var reply = Add("assistant", result.Message, "apply_optimization", result.Verified);
-        if (speak && IntelligenceSettings.SpokenResponses) await SpeakReplyAsync(reply.Text, token).ConfigureAwait(false);
+        if (speak && IntelligenceSettings.SpokenResponses) await SpeakReplyAsync(reply.Text, token);
         return reply;
     }
 
@@ -274,8 +274,16 @@ public sealed partial class IntelligenceService : IDisposable
         Speech.Stop();
         if (Microphone.IsCapturing)
         {
-            string? path = Microphone.Stop(false);
-            if (path != null) try { File.Delete(path); } catch { }
+            // Never block closing the Axiom window on audio driver shutdown.
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    string? path = Microphone.Stop(false);
+                    if (path != null) try { File.Delete(path); } catch { }
+                }
+                catch { }
+            });
         }
         IntelligenceState.Shared.ResetAudio();
         IntelligenceState.Shared.SetState(IntelligenceVisualState.Interrupted, "Stopped");
@@ -293,12 +301,18 @@ public sealed partial class IntelligenceService : IDisposable
 
     public bool StartPushToTalk()
     {
+        return StartPushToTalkAsync().GetAwaiter().GetResult();
+    }
+
+    // Microphone initialization can touch audio drivers; keep it off the UI thread.
+    public async Task<bool> StartPushToTalkAsync(CancellationToken token = default)
+    {
         Initialize();
         if (!IntelligenceSettings.Enabled || !IntelligenceSettings.VoiceCommands) return false;
         Speech.Stop();
         try
         {
-            Microphone.Start(recordToFile: true);
+            await Task.Run(() => Microphone.Start(recordToFile: true), token).ConfigureAwait(false);
             IntelligenceState.Shared.SetState(IntelligenceVisualState.Listening, "Listening");
             StatusChanged?.Invoke("Listening");
             return true;
@@ -319,14 +333,14 @@ public sealed partial class IntelligenceService : IDisposable
         IntelligenceState.Shared.SetState(IntelligenceVisualState.Thinking, "Recognizing speech");
         if (path == null) return null;
         RecognitionResult recognition;
-        try { recognition = await Task.Run(() => SpeechService.RecognizeFile(path), token).ConfigureAwait(false); }
+        try { recognition = await Task.Run(() => SpeechService.RecognizeFile(path), token); }
         finally { try { File.Delete(path); } catch { } }
         if (!recognition.Success || string.IsNullOrWhiteSpace(recognition.Text))
         {
             IntelligenceState.Shared.SetState(IntelligenceVisualState.Attention, "Speech not recognized");
             return Add("assistant", recognition.Error ?? "I did not catch that. Try again, or type your request.", "voice", false);
         }
-        return await AskAsync(recognition.Text, speak, token).ConfigureAwait(false);
+        return await AskAsync(recognition.Text, speak, token);
     }
 
     public async Task<bool> LoadModelAsync(CancellationToken token = default)

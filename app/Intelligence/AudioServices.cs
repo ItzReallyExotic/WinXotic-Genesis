@@ -105,6 +105,8 @@ public sealed class MicrophoneCapture : IDisposable
 }
 
 // Offline speech synthesis. Kokoro neural voices are primary; Windows SAPI is the fallback.
+// Synthesis and playback run on background threads. Stop() only signals cancellation so it
+// never blocks the WinXotic UI thread.
 public sealed class SpeechService : IDisposable
 {
     private readonly object gate = new();
@@ -131,15 +133,30 @@ public sealed class SpeechService : IDisposable
         catch { return []; }
     }
 
-    public SpeechPlaybackResult Speak(string text, CancellationToken token = default, string? voiceOverride = null)
+    // Synchronous helper for non-UI callers and tests. The app uses SpeakAsync.
+    public SpeechPlaybackResult Speak(string text, CancellationToken token = default, string? voiceOverride = null) =>
+        Task.Run(() => SpeakCoreAsync(text, token, voiceOverride), token).GetAwaiter().GetResult();
+
+    public Task<SpeechPlaybackResult> SpeakAsync(string text, CancellationToken token = default, string? voiceOverride = null)
+    {
+        Stop();
+        var task = Task.Run(() => SpeakCoreAsync(text, token, voiceOverride), token);
+        lock (gate) activePlayback = task;
+        return task;
+    }
+
+    public Task<SpeechPlaybackResult> PreviewVoiceAsync(string voiceId, string sample, CancellationToken token = default) =>
+        SpeakAsync(sample, token, voiceId);
+
+    private async Task<SpeechPlaybackResult> SpeakCoreAsync(string text, CancellationToken token, string? voiceOverride)
     {
         if (string.IsNullOrWhiteSpace(text)) return new SpeechPlaybackResult(false, 0, 0, "No text to speak.");
-        Stop();
         var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
         lock (gate) speakCts = cts;
         try
         {
-            byte[] wav = Synthesize(text, voiceOverride, cts.Token);
+            byte[] wav = await SynthesizeAsync(text, voiceOverride, cts.Token).ConfigureAwait(false);
+            cts.Token.ThrowIfCancellationRequested();
             if (wav.Length < 44) return new SpeechPlaybackResult(false, 0, 0, "Speech synthesis returned no audio.");
             using var ms = new MemoryStream(wav);
             using var reader = new WaveFileReader(ms);
@@ -149,6 +166,7 @@ public sealed class SpeechService : IDisposable
             int read;
             while ((read = provider.Read(buffer, 0, buffer.Length)) > 0) for (int i = 0; i < read; i++) all.Add(buffer[i]);
             if (all.Count == 0) return new SpeechPlaybackResult(false, 0, 0, "Speech audio contained no samples.");
+            cts.Token.ThrowIfCancellationRequested();
             double duration = all.Count / (double)(reader.WaveFormat.SampleRate * reader.WaveFormat.Channels);
             var analyzer = new AudioReactiveAnalyzer();
             reader.Position = 0;
@@ -177,7 +195,7 @@ public sealed class SpeechService : IDisposable
                 frames++;
                 lastSyncMs = sw.Elapsed.TotalMilliseconds;
                 lastPositionMs = posBytes / (double)reader.WaveFormat.AverageBytesPerSecond * 1000.0;
-                Thread.Sleep(20);
+                await Task.Delay(20).ConfigureAwait(false);
             }
             bool cancelled = cts.IsCancellationRequested;
             try { waveOut.Stop(); } catch { }
@@ -188,6 +206,13 @@ public sealed class SpeechService : IDisposable
             else IntelligenceState.Shared.SetState(IntelligenceVisualState.Idle, "Ready");
             SpeakingEnded?.Invoke();
             return new SpeechPlaybackResult(!cancelled, duration, frames, cancelled ? "Stopped" : null);
+        }
+        catch (OperationCanceledException)
+        {
+            IntelligenceState.Shared.ResetAudio();
+            IntelligenceState.Shared.SetState(IntelligenceVisualState.Interrupted, "Stopped");
+            SpeakingEnded?.Invoke();
+            return new SpeechPlaybackResult(false, 0, 0, "Stopped");
         }
         catch (Exception ex)
         {
@@ -204,22 +229,11 @@ public sealed class SpeechService : IDisposable
         }
     }
 
-    public Task<SpeechPlaybackResult> SpeakAsync(string text, CancellationToken token = default, string? voiceOverride = null)
-    {
-        var task = Task.Run(() => Speak(text, token, voiceOverride), token);
-        lock (gate) activePlayback = task;
-        return task;
-    }
-
-    public Task<SpeechPlaybackResult> PreviewVoiceAsync(string voiceId, string sample, CancellationToken token = default) =>
-        SpeakAsync(sample, token, voiceId);
-
     public void Stop()
     {
         lock (gate)
         {
             try { speakCts?.Cancel(); } catch { }
-            try { output?.Stop(); } catch { }
         }
         if (IntelligenceState.Shared.State == IntelligenceVisualState.Speaking)
         {
@@ -228,7 +242,7 @@ public sealed class SpeechService : IDisposable
         }
     }
 
-    private static byte[] Synthesize(string text, string? voiceOverride, CancellationToken token)
+    private static async Task<byte[]> SynthesizeAsync(string text, string? voiceOverride, CancellationToken token)
     {
         if (IntelligenceSettings.UseNeuralVoice)
         {
@@ -237,7 +251,7 @@ public sealed class SpeechService : IDisposable
                 string voiceId = voiceOverride ?? IntelligenceSettings.VoiceName;
                 if (!NeuralVoiceCatalog.Contains(voiceId)) voiceId = NeuralVoiceCatalog.DefaultId;
                 float speed = 1.0f + IntelligenceSettings.SpeechRate * 0.06f;
-                return NeuralVoiceService.Synthesize(text, voiceId, speed, token);
+                return await NeuralVoiceService.SynthesizeAsync(text, voiceId, speed, token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) { throw; }
             catch (Exception ex)
@@ -246,7 +260,7 @@ public sealed class SpeechService : IDisposable
                 NeuralVoiceService.SetError(ex.Message);
             }
         }
-        return SynthesizeSapi(text, voiceOverride);
+        return await Task.Run(() => SynthesizeSapi(text, voiceOverride), token).ConfigureAwait(false);
     }
 
     private static byte[] SynthesizeSapi(string text, string? voiceOverride)

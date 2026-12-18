@@ -41,13 +41,53 @@ public partial class SettingsForm : IIntelligenceHost
             Logger.Capture("Axiom Intelligence open failed", ex);
             WinXoticHealth.Report("Axiom Intelligence", "Degraded", WinXoticHealth.Cause(ex));
             try { IntelligenceWindow.CloseCurrent(); } catch { }
-            try
-            {
-                if (!IsDisposed && !Disposing)
-                    ShowMessage("Axiom Intelligence could not open. WinXotic controls are still available. Details were written to diagnostics.", "Axiom Intelligence");
-            }
-            catch { }
+            // Never show a modal dialog on failure: the side hub must stay usable even when Axiom cannot open.
+            try { Program.toast?.RunToast("Axiom Intelligence could not open. WinXotic controls remain available."); } catch { }
         }
+    }
+
+    private void RunOnUi(Action action)
+    {
+        if (IsDisposed || Disposing) return;
+        if (InvokeRequired)
+        {
+            try { Invoke(action); } catch { }
+        }
+        else action();
+    }
+
+    private async Task RunOnUiAsync(Func<Task> action)
+    {
+        if (IsDisposed || Disposing) return;
+        if (!InvokeRequired) { await action(); return; }
+        var completion = new TaskCompletionSource<bool>();
+        try
+        {
+            BeginInvoke(new Action(async () =>
+            {
+                try { await action(); completion.TrySetResult(true); }
+                catch (Exception ex) { completion.TrySetException(ex); }
+            }));
+        }
+        catch (Exception ex) { completion.TrySetException(ex); }
+        await completion.Task;
+    }
+
+    private Task<T> RunOnUiAsync<T>(Func<Task<T>> action)
+    {
+        if (IsDisposed || Disposing) return Task.FromResult(default(T)!);
+        if (!InvokeRequired) return action();
+        var completion = new TaskCompletionSource<T>();
+        try
+        {
+            BeginInvoke(new Action(async () =>
+            {
+                try { completion.TrySetResult(await action()); }
+                catch (Exception ex) { completion.TrySetException(ex); }
+            }));
+        }
+        catch (Exception ex) { completion.TrySetException(ex); }
+        return completion.Task;
     }
 
     private void AttachIntelligence()
@@ -81,7 +121,7 @@ public partial class SettingsForm : IIntelligenceHost
             return new ActionResult(false, "The Atmosphere Engine is not installed in this build.", false);
         if (dest == "intelligence")
         {
-            OpenIntelligence();
+            RunOnUi(OpenIntelligence);
             return new ActionResult(true, "Opened Axiom Intelligence.", true);
         }
         if (dest == "current")
@@ -89,24 +129,31 @@ public partial class SettingsForm : IIntelligenceHost
         if (dest == "library" || dest == "trailer_actions")
         {
             bool already = fullscreenLibrary is { IsDisposed: false };
-            OpenFullscreenLibrary();
+            RunOnUi(() => OpenFullscreenLibrary());
             if (dest == "trailer_actions")
             {
-                if (!already) await Task.Delay(350, token).ConfigureAwait(false);
-                if (fullscreenLibrary is { IsDisposed: false } library)
+                if (!already) await Task.Delay(350, token);
+                return await RunOnUiAsync(() =>
                 {
-                    library.OpenTrailerActions();
-                    return new ActionResult(true, "Opened Genesis trailer actions.", true);
-                }
-                return new ActionResult(false, "Genesis opened, but trailer actions could not be shown yet.", false);
+                    if (fullscreenLibrary is { IsDisposed: false } library)
+                    {
+                        library.OpenTrailerActions();
+                        return Task.FromResult(new ActionResult(true, "Opened Genesis trailer actions.", true));
+                    }
+                    return Task.FromResult(new ActionResult(false, "Genesis opened, but trailer actions could not be shown yet.", false));
+                });
             }
-            return new ActionResult(fullscreenLibrary is { IsDisposed: false }, "Opened the Genesis game library.", fullscreenLibrary is { IsDisposed: false });
+            bool opened = false;
+            RunOnUi(() => opened = fullscreenLibrary is { IsDisposed: false });
+            return new ActionResult(opened, "Opened the Genesis game library.", opened);
         }
         if (dest == "home")
         {
-            if (fullscreenLibrary is { IsDisposed: false } library) library.Close();
-            await OpenConsoleHomeAsync().ConfigureAwait(false);
-            return new ActionResult(consoleHome is { IsDisposed: false }, "Opened the WinXotic fullscreen Home.", consoleHome is { IsDisposed: false });
+            RunOnUi(() => { if (fullscreenLibrary is { IsDisposed: false } library) library.Close(); });
+            await RunOnUiAsync(OpenConsoleHomeAsync);
+            bool opened = false;
+            RunOnUi(() => opened = consoleHome is { IsDisposed: false });
+            return new ActionResult(opened, "Opened the WinXotic fullscreen Home.", opened);
         }
         HudPage? page = dest switch
         {
@@ -120,11 +167,15 @@ public partial class SettingsForm : IIntelligenceHost
             _ => null
         };
         if (page == null) return new ActionResult(false, "I do not know that WinXotic destination.", false);
-        if (fullscreenLibrary is { IsDisposed: false } open) open.Close();
-        Show();
-        ShowAll();
-        navigateHudPage?.Invoke(page.Value);
-        bool verified = Visible && hudPage == page.Value;
+        bool verified = false;
+        RunOnUi(() =>
+        {
+            if (fullscreenLibrary is { IsDisposed: false } open) open.Close();
+            Show();
+            ShowAll();
+            navigateHudPage?.Invoke(page.Value);
+            verified = Visible && hudPage == page.Value;
+        });
         string label = dest switch
         {
             "performance" => "Performance",

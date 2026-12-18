@@ -142,23 +142,29 @@ public sealed class LocalLlm : IDisposable
         {
             if (context == null) return null;
             token.ThrowIfCancellationRequested();
-            context.NativeHandle.MemoryClear(true);
-            var localSession = new ChatSession(new InteractiveExecutor(context)).WithHistoryTransform(new QwenHistoryTransform());
-            localSession.AddSystemMessage(systemPrompt);
-            var ip = new InferenceParams
+            // Run the whole inference loop on the thread pool. LLamaSharp resumes its own
+            // awaits on the captured SynchronizationContext, so starting it on the UI thread
+            // would move token generation onto the WinXotic message loop and freeze the UI.
+            return await Task.Run(async () =>
             {
-                MaxTokens = IntelligenceSettings.MaxTokens,
-                AntiPrompts = ["<|im_end|>"],
-                SamplingPipeline = new DefaultSamplingPipeline { Temperature = 0.2f, TopP = 0.9f, RepeatPenalty = 1.08f }
-            };
-            var sb = new StringBuilder();
-            await foreach (var tokenText in localSession.ChatAsync(new ChatHistory.Message(AuthorRole.User, userPrompt), ip, token).ConfigureAwait(false))
-            {
-                token.ThrowIfCancellationRequested();
-                sb.Append(tokenText);
-                if (sb.Length > 6000) break;
-            }
-            return sb.ToString().Trim();
+                context.NativeHandle.MemoryClear(true);
+                var localSession = new ChatSession(new InteractiveExecutor(context)).WithHistoryTransform(new QwenHistoryTransform());
+                localSession.AddSystemMessage(systemPrompt);
+                var ip = new InferenceParams
+                {
+                    MaxTokens = IntelligenceSettings.MaxTokens,
+                    AntiPrompts = ["<|im_end|>"],
+                    SamplingPipeline = new DefaultSamplingPipeline { Temperature = 0.2f, TopP = 0.9f, RepeatPenalty = 1.08f }
+                };
+                var sb = new StringBuilder();
+                await foreach (var tokenText in localSession.ChatAsync(new ChatHistory.Message(AuthorRole.User, userPrompt), ip, token))
+                {
+                    token.ThrowIfCancellationRequested();
+                    sb.Append(tokenText);
+                    if (sb.Length > 6000) break;
+                }
+                return sb.ToString().Trim();
+            }, token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex) { lastError = ex.Message; return null; }
@@ -166,6 +172,23 @@ public sealed class LocalLlm : IDisposable
     }
 
     public void Unload()
+    {
+        // Do not block the caller (for example the UI thread) behind an active inference.
+        if (!gate.Wait(0))
+        {
+            _ = Task.Run(() =>
+            {
+                gate.Wait();
+                try { UnloadCore(); }
+                finally { gate.Release(); }
+            });
+            return;
+        }
+        try { UnloadCore(); }
+        finally { gate.Release(); }
+    }
+
+    private void UnloadCore()
     {
         try { session = null; } catch { }
         try { context?.Dispose(); } catch { }
