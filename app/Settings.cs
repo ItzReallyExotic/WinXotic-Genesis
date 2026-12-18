@@ -968,6 +968,8 @@ namespace GHelper
             menuOverlayGameOnly.Enabled = AppConfig.IsOverlay();
             contextMenuStrip.Items.Add(menuOverlayGameOnly);
 
+            AddAxiomTrayItems(contextMenuStrip.Items);
+
             var quit = new ToolStripMenuItem(Properties.Strings.Quit);
             quit.Click += ButtonQuit_Click;
             quit.Margin = padding;
@@ -1774,7 +1776,11 @@ namespace GHelper
             return result;
         }
 
-        internal void OpenTrayActions() => GHelper.UI.ScreenNavigation.Menu(this, "WinXotic controls", contextMenuStrip.Items);
+        internal void OpenTrayActions()
+        {
+            SetContextMenu();
+            GHelper.UI.ScreenNavigation.Menu(this, "WinXotic controls", contextMenuStrip.Items);
+        }
 
         /// <summary>
         /// Check if any of fans, keyboard, update, or itself has focus

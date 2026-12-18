@@ -168,6 +168,15 @@ internal partial class GenesisFullscreenView
         }
     }
 
+    internal void CloseIntelligencePanel()
+    {
+        if (intelligenceOverlay == null) return;
+        var overlay = intelligenceOverlay;
+        intelligenceOverlay = null;
+        Stage?.Children.Remove(overlay);
+        _ = Dispatcher.InvokeAsync(() => { if (!closed) FocusFirst(); }, WTh.DispatcherPriority.Input);
+    }
+
     internal void OpenTrailerActionsFromHost() => OpenTrailerActionsPanel();
 
     private void CloseNativePanel()

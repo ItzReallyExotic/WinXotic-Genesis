@@ -6,7 +6,7 @@ namespace GHelper.Intelligence;
 public enum IntentKind
 {
     None, Navigate, LaunchGame, SetTdp, SetProfile, SetBrightness, SetControllerMode,
-    ImportTrailer, Diagnostics, Optimize, Undo, Remember, Atmosphere, Help, Greeting
+    SetRefreshRate, Telemetry, ImportTrailer, Diagnostics, Optimize, Undo, Remember, Atmosphere, Help, Greeting
 }
 
 public sealed record Intent(IntentKind Kind, string Text, string? Game = null, string? Destination = null,
@@ -57,6 +57,12 @@ public static class IntentRouter
 
         if (TryProfile(text, out string? profile))
             return new Intent(IntentKind.SetProfile, raw!, Mode: profile);
+
+        if (TryRefreshRate(text, out int hz))
+            return new Intent(IntentKind.SetRefreshRate, raw!, Number: hz);
+
+        if (IsTelemetryQuery(text))
+            return new Intent(IntentKind.Telemetry, raw!, Topic: text);
 
         if (TryNavigate(text, out string? destination, out bool explainOnly))
         {
@@ -181,6 +187,25 @@ public static class IntentRouter
         return false;
     }
 
+    private static bool TryRefreshRate(string text, out int hz)
+    {
+        hz = 0;
+        if (!HasAny(text, "refresh rate", "refresh", "hz", "hertz")) return false;
+        if (HasAny(text, "where do i", "where is", "how do i", "how to", "what is the refresh rate")) return false;
+        var m = Regex.Match(text, @"(\d{2,3})\s*(?:hz|hertz)\b");
+        if (!m.Success) m = Regex.Match(text, @"refresh(?:\s+rate)?\s*(?:to|at|=)\s*(\d{2,3})\b");
+        return m.Success && int.TryParse(m.Groups[1].Value, out hz) && hz is >= 30 and <= 360;
+    }
+
+    private static bool IsTelemetryQuery(string text)
+    {
+        if (HasAny(text, "how does the battery work", "where do i", "where is", "set my tdp", "set tdp", "change tdp", "change my tdp", "limit power")) return false;
+        if (HasAny(text, "battery percentage", "battery percent", "battery level", "battery status", "current battery", "battery reading", "check battery", "check the battery", "report battery", "what is my battery", "what's my battery", "how much battery", "battery left", "show battery", "show my battery")) return true;
+        if (HasAny(text, "performance telemetry", "power telemetry", "current telemetry", "report telemetry", "show telemetry", "system telemetry", "telemetry")) return true;
+        if (HasAny(text, "current tdp", "current power limit", "what is my tdp", "what's my tdp", "what is the tdp", "what's the tdp", "check tdp", "check the tdp", "report tdp", "show tdp", "show my tdp", "tdp status", "how many watts am i using", "what wattage", "power usage")) return true;
+        return false;
+    }
+
     private static bool TryNavigate(string text, out string? destination, out bool explainOnly)
     {
         destination = null; explainOnly = false;
@@ -200,13 +225,14 @@ public static class IntentRouter
         if (HasAny(text, "trailer", "trailers", "youtube", "playnite")) return "trailer_actions";
         if (HasAny(text, "tdp", "performance", "power limit", "fan", "profile", "scaling", "lossless", "fsr", "afmf", "rsr", "frame generation")) return "performance";
         if (HasAny(text, "fullscreen home", "full-screen home", "console home", "home screen", "home")) return "home";
+        if (HasAny(text, "fullscreen", "full-screen", "library", "my games", "game list", "browse games")) return "library";
         if (HasAny(text, "brightness", "refresh", "display", "resolution", "hdr", "vrr", "screen")) return "display";
         if (HasAny(text, "controller", "gamepad", "mouse mode", "wasd", "stick")) return "controller";
         if (HasAny(text, "streaming", "stream", "playstation", "ps5", "ps4", "remote play", "chiaki", "console")) return "streaming";
         if (HasAny(text, "diagnostic", "diagnostics", "logs", "health")) return "diagnostics";
         if (HasAny(text, "startup", "hotkey", "priority", "settings")) return "settings";
-        if (HasAny(text, "library", "my games", "games", "game list", "browse games")) return "library";
-        if (HasAny(text, "side hub", "hud", "sidebar")) return "side_hub";
+        if (HasAny(text, "games", "my games")) return "library";
+        if (HasAny(text, "side hub", "side hud", "hud", "sidebar")) return "side_hub";
         if (HasAny(text, "intelligence", "atomic core", "assistant")) return "intelligence";
         if (HasAny(text, "atmosphere", "rain", "snow", "weather")) return "atmosphere";
         return null;

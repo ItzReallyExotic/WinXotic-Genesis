@@ -109,8 +109,12 @@ public static class WhisperModelProvisioner
 // hardware, so no CUDA runtime is used. Work is serialized so only one inference runs at a time.
 public sealed class WhisperRecognizer : IDisposable
 {
+    private readonly object idleGate = new();
     private readonly SemaphoreSlim factoryGate = new(1, 1);
     private readonly SemaphoreSlim processGate = new(1, 1);
+    private CancellationTokenSource? unloadCts;
+    private int activeTranscriptions;
+    private const int IdleUnloadSeconds = 20;
     private WhisperFactory? factory;
     private string? factoryPath;
     private string status = "Not loaded";
@@ -131,6 +135,8 @@ public sealed class WhisperRecognizer : IDisposable
 
     public async Task<TranscriptionResult> TranscribeAsync(string wavPath, CancellationToken token = default, string? prompt = null, Action<double>? downloadProgress = null, bool accurate = false)
     {
+        Interlocked.Increment(ref activeTranscriptions);
+        CancelIdleUnload();
         var sw = Stopwatch.StartNew();
         string? normalized = null;
         try
@@ -182,7 +188,45 @@ public sealed class WhisperRecognizer : IDisposable
         {
             if (normalized != null && !string.Equals(normalized, wavPath, StringComparison.OrdinalIgnoreCase))
                 try { File.Delete(normalized); } catch { }
+            if (Interlocked.Decrement(ref activeTranscriptions) == 0) ScheduleIdleUnload();
         }
+    }
+
+    private void CancelIdleUnload()
+    {
+        lock (idleGate)
+        {
+            try { unloadCts?.Cancel(); } catch { }
+            unloadCts?.Dispose();
+            unloadCts = null;
+        }
+    }
+
+    // Keep the model resident for a short conversation burst, then release its memory during
+    // wake-word standby so idle overhead returns to the lightweight microphone/VAD pipeline.
+    private void ScheduleIdleUnload()
+    {
+        var cts = new CancellationTokenSource();
+        lock (idleGate)
+        {
+            try { unloadCts?.Cancel(); } catch { }
+            unloadCts?.Dispose();
+            unloadCts = cts;
+        }
+        _ = Task.Delay(TimeSpan.FromSeconds(IdleUnloadSeconds), cts.Token).ContinueWith(t =>
+        {
+            if (t.IsCanceled) return;
+            lock (idleGate)
+            {
+                if (!ReferenceEquals(unloadCts, cts)) return;
+                unloadCts = null;
+            }
+            if (Volatile.Read(ref activeTranscriptions) == 0)
+            {
+                try { Unload(); Logger.WriteLine("Speech model unloaded after idle"); } catch { }
+            }
+            cts.Dispose();
+        }, TaskScheduler.Default);
     }
 
     // Decodes any WAV into 16 kHz mono 16-bit PCM, which whisper.cpp expects.
@@ -302,15 +346,22 @@ public sealed class WhisperRecognizer : IDisposable
 
     public void Unload()
     {
-        factoryGate.Wait();
+        CancelIdleUnload();
+        processGate.Wait();
         try
         {
-            factory?.Dispose();
-            factory = null;
-            factoryPath = null;
-            status = "Not loaded";
+            factoryGate.Wait();
+            try
+            {
+                if (factory == null) return;
+                factory.Dispose();
+                factory = null;
+                factoryPath = null;
+                status = "Not loaded";
+            }
+            finally { factoryGate.Release(); }
         }
-        finally { factoryGate.Release(); }
+        finally { processGate.Release(); }
     }
 
     public void Dispose()

@@ -8,6 +8,7 @@ public static class IntelligenceSettings
     public static bool ContinuousConversation { get => AppConfig.IsNotFalse("intelligence_continuous_conversation"); set => AppConfig.Set("intelligence_continuous_conversation", value ? 1 : 0); }
     public static bool HandsFree { get => AppConfig.IsNotFalse("intelligence_continuous_conversation"); set => AppConfig.Set("intelligence_continuous_conversation", value ? 1 : 0); }
     public static bool MicrophoneEnabled { get => AppConfig.IsNotFalse("intelligence_microphone_enabled"); set => AppConfig.Set("intelligence_microphone_enabled", value ? 1 : 0); }
+    public static bool BackgroundHost { get => AppConfig.IsNotFalse("intelligence_background_host"); set => AppConfig.Set("intelligence_background_host", value ? 1 : 0); }
     public static bool InterruptWhileSpeaking { get => AppConfig.IsNotFalse("intelligence_interrupt_speech"); set => AppConfig.Set("intelligence_interrupt_speech", value ? 1 : 0); }
     public static bool NoiseSuppression { get => AppConfig.IsNotFalse("intelligence_noise_suppression"); set => AppConfig.Set("intelligence_noise_suppression", value ? 1 : 0); }
     public static bool WakeWord { get => AppConfig.IsNotFalse("intelligence_wake_word"); set => AppConfig.Set("intelligence_wake_word", value ? 1 : 0); }

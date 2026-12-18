@@ -86,6 +86,13 @@ internal static class RouterTests
         // Diagnostics
         foreach (var p in new[] { "Why is my game stuttering?", "Why is my FPS low?", "Why is my battery draining quickly?", "Why is my controller not responding?", "Why are my trailers not playing?", "Why is streaming lagging?", "Why is WinXotic taking too long to load?", "Why is my TDP displaying incorrectly?", "Why is this menu lagging?", "Diagnose a problem.", "Troubleshoot my stutter.", "My game is lagging.", "Low FPS in Cyberpunk.", "My controller is not working properly.", "Trailers not playing." })
             c.Add(new(p, IntentKind.Diagnostics));
+        // System-wide telemetry, refresh rate and fullscreen/HUD navigation
+        foreach (var p in new[] { "Report my battery percentage.", "What is my battery level?", "Check battery status.", "What is my current TDP?", "Report current TDP and performance telemetry.", "Show me performance telemetry." })
+            c.Add(new(p, IntentKind.Telemetry));
+        foreach (var p in new[] { "Set refresh rate to 60 Hz.", "Switch to 120 Hz.", "Set the refresh rate to 90." })
+            c.Add(new(p, IntentKind.SetRefreshRate, Number: p.Contains("120") ? 120 : p.Contains("90") ? 90 : 60));
+        c.Add(new("Open WinXotic fullscreen.", IntentKind.Navigate, "library"));
+        c.Add(new("Open the side HUD.", IntentKind.Navigate, "side_hub"));
         // Optimize
         c.Add(new("Optimize my game.", IntentKind.Optimize, Game: "Cyberpunk"));
         c.Add(new("Optimize Cyberpunk for 40 FPS.", IntentKind.Optimize, Fps: 40, Game: "Cyberpunk"));

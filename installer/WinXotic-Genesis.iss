@@ -43,7 +43,7 @@ SignedUninstallerDir={#SignedUninstallerOutput}
 
 [Tasks]
 Name: desktopicon; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"
-Name: startup; Description: "Start WinXotic Genesis when I sign in (enables controller-to-mouse control before the HUD opens)"; GroupDescription: "Startup:"
+Name: startup; Description: "Start WinXotic Genesis and the Axiom background assistant when I sign in (local wake-word voice, controller-to-mouse control before the HUD opens)"; GroupDescription: "Startup:"
 Name: playstation; Description: "Set up Exotic PlayStation (official Chiaki-ng download, about 119 MB if needed)"; GroupDescription: "Optional streaming components:"
 
 [Files]
@@ -227,7 +227,7 @@ begin
 
   if MouseControlRequested and not StartupDisabledInConfig then
   begin
-    WizardForm.StatusLabel.Caption := 'Registering WinXotic Genesis startup and mouse control for this account...';
+    WizardForm.StatusLabel.Caption := 'Registering WinXotic Genesis startup, Axiom background assistant and mouse control for this account...';
     RunHelper('schedule-startup');
   end
   else

@@ -198,6 +198,12 @@ public sealed partial class IntelligenceService : IDisposable
             case IntentKind.SetControllerMode:
                 result = await host.SetControllerModeAsync(intent.Mode ?? "auto", token);
                 break;
+            case IntentKind.SetRefreshRate:
+                result = await host.SetRefreshRateAsync(intent.Number ?? 60, token);
+                break;
+            case IntentKind.Telemetry:
+                result = new ActionResult(true, host.TelemetrySummary(), true, "telemetry");
+                break;
             case IntentKind.ImportTrailer:
                 result = await host.ImportTrailerAsync(intent.Game ?? host.SelectedGame ?? "", intent.Source ?? "auto", token);
                 break;

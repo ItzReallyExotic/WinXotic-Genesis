@@ -24,6 +24,7 @@ internal sealed class GenesisFullscreenForm : Form
     internal bool WantsCosmicLive => false;
     internal string? SelectedGameName => view?.Current?.Name;
     internal void OpenIntelligence() => view?.OpenIntelligencePanel();
+    internal void CloseIntelligence() => view?.CloseIntelligencePanel();
     internal void OpenTrailerActions() => view?.OpenTrailerActionsFromHost();
 
     internal GenesisFullscreenForm(GameLibrary library, Rectangle bounds, Func<int, IDisposable?> applyProfile,
@@ -87,7 +88,7 @@ internal sealed class GenesisFullscreenForm : Form
             closing = true;
             gamepad.Stop();
             gamepad.Dispose();
-            try { GHelper.Intelligence.IntelligenceService.Shared.Stop(); } catch { }
+            try { GHelper.Intelligence.IntelligenceService.Shared.OnInterfaceClosed(); } catch { }
             view?.Shutdown();
             try { elementHost.Dispose(); } catch { }
             ownedMedia?.Dispose();

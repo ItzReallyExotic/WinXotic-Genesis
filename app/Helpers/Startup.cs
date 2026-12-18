@@ -221,7 +221,7 @@ public class Startup
         using (TaskDefinition td = TaskService.Instance.NewTask())
         {
 
-            td.RegistrationInfo.Description = "WinXotic Genesis Background Startup";
+            td.RegistrationInfo.Description = "WinXotic Genesis Background Startup and Axiom Assistant";
             td.Triggers.Add(new LogonTrigger { UserId = WindowsIdentity.GetCurrent().Name });
             // ConsoleConnect = fast user switch back; no SessionUnlock, it fires on every unlock
             td.Triggers.Add(new SessionStateChangeTrigger { StateChange = TaskSessionStateChangeType.ConsoleConnect, UserId = WindowsIdentity.GetCurrent().Name, Delay = TimeSpan.FromSeconds(1) });

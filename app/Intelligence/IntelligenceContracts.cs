@@ -40,6 +40,7 @@ public static class IntelligenceActions
         new("set_brightness", "Set display brightness percent.", ["percent"], "hardware change", "Host reads back the brightness value."),
         new("set_controller_mode", "Switch controller mode.", ["mode"], "input change", "Host reads back the controller mode."),
         new("set_refresh_rate", "Set a supported display refresh rate in Hz.", ["hz"], "hardware change", "Host reads back the active refresh rate."),
+        new("report_telemetry", "Report measured battery, TDP, profile and controller telemetry.", [], "read-only", "Host returns live measured readings."),
         new("import_trailer", "Import a Steam, YouTube or automatic trailer.", ["game", "source"], "library change", "Host validates the stored media file."),
         new("diagnostics", "Inspect telemetry, logs and application state.", ["topic"], "read-only", "Host returns measured readings and log findings."),
         new("optimize_game", "Plan a game optimization for FPS, graphics and battery targets.", ["game", "fps", "battery_hours", "graphics"], "approval required", "Plan is shown before any change."),

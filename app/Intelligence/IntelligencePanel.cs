@@ -362,9 +362,10 @@ public sealed class IntelligencePanel : WC.UserControl
         AddCheck(panel, "spoken", "Spoken responses", () => IntelligenceSettings.SpokenResponses, v => IntelligenceSettings.SpokenResponses = v);
         AddCheck(panel, "neural", "Use neural voice (Kokoro)", () => IntelligenceSettings.UseNeuralVoice, v => IntelligenceSettings.UseNeuralVoice = v);
         AddCheck(panel, "continuous", "Hands-free conversation (off = push-to-talk)", () => IntelligenceSettings.HandsFree, v => IntelligenceSettings.HandsFree = v);
-        AddCheck(panel, "wake", "Wake word “Axiom” (standby until named)", () => IntelligenceSettings.WakeWord, v => IntelligenceSettings.WakeWord = v);
+        AddCheck(panel, "wake", "Wake word “Axiom” (standby until named)", () => IntelligenceSettings.WakeWord, v => { IntelligenceSettings.WakeWord = v; if (service.IsConversationActive) service.RestartConversation(); });
         AddCheck(panel, "interrupt", "Interrupt Axiom by speaking", () => IntelligenceSettings.InterruptWhileSpeaking, v => IntelligenceSettings.InterruptWhileSpeaking = v);
         AddCheck(panel, "mic", "Microphone enabled", () => IntelligenceSettings.MicrophoneEnabled, v => { IntelligenceSettings.MicrophoneEnabled = v; service.SetMicrophoneEnabled(v); });
+        AddCheck(panel, "background", "Keep Axiom available in background (no WinXotic window needed)", () => IntelligenceSettings.BackgroundHost, v => { IntelligenceSettings.BackgroundHost = v; if (v && service.BackgroundHostSuppressed) service.ResumeBackgroundHost(); service.ApplyBackgroundSetting(); });
         AddCheck(panel, "noise", "Noise suppression (speech band filter)", () => IntelligenceSettings.NoiseSuppression, v => IntelligenceSettings.NoiseSuppression = v);
         AddCheck(panel, "adaptive", "Adaptive performance", () => IntelligenceSettings.AdaptivePerformance, v => IntelligenceSettings.AdaptivePerformance = v);
         AddCheck(panel, "library", "Intelligent library management", () => IntelligenceSettings.LibraryManagement, v => IntelligenceSettings.LibraryManagement = v);
@@ -464,11 +465,14 @@ public sealed class IntelligencePanel : WC.UserControl
     private void ApplySettingsChange()
     {
         IntelligenceSettings.ApplyToState();
-        // Restart the segmenter configuration so new sensitivity and pause values apply live.
-        if (service.IsConversationActive && !loadingSettings)
+        if (!loadingSettings)
         {
-            bool wanted = IntelligenceSettings.MicrophoneEnabled && IntelligenceSettings.VoiceCommands && IntelligenceSettings.Enabled;
-            service.SetMicrophoneEnabled(wanted);
+            if (!IntelligenceSettings.Enabled || !IntelligenceSettings.VoiceCommands)
+                service.StopConversation(IntelligenceSettings.Enabled ? "Voice commands are off" : "Axiom disabled");
+            else if (!IntelligenceSettings.MicrophoneEnabled)
+                service.StopConversation("Microphone muted");
+            else if (service.BackgroundHostActive || service.IsConversationActive)
+                service.StartConversation();
         }
         service.NotifyChanged();
         RefreshState();
@@ -481,7 +485,7 @@ public sealed class IntelligencePanel : WC.UserControl
         {
             SetCheck("enabled", IntelligenceSettings.Enabled); SetCheck("memory", IntelligenceSettings.MemoryEnabled); SetCheck("download", IntelligenceSettings.AllowModelDownload); SetCheck("voice", IntelligenceSettings.VoiceCommands);
             SetCheck("spoken", IntelligenceSettings.SpokenResponses); SetCheck("neural", IntelligenceSettings.UseNeuralVoice);             SetCheck("continuous", IntelligenceSettings.HandsFree); SetCheck("wake", IntelligenceSettings.WakeWord);
-            SetCheck("interrupt", IntelligenceSettings.InterruptWhileSpeaking); SetCheck("mic", IntelligenceSettings.MicrophoneEnabled); SetCheck("noise", IntelligenceSettings.NoiseSuppression);
+            SetCheck("interrupt", IntelligenceSettings.InterruptWhileSpeaking); SetCheck("mic", IntelligenceSettings.MicrophoneEnabled); SetCheck("background", IntelligenceSettings.BackgroundHost); SetCheck("noise", IntelligenceSettings.NoiseSuppression);
             SetCheck("adaptive", IntelligenceSettings.AdaptivePerformance); SetCheck("library", IntelligenceSettings.LibraryManagement);
             SetCheck("diagnostics", IntelligenceSettings.AutomaticDiagnostics); SetCheck("suspend", IntelligenceSettings.SuspendDuringGame);
             SetCheck("motion", IntelligenceSettings.ReducedMotion);

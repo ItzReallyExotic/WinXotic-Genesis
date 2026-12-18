@@ -21,6 +21,7 @@ public partial class SettingsForm : IIntelligenceHost
     {
         try
         {
+            IntelligenceService.Shared.ResumeBackgroundHost();
             AttachIntelligence();
             if (fullscreenLibrary is { IsDisposed: false } library)
             {
@@ -103,6 +104,122 @@ public partial class SettingsForm : IIntelligenceHost
             Logger.Capture("Axiom Intelligence initialization failed", ex);
             WinXoticHealth.Report("Axiom Intelligence", "Degraded", WinXoticHealth.Cause(ex));
         }
+    }
+
+    internal void StartBackgroundAxiom()
+    {
+        AttachIntelligence();
+        try
+        {
+            IntelligenceService.Shared.StartBackgroundHost();
+            Logger.WriteLine("Axiom background host: " + AxiomTrayStatus());
+        }
+        catch (Exception ex)
+        {
+            Logger.Capture("Axiom background host start failed", ex);
+        }
+        SetContextMenu();
+    }
+
+    private static string AxiomTrayStatus()
+    {
+        var service = IntelligenceService.Shared;
+        if (!IntelligenceSettings.Enabled) return "Disabled";
+        if (service.BackgroundHostSuppressed) return "Exited";
+        if (!IntelligenceSettings.MicrophoneEnabled) return "Microphone muted";
+        if (!IntelligenceSettings.VoiceCommands) return "Voice commands off";
+        if (!service.IsConversationActive)
+            return IntelligenceSettings.BackgroundHost ? "Starting" : (service.IsListening ? "Listening" : "On demand");
+        return service.Conversation switch
+        {
+            ConversationState.Standby => "Listening for wake word",
+            ConversationState.Listening => "Listening",
+            ConversationState.SpeechDetected => "Hearing speech",
+            ConversationState.Transcribing => "Transcribing",
+            ConversationState.Thinking => "Thinking",
+            ConversationState.Speaking => "Speaking",
+            ConversationState.Initializing => "Starting",
+            ConversationState.Error => "Microphone error",
+            ConversationState.Disabled => "Disabled",
+            _ => service.ConversationStatus
+        };
+    }
+
+    private void AddAxiomTrayItems(ToolStripItemCollection items)
+    {
+        var service = IntelligenceService.Shared;
+        items.Add("-");
+        var status = new ToolStripMenuItem("Axiom: " + AxiomTrayStatus()) { Enabled = false };
+        items.Add(status);
+
+        var mic = new ToolStripMenuItem(IntelligenceSettings.MicrophoneEnabled ? "Microphone: On (mute)" : "Microphone: Muted (unmute)");
+        mic.Click += (_, _) =>
+        {
+            bool enable = !IntelligenceSettings.MicrophoneEnabled;
+            if (enable && service.BackgroundHostSuppressed) service.ResumeBackgroundHost();
+            service.SetMicrophoneEnabled(enable);
+            SetContextMenu();
+        };
+        items.Add(mic);
+
+        var wake = new ToolStripMenuItem("Wake word listening: " + (IntelligenceSettings.WakeWord ? "On (disable)" : "Off (enable)"));
+        wake.Click += (_, _) =>
+        {
+            bool enable = !IntelligenceSettings.WakeWord;
+            IntelligenceSettings.WakeWord = enable;
+            IntelligenceSettings.ApplyToState();
+            if (enable && service.BackgroundHostSuppressed) service.ResumeBackgroundHost();
+            service.RestartConversation();
+            SetContextMenu();
+        };
+        items.Add(wake);
+
+        var background = new ToolStripMenuItem("Background host: " + (IntelligenceSettings.BackgroundHost ? "On (disable)" : "Off (enable)"));
+        background.Click += (_, _) =>
+        {
+            IntelligenceSettings.BackgroundHost = !IntelligenceSettings.BackgroundHost;
+            if (IntelligenceSettings.BackgroundHost && service.BackgroundHostSuppressed) service.ResumeBackgroundHost();
+            service.ApplyBackgroundSetting();
+            SetContextMenu();
+        };
+        items.Add(background);
+
+        bool scheduled = Startup.IsScheduled();
+        var startup = new ToolStripMenuItem("Start with Windows: " + (scheduled ? "On (disable)" : "Off (enable)"));
+        startup.Click += (_, _) =>
+        {
+            bool enable = !Startup.IsScheduled();
+            if (enable) { Startup.Schedule(); AppConfig.Set("startup_mouse_control", 1); }
+            else { Startup.UnSchedule(); AppConfig.Set("startup_mouse_control", 0); }
+            AppConfig.Flush();
+            SetContextMenu();
+        };
+        items.Add(startup);
+
+        var open = new ToolStripMenuItem("Open Axiom");
+        open.Click += (_, _) =>
+        {
+            if (!Visible) { Show(); ShowAll(); }
+            OpenIntelligence();
+        };
+        items.Add(open);
+
+        var exit = new ToolStripMenuItem(service.BackgroundHostSuppressed ? "Start Axiom" : "Exit Axiom");
+        exit.Click += (_, _) =>
+        {
+            if (service.BackgroundHostSuppressed)
+            {
+                service.ResumeBackgroundHost();
+            }
+            else
+            {
+                service.ExitBackgroundHost();
+                try { IntelligenceWindow.CloseCurrent(); } catch { }
+                try { fullscreenLibrary?.CloseIntelligence(); } catch { }
+            }
+            SetContextMenu();
+        };
+        items.Add(exit);
     }
 
     public string TelemetrySummary()
@@ -199,18 +316,21 @@ public partial class SettingsForm : IIntelligenceHost
         if (ranked.Count == 0 || ranked[0].Score < 0.42)
             return new ActionResult(false, $"I could not find '{wanted}' in your WinXotic library. Check the name, or open the library to see your games.", false);
         var top = ranked[0];
-        bool secondClose = ranked.Count > 1 && ranked[1].Score >= 0.62 && top.Score - ranked[1].Score < 0.15;
-        bool confident = top.Score >= 0.82 && !secondClose;
+        int exactCount = ranked.Count(c => c.Reason == "exact" && c.Score >= 0.999);
+        bool exactUnique = top.Reason == "exact" && top.Score >= 0.999 && exactCount == 1;
+        bool secondClose = !exactUnique && ranked.Count > 1 && ranked[1].Score >= 0.62 && top.Score - ranked[1].Score < 0.15;
+        bool confident = exactUnique || (top.Score >= 0.82 && !secondClose);
         if (!confident)
         {
             // Never execute an uncertain match. Offer the best title and wait for a yes.
-            string options = ranked.Count > 1 && secondClose
+            string options = ranked.Count > 1 && ranked[1].Score >= 0.62
                 ? $" Or maybe {ranked[1].Game.Name}?"
                 : "";
             string message = $"Did you mean {top.Game.Name}?{options}";
-            Logger.WriteLine($"Launch match uncertain for '{wanted}': top='{top.Game.Name}' score={top.Score:0.00} reason={top.Reason} secondClose={secondClose}");
+            Logger.WriteLine($"Launch match uncertain for '{wanted}': top='{top.Game.Name}' score={top.Score:0.00} reason={top.Reason} exactCount={exactCount} secondClose={secondClose}");
             return new ActionResult(false, message, false, "confirm:" + top.Game.Name);
         }
+        Logger.WriteLine($"Launch match resolved for '{wanted}': '{top.Game.Name}' score={top.Score:0.00} reason={top.Reason} exactUnique={exactUnique}");
         var target = top.Game;
         var actions = LibraryLauncher.Actions(target);
         if (actions.Count == 0) return new ActionResult(false, $"{target.Name} has no launch action.", false);
@@ -242,7 +362,10 @@ public partial class SettingsForm : IIntelligenceHost
         var ranked = GameMatcher.Rank(wanted, games, 3);
         if (ranked.Count == 0 || ranked[0].Score < 0.42) return null;
         var top = ranked[0];
-        bool confident = top.Score >= 0.95;
+        int exactCount = ranked.Count(c => c.Reason == "exact" && c.Score >= 0.999);
+        bool exactUnique = top.Reason == "exact" && top.Score >= 0.999 && exactCount == 1;
+        bool secondClose = ranked.Count > 1 && ranked[1].Score >= 0.62 && top.Score - ranked[1].Score < 0.15;
+        bool confident = exactUnique || (top.Score >= 0.95 && !secondClose);
         string message = $"Did you mean {top.Game.Name}?";
         Logger.WriteLine($"Game suggestion for '{wanted}': '{top.Game.Name}' score={top.Score:0.00} reason={top.Reason}");
         return new GameSuggestion(top.Game.Name, message, confident);

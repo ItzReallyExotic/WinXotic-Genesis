@@ -25,6 +25,11 @@ internal static class QualityTests
             G("Hollow Knight", "steam://rungameid/367520"),
             G("The Witcher 3: Wild Hunt", "steam://rungameid/292030"),
             G("Resident Evil 4", "steam://rungameid/2050650"),
+            G("Elden Ring", "steam://rungameid/1245620"),
+            G("Risk of Rain 2", "steam://rungameid/632360"),
+            G("Final Fantasy VII", "steam://rungameid/39140"),
+            G("Mega Man X", "steam://rungameid/1"),
+            G("Mega Man 10", "steam://rungameid/2"),
         };
         int pass = 0, total = 0;
         void Check(string name, bool ok, string detail = "")
@@ -54,6 +59,30 @@ internal static class QualityTests
         Check("hollow-knight-fuzzy", r.Count > 0 && r[0].Game.Name == "Hollow Knight", $"top={r.FirstOrDefault()?.Game.Name} score={r.FirstOrDefault()?.Score:0.00}");
         r = GameMatcher.Rank("Halo Infinite", games);
         Check("halo-infinite", r.Count > 0 && r[0].Game.Name == "Halo Infinite" && r[0].Score >= 0.9, $"top={r.FirstOrDefault()?.Game.Name} score={r.FirstOrDefault()?.Score:0.00}");
+        Check("normalize-numeric-equivalence",
+            GameMatcher.Normalize("Dark Souls 3") == "dark souls 3"
+            && GameMatcher.Normalize("Dark Souls Three") == "dark souls 3"
+            && GameMatcher.Normalize("Dark Souls III") == "dark souls 3"
+            && GameMatcher.Normalize("Final Fantasy VII") == "final fantasy 7"
+            && GameMatcher.Normalize("Final Fantasy Seven") == "final fantasy 7"
+            && GameMatcher.Normalize("Final Fantasy V I I") == "final fantasy 7"
+            && GameMatcher.Normalize("Resident Evil Four") == "resident evil 4"
+            && GameMatcher.Normalize("Risk of Rain Two") == "risk rain 2"
+            && GameMatcher.Normalize("Cyberpunk twenty seventy seven") == "cyberpunk 2077",
+            $"ds3='{GameMatcher.Normalize("Dark Souls 3")}' three='{GameMatcher.Normalize("Dark Souls Three")}' iii='{GameMatcher.Normalize("Dark Souls III")}' ff7='{GameMatcher.Normalize("Final Fantasy VII")}' ffs='{GameMatcher.Normalize("Final Fantasy Seven")}' ffvi='{GameMatcher.Normalize("Final Fantasy V I I")}' re4='{GameMatcher.Normalize("Resident Evil Four")}' rr='{GameMatcher.Normalize("Risk of Rain Two")}' cp='{GameMatcher.Normalize("Cyberpunk twenty seventy seven")}'" );
+        foreach (var (query, expected) in new[] { ("Dark Souls 3", "DARK SOULS™ III"), ("Dark Souls Three", "DARK SOULS™ III"), ("Dark Souls III", "DARK SOULS™ III"), ("Final Fantasy VII", "Final Fantasy VII"), ("Final Fantasy Seven", "Final Fantasy VII"), ("Resident Evil 4", "Resident Evil 4"), ("Resident Evil Four", "Resident Evil 4"), ("Risk of Rain 2", "Risk of Rain 2"), ("Risk of Rain Two", "Risk of Rain 2"), ("Elden Ring", "Elden Ring") })
+        {
+            r = GameMatcher.Rank(query, games);
+            Check("exact-numbered-title " + query, r.Count > 0 && r[0].Game.Name == expected && r[0].Score >= 0.999 && r[0].Reason == "exact", $"top={r.FirstOrDefault()?.Game.Name} score={r.FirstOrDefault()?.Score:0.00} reason={r.FirstOrDefault()?.Reason}");
+        }
+        r = GameMatcher.Rank("Dark Souls 2", games);
+        Check("sequel-separation-ds2", r.Count > 0 && r[0].Game.Name.Contains("II:") && r[0].Score >= 0.999 && r[0].Reason == "exact", $"top={r.FirstOrDefault()?.Game.Name} score={r.FirstOrDefault()?.Score:0.00}");
+        r = GameMatcher.Rank("Mega Man X", games);
+        Check("roman-letter-ambiguity", r.Count >= 2 && r[0].Score >= 0.999 && r[1].Score >= 0.999, string.Join(" | ", r.Take(2).Select(x => x.Game.Name + $":{x.Score:0.00}:{x.Reason}")));
+        Check("tts-roman-title", SpeechTextPreparer.Prepare("Launching DARK SOULS™ III.") == "Launching DARK SOULS three.", SpeechTextPreparer.Prepare("Launching DARK SOULS™ III."));
+        Check("tts-roman-final-fantasy", SpeechTextPreparer.Prepare("Launching Final Fantasy VII.") == "Launching Final Fantasy seven.", SpeechTextPreparer.Prepare("Launching Final Fantasy VII."));
+        Check("tts-roman-final-fantasy-x", SpeechTextPreparer.Prepare("Launching Final Fantasy X.") == "Launching Final Fantasy ten.", SpeechTextPreparer.Prepare("Launching Final Fantasy X."));
+        Check("tts-roman-does-not-alter-words", SpeechTextPreparer.Prepare("I will launch mix and Civil.") == "I will launch mix and Civil.", SpeechTextPreparer.Prepare("I will launch mix and Civil."));
         Check("filler-strip", GameMatcher.StripFiller("All right, launch Dark Souls Three.") == "launch Dark Souls Three.", GameMatcher.StripFiller("All right, launch Dark Souls Three."));
         Check("confirmation", GameMatcher.IsConfirmation("Yes.") && GameMatcher.IsConfirmation("yeah") && GameMatcher.IsCancellation("No."));
         var launches = new[] { "All right, launch Dark Souls Three.", "Open Dark Souls 3.", "Start Dark Souls III.", "Let's play Dark Souls Three.", "Boot up DS3." };
@@ -75,6 +104,39 @@ internal static class QualityTests
             && GameMatcher.TranscriptOverlap("launch dark souls three", "you got it launching dark souls three") < 0.8);
         Check("conversation-end", GameMatcher.IsConversationEnd("That's all, thanks.") && GameMatcher.IsConversationEnd("goodbye") && !GameMatcher.IsConversationEnd("launch Dark Souls Three"));
         Console.WriteLine($"MATCHER TOTAL {pass}/{total}");
+    }
+
+    public static void RunLibraryResolution()
+    {
+        var games = new GameLibrary().Games();
+        int pass = 0, total = 0;
+        void Check(string name, bool ok, string detail = "")
+        {
+            total++; if (ok) pass++;
+            Console.WriteLine($"LIBRARY {(ok ? "PASS" : "FAIL")} {name} {detail}");
+        }
+        Console.WriteLine($"LIBRARY catalog={games.Count}");
+        foreach (var (query, fragment) in new[]
+        {
+            ("Dark Souls 3", "DARK SOULS"), ("Dark Souls Three", "DARK SOULS"), ("Dark Souls III", "DARK SOULS"),
+            ("Elden Ring", "ELDEN RING"), ("Risk of Rain 2", "Risk of Rain"),
+            ("Final Fantasy 6 Advance GBA", "Final Fantasy 6 Advance GBA"), ("Resident Evil 4", "Resident Evil 4")
+        })
+        {
+            var ranked = GameMatcher.Rank(query, games, 4);
+            var top = ranked.FirstOrDefault();
+            var actions = top != null ? LibraryLauncher.Actions(top.Game) : [];
+            var first = actions.FirstOrDefault();
+            bool ok = top != null && top.Reason == "exact" && top.Score >= 0.999
+                && top.Game.Name.Contains(fragment, StringComparison.OrdinalIgnoreCase)
+                && first != null;
+            if (query.StartsWith("Dark Souls", StringComparison.OrdinalIgnoreCase))
+                ok = ok && top!.Game.Name.EndsWith("III", StringComparison.OrdinalIgnoreCase);
+            Check(query, ok, $"top='{top?.Game.Name}' score={top?.Score:0.00} reason={top?.Reason} path='{top?.Game.Path}' action='{first?.Kind}:{first?.Target}'");
+        }
+        var absent = GameMatcher.Rank("Final Fantasy VII", games, 4);
+        Check("absent Final Fantasy VII is not silently substituted", absent.Count == 0 || absent[0].Score < 0.82, $"top='{absent.FirstOrDefault()?.Game.Name}' score={absent.FirstOrDefault()?.Score:0.00}");
+        Console.WriteLine($"LIBRARY TOTAL {pass}/{total}");
     }
 
     public static void RunSegmenter()
@@ -270,6 +332,27 @@ internal static class QualityTests
         {
             try { Directory.Delete(dir, true); } catch { }
         }
+    }
+
+    public static void RunWhisperIdle()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "winxotic-whisper-idle-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        string wav = Path.Combine(dir, "idle.wav");
+        try
+        {
+            using (var synth = new System.Speech.Synthesis.SpeechSynthesizer())
+            {
+                synth.SetOutputToWaveFile(wav);
+                synth.Speak("Testing background noise check only.");
+            }
+            var recognizer = SpeechService.SharedRecognizer;
+            var result = recognizer.TranscribeAsync(wav).GetAwaiter().GetResult();
+            Console.WriteLine($"WHISPER-IDLE afterTranscribe loaded={recognizer.IsLoaded} status={recognizer.Status} text='{result.Text}'") ;
+            Thread.Sleep(22000);
+            Console.WriteLine($"WHISPER-IDLE afterIdle loaded={recognizer.IsLoaded} status={recognizer.Status}");
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
     }
 
     public static void RunSpeechOne(string? modelPath)

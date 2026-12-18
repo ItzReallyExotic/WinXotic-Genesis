@@ -18,18 +18,29 @@ internal static class GameMatcher
     private static IReadOnlyList<LibraryGame>? indexedSource;
     private static Entry[] index = [];
 
-    private static readonly Dictionary<string, string> NumberWords = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly Dictionary<string, int> NumberWords = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["zero"] = "0", ["one"] = "1", ["two"] = "2", ["three"] = "3", ["four"] = "4", ["five"] = "5",
-        ["six"] = "6", ["seven"] = "7", ["eight"] = "8", ["nine"] = "9", ["ten"] = "10", ["eleven"] = "11",
-        ["twelve"] = "12", ["thirteen"] = "13", ["fourteen"] = "14", ["fifteen"] = "15", ["sixteen"] = "16"
+        ["zero"] = 0, ["one"] = 1, ["two"] = 2, ["three"] = 3, ["four"] = 4, ["five"] = 5,
+        ["six"] = 6, ["seven"] = 7, ["eight"] = 8, ["nine"] = 9, ["ten"] = 10, ["eleven"] = 11,
+        ["twelve"] = 12, ["thirteen"] = 13, ["fourteen"] = 14, ["fifteen"] = 15, ["sixteen"] = 16,
+        ["seventeen"] = 17, ["eighteen"] = 18, ["nineteen"] = 19, ["twenty"] = 20, ["thirty"] = 30,
+        ["forty"] = 40, ["fifty"] = 50, ["sixty"] = 60, ["seventy"] = 70, ["eighty"] = 80, ["ninety"] = 90,
+        ["hundred"] = 100, ["thousand"] = 1000,
+        ["first"] = 1, ["second"] = 2, ["third"] = 3, ["fourth"] = 4, ["fifth"] = 5, ["sixth"] = 6,
+        ["seventh"] = 7, ["eighth"] = 8, ["ninth"] = 9, ["tenth"] = 10, ["eleventh"] = 11, ["twelfth"] = 12,
+        ["thirteenth"] = 13, ["fourteenth"] = 14, ["fifteenth"] = 15, ["sixteenth"] = 16,
+        ["seventeenth"] = 17, ["eighteenth"] = 18, ["nineteenth"] = 19, ["twentieth"] = 20,
+        ["thirtieth"] = 30, ["fortieth"] = 40, ["fiftieth"] = 50, ["sixtieth"] = 60,
+        ["seventieth"] = 70, ["eightieth"] = 80, ["ninetieth"] = 90
     };
 
-    private static readonly Dictionary<string, string> RomanDigits = new(StringComparer.OrdinalIgnoreCase)
+    // Tokens that look like valid Roman numerals but are ordinary English words.
+    private static readonly HashSet<string> EnglishRomanWords = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["i"] = "1", ["ii"] = "2", ["iii"] = "3", ["iv"] = "4", ["v"] = "5", ["vi"] = "6", ["vii"] = "7",
-        ["viii"] = "8", ["ix"] = "9", ["x"] = "10", ["xi"] = "11", ["xii"] = "12", ["xiii"] = "13", ["xiv"] = "14"
+        "mix", "civil", "vivid", "mild", "mill", "lid", "dim", "mid", "did", "ill", "civic", "livid", "mimic", "mini"
     };
+
+    private static readonly Regex RomanPattern = new(@"^M{0,4}(CM|CD|D?C{0,3})(XC|XL|L?X{0,3})(IX|IV|V?I{0,3})$", RegexOptions.Compiled);
 
     private static readonly HashSet<string> NoiseWords = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -53,17 +64,122 @@ internal static class GameMatcher
         }
         string[] parts = Regex.Replace(sb.ToString(), @"\s+", " ").Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
         var result = new List<string>(parts.Length);
-        foreach (string token in parts)
+        for (int i = 0; i < parts.Length;)
         {
-            if (NoiseWords.Contains(token)) continue;
-            if (RomanDigits.TryGetValue(token, out string? digit) && !IsEnglishWord(token)) { result.Add(digit); continue; }
-            if (NumberWords.TryGetValue(token, out string? number)) { result.Add(number); continue; }
-            result.Add(token);
+            // Spaced Roman letters from dictation ("V I I") form one numeral when they are
+            // contiguous single roman characters. Ordinary words are never split or altered.
+            if (IsSingleRomanLetter(parts[i]))
+            {
+                int run = i;
+                var letters = new StringBuilder();
+                while (run < parts.Length && IsSingleRomanLetter(parts[run]) && letters.Length < 12)
+                {
+                    letters.Append(parts[run]);
+                    run++;
+                }
+                if (letters.Length >= 2 && TryRoman(letters.ToString(), out int spacedValue))
+                {
+                    result.Add(spacedValue.ToString(CultureInfo.InvariantCulture));
+                    i = run;
+                    continue;
+                }
+            }
+            // Spoken numbers may span several words ("twenty one", "twenty seventy seven",
+            // "two thousand and seventy seven"). Parse the whole contiguous run.
+            if (NumberWords.ContainsKey(parts[i]))
+            {
+                int run = i;
+                var words = new List<string>();
+                while (run < parts.Length)
+                {
+                    if (NumberWords.ContainsKey(parts[run])) { words.Add(parts[run]); run++; }
+                    else if (parts[run] == "and" && run + 1 < parts.Length && NumberWords.ContainsKey(parts[run + 1])) run++;
+                    else break;
+                }
+                result.Add(ParseNumberRun(words));
+                i = run;
+                continue;
+            }
+            string token = parts[i];
+            if (!NoiseWords.Contains(token))
+            {
+                if (TryRoman(token, out int roman)) result.Add(roman.ToString(CultureInfo.InvariantCulture));
+                else result.Add(token);
+            }
+            i++;
         }
         return string.Join(" ", result);
     }
 
-    private static bool IsEnglishWord(string token) => token is "i" or "v" or "x";
+    private static bool IsSingleRomanLetter(string token) => token.Length == 1 && "ivxlcdm".Contains(token[0]);
+
+    private static string ParseNumberRun(List<string> words)
+    {
+        var values = words.Select(w => NumberWords[w]).ToList();
+        if (values.Any(v => v == 100 || v == 1000))
+        {
+            long total = 0, current = 0;
+            foreach (int v in values)
+            {
+                if (v == 100) current = (current == 0 ? 1 : current) * 100;
+                else if (v == 1000) { total += (current == 0 ? 1 : current) * 1000; current = 0; }
+                else current += v;
+            }
+            return (total + current).ToString(CultureInfo.InvariantCulture);
+        }
+        // Year/title readings: "twenty seventy seven" -> 2077, "nineteen eighty four" -> 1984.
+        var groups = new List<long>();
+        for (int i = 0; i < values.Count;)
+        {
+            int v = values[i];
+            if (v >= 20 && v <= 90 && v % 10 == 0 && i + 1 < values.Count && values[i + 1] is >= 1 and <= 9)
+            {
+                groups.Add(v + values[i + 1]);
+                i += 2;
+            }
+            else { groups.Add(v); i++; }
+        }
+        return groups.Count == 1
+            ? groups[0].ToString(CultureInfo.InvariantCulture)
+            : string.Concat(groups.Select(g => g.ToString(CultureInfo.InvariantCulture)));
+    }
+
+    private static bool TryRoman(string token, out int value)
+    {
+        value = 0;
+        if (string.IsNullOrEmpty(token) || token.Length > 15 || EnglishRomanWords.Contains(token)) return false;
+        string upper = token.ToUpperInvariant();
+        if (!RomanPattern.IsMatch(upper)) return false;
+        int total = 0;
+        for (int i = 0; i < upper.Length; i++)
+        {
+            int current = RomanValue(upper[i]);
+            int next = i + 1 < upper.Length ? RomanValue(upper[i + 1]) : 0;
+            total += current < next ? -current : current;
+        }
+        if (total < 1 || total > 3999 || RomanText(total) != upper) return false;
+        // Multi-character numerals always normalize. Single letters only for I, V and X so
+        // ordinary single letters such as "L" or "D" in a title are not turned into numbers.
+        if (token.Length == 1 && !"ivx".Contains(token[0])) return false;
+        value = total;
+        return true;
+    }
+
+    private static int RomanValue(char c) => c switch
+    {
+        'I' => 1, 'V' => 5, 'X' => 10, 'L' => 50, 'C' => 100, 'D' => 500, 'M' => 1000, _ => 0
+    };
+
+    private static string RomanText(int value)
+    {
+        if (value < 1 || value > 3999) return "";
+        var sb = new StringBuilder();
+        foreach (var (number, text) in new[] { (1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "XC"), (50, "L"), (40, "XL"), (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I") })
+        {
+            while (value >= number) { sb.Append(text); value -= number; }
+        }
+        return sb.ToString();
+    }
 
     public static string[] Aliases(LibraryGame game)
     {
@@ -382,7 +498,7 @@ internal static class GameMatcher
     public static bool IsConversationEnd(string text)
     {
         string t = Normalize(text);
-        if (t is "goodbye" or "bye" or "thats all" or "that s all" or "thats it" or "that s it" or "we re done" or "were done" or "i m done" or "im done" or "stop listening" or "end conversation" or "nothing else") return true;
+        if (t is "goodbye" or "bye" or "thats all" or "that s all" or "thats it" or "that s it" or "we re done" or "were done" or "i m done" or "1 m done" or "im done" or "stop listening" or "end conversation" or "nothing else") return true;
         return t.StartsWith("that s all", StringComparison.Ordinal) || t.StartsWith("thats all", StringComparison.Ordinal)
             || t.StartsWith("that s it", StringComparison.Ordinal) || t.StartsWith("thats it", StringComparison.Ordinal)
             || t.StartsWith("goodbye", StringComparison.Ordinal);

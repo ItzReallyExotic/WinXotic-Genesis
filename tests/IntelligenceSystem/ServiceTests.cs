@@ -77,6 +77,10 @@ internal static class ServiceTests
             Check("greeting", r.Text.Contains("Axiom Intelligence", StringComparison.OrdinalIgnoreCase), $"msg={r.Text}");
             r = Ask("Where do I change my TDP?").GetAwaiter().GetResult();
             Check("navigate-tdp", host.Navigated == "performance" && r.Verified, $"nav={host.Navigated}");
+            r = Ask("Report my battery percentage and current TDP.").GetAwaiter().GetResult();
+            Check("telemetry-report", r.Verified && r.Text.Contains("battery 84%", StringComparison.OrdinalIgnoreCase) && r.Text.Contains("CPU 18W", StringComparison.OrdinalIgnoreCase), $"msg={r.Text}");
+            r = Ask("Set refresh rate to 60 Hz.").GetAwaiter().GetResult();
+            Check("refresh-rate", host.Refresh == 60 && r.Verified, $"refresh={host.Refresh} msg={r.Text}");
 
             r = Ask("Remember that I prefer 60 FPS over maximum graphics.").GetAwaiter().GetResult();
             Check("memory-remember", svc.Memory.All().Any(m => m.Text.Contains("60 FPS", StringComparison.OrdinalIgnoreCase)) && r.Verified, $"count={svc.Memory.Count}");

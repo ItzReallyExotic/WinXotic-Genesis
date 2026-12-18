@@ -26,6 +26,7 @@ public sealed partial class IntelligenceService
     private float[]? pendingUtterance;
     private volatile bool microphoneSessionActive;
     private volatile bool conversationActive;
+    private volatile bool backgroundHostSuppressed;
     private volatile bool bargeInCalibrating;
     private string? pendingGameConfirmation;
     private string? lastSpokenText;
@@ -36,6 +37,8 @@ public sealed partial class IntelligenceService
     public bool IsConversationActive => microphoneSessionActive;
     public bool IsAwaitingWakeWord => microphoneSessionActive && !conversationActive;
     public bool MicrophoneEnabled => IntelligenceSettings.MicrophoneEnabled;
+    public bool BackgroundHostSuppressed => backgroundHostSuppressed;
+    public bool BackgroundHostActive => IntelligenceSettings.BackgroundHost && !backgroundHostSuppressed && IntelligenceSettings.Enabled && IntelligenceSettings.VoiceCommands && IntelligenceSettings.MicrophoneEnabled;
     public string? LastTranscript { get; private set; }
     public string? LastInterpretedText { get; private set; }
     public long LastTranscriptionMs { get; private set; }
@@ -56,7 +59,7 @@ public sealed partial class IntelligenceService
     public void AttachPanel()
     {
         Interlocked.Increment(ref attachedPanels);
-        if (IntelligenceSettings.Enabled && IntelligenceSettings.VoiceCommands && IntelligenceSettings.MicrophoneEnabled)
+        if (!backgroundHostSuppressed && IntelligenceSettings.Enabled && IntelligenceSettings.VoiceCommands && IntelligenceSettings.MicrophoneEnabled)
             StartConversation();
         ConversationChanged?.Invoke();
     }
@@ -65,12 +68,14 @@ public sealed partial class IntelligenceService
     {
         int count = Interlocked.Decrement(ref attachedPanels);
         if (count > 0) return;
-        // Brief grace period lets fullscreen interface switches move the same session without
-        // restarting the microphone. Closing the Axiom window calls StopConversation directly.
+        // The system-wide background host keeps the single microphone pipeline alive when all
+        // WinXotic interfaces close. Without the background host, stop after a short grace period.
+        if (BackgroundHostActive) return;
         int generation = Interlocked.Increment(ref stopGeneration);
         _ = Task.Delay(450).ContinueWith(_ =>
         {
             if (Volatile.Read(ref stopGeneration) != generation || Volatile.Read(ref attachedPanels) > 0) return;
+            if (BackgroundHostActive) return;
             StopConversation("Panel closed");
         });
     }
@@ -89,6 +94,11 @@ public sealed partial class IntelligenceService
     public void StartConversation()
     {
         Initialize();
+        if (backgroundHostSuppressed)
+        {
+            SetConversation(ConversationState.Disabled, "Axiom exited");
+            return;
+        }
         if (!IntelligenceSettings.Enabled || !IntelligenceSettings.VoiceCommands)
         {
             SetConversation(ConversationState.Disabled, "Voice commands are off");
@@ -184,14 +194,8 @@ public sealed partial class IntelligenceService
         Speech.Stop();
         CancelCurrent();
         SetConversation(ConversationState.Disabled, status ?? "Microphone off");
-        if (Microphone.IsCapturing)
-        {
-            // Audio driver shutdown never blocks the UI thread.
-            _ = Task.Run(() =>
-            {
-                try { Microphone.Stop(false); } catch { }
-            });
-        }
+        // Stop capture immediately so muting or exiting never leaves the microphone open.
+        try { Microphone.Stop(false); } catch { }
         IntelligenceState.Shared.ResetAudio();
     }
 
@@ -462,7 +466,68 @@ public sealed partial class IntelligenceService
             SetConversation(ConversationState.Thinking, "Executing");
     }
 
-    // Stops microphone capture and workers when WinXotic or the Axiom window closes.
+    // Starts the user-session background assistant once at application startup. It reuses the
+    // existing single service, microphone capture and Whisper pipeline; no second runtime is created.
+    public void StartBackgroundHost()
+    {
+        Initialize();
+        if (!BackgroundHostActive)
+        {
+            if (!IntelligenceSettings.Enabled) SetConversation(ConversationState.Disabled, "Axiom disabled");
+            else if (!IntelligenceSettings.MicrophoneEnabled) SetConversation(ConversationState.Disabled, "Microphone muted");
+            else if (!IntelligenceSettings.VoiceCommands) SetConversation(ConversationState.Disabled, "Voice commands off");
+            return;
+        }
+        StartConversation();
+    }
+
+    // Called when a WinXotic Axiom interface opens after an explicit Exit Axiom.
+    public void ResumeBackgroundHost()
+    {
+        backgroundHostSuppressed = false;
+        if (BackgroundHostActive) StartConversation();
+        ConversationChanged?.Invoke();
+    }
+
+    // Explicit Exit Axiom: terminate listening, release microphone and unload the local model.
+    public void ExitBackgroundHost()
+    {
+        backgroundHostSuppressed = true;
+        Interlocked.Increment(ref stopGeneration);
+        StopConversation("Axiom exited");
+        try { Speech.Stop(); } catch { }
+        try { Speech.Recognizer.Unload(); } catch { }
+        try { Llm.Unload(); } catch { }
+        IntelligenceState.Shared.ResetAudio();
+        IntelligenceState.Shared.SetState(IntelligenceVisualState.Disabled, "Axiom exited");
+        ConversationChanged?.Invoke();
+        Changed?.Invoke();
+    }
+
+    public void ApplyBackgroundSetting()
+    {
+        if (BackgroundHostSuppressed) return;
+        if (BackgroundHostActive) StartConversation();
+        else if (Volatile.Read(ref attachedPanels) <= 0) StopConversation(IntelligenceSettings.MicrophoneEnabled ? "Background host off" : "Microphone muted");
+    }
+
+    public void RestartConversation()
+    {
+        if (backgroundHostSuppressed) return;
+        StopConversation(IntelligenceSettings.MicrophoneEnabled ? "Microphone off" : "Microphone muted");
+        if (BackgroundHostActive || Volatile.Read(ref attachedPanels) > 0 && IntelligenceSettings.Enabled && IntelligenceSettings.VoiceCommands && IntelligenceSettings.MicrophoneEnabled)
+            StartConversation();
+        ConversationChanged?.Invoke();
+    }
+
+    // Closing an interface must not stop the system-wide host when it is enabled.
+    public void OnInterfaceClosed()
+    {
+        if (BackgroundHostActive) return;
+        ShutdownConversation();
+    }
+
+    // Stops microphone capture and workers for an explicit app/window shutdown path.
     public void ShutdownConversation()
     {
         StopConversation("Closed");

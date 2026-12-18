@@ -329,6 +329,7 @@ namespace GHelper
             Logger.WriteLine($"Startup timing: interfaces ready in {startupClock.ElapsedMilliseconds} ms");
             WinXoticHealth.Report("Application lifecycle", "Healthy", "Startup initialization completed");
             Application.ApplicationExit += OnExit;
+            settingsForm.StartBackgroundAxiom();
             Library.MediaDependencies.StartMaintenance();
             if (action == "console")
             {
@@ -625,6 +626,7 @@ namespace GHelper
         static void OnExit(object sender, EventArgs e)
         {
             WinXoticHealth.Report("Application lifecycle", "Healthy", "Shutdown started");
+            try { GHelper.Intelligence.IntelligenceService.Shared.ExitBackgroundHost(); } catch { }
             AppConfig.Flush();
             if (trayIcon is not null)
             {
