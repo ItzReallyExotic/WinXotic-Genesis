@@ -12,10 +12,11 @@
 
 - New files: `app/Intelligence/AxiomMemory.cs`, `AxiomRoutines.cs`, `ModelProvisioner.cs`, `IntelligenceService.Axiom.cs`.
 - Memory and routines are DPAPI-encrypted under `%LOCALAPPDATA%WinXoticIntelligence`. Model acquisition uses `%LOCALAPPDATA%WinXoticIntelligenceModels`.
-- Slim installer: `dist/release-slim/WinXotic-Genesis-Setup-v2.0.0.exe` (105,833,645 bytes, SHA-256 `5e277fe919b946c44554b396950b7f06df0b036bb19ed3f380bcc63a5a611787`). Build with `dotnet publish app/GHelper.csproj -c Release -r win-x64 --self-contained true -p:Platform=x64 -p:IncludeAxiomModel=false --output dist/publish-slim`, then ISCC without `/DRequireModel`.
+- Slim installer: `dist/release-slim/WinXotic-Genesis-Setup-v2.0.0.exe`. Build with `dotnet publish app/GHelper.csproj -c Release -r win-x64 --self-contained true -p:Platform=x64 -p:IncludeAxiomModel=false --output dist/publish-slim`, then ISCC without `/DRequireModel`. The earlier "Atomic Core asset is missing from the installer payload" runtime error came from single backslashes in the Inno Setup path strings; `VerifyIntelligencePayload` now uses doubled backslashes, runs at `ssPostInstall`, and checks the SVG, notices, LLamaSharp and Vulkan runtime.
+- Axiom open failures are isolated in `Settings.Intelligence.cs`, `GenesisFullscreenView.Panels.cs` and `AtomicCoreHost.cs`: exceptions are logged and reported as degraded, the HUD stays visible, and a clickable text fallback replaces the Atomic Core if WPF cannot create it.
 - Installed v2.0.0 at `%LOCALAPPDATA%ProgramsWinXotic Genesis`; model copied to `%LOCALAPPDATA%WinXoticIntelligenceModels`.
 - GitHub: source pushed to `public-main`; draft prerelease `v2.0.0` (id 487183135) has the installer and checksum. It is not published.
-- Open blockers: startup task `GHelper_<SID>` still points to the old development build and needs an elevated replacement; clean Windows install, real microphone speech, Cyberpunk/PresentMon, game adapters, touch/controller regression and audio/video evidence are not validated. Release not published.
+- Startup task `GHelper_<SID>` was replaced with the installed `WinXoticGenesis.exe` path and launched through Task Scheduler; the charge-limit task was also scheduled. Open blockers: clean Windows install, real microphone speech, Cyberpunk/PresentMon, game adapters, touch/controller regression and audio/video evidence are not validated. Release not published.
 
 ## WinXotic Intelligence (v1.1.0)
 

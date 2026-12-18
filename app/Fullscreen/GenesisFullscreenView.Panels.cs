@@ -147,17 +147,25 @@ internal partial class GenesisFullscreenView
     {
         if (closed || Stage == null) return;
         if (intelligenceOverlay != null) { intelligenceOverlay.Visibility = W.Visibility.Visible; return; }
-        var panel = new GHelper.Intelligence.IntelligencePanel(false);
-        var overlay = new WC.Border { Width = 1672, Height = 941, Background = ColorOf("#F7080D19"), Child = panel };
-        WC.Canvas.SetLeft(overlay, 0); WC.Canvas.SetTop(overlay, 0);
-        Stage.Children.Add(overlay); WC.Panel.SetZIndex(overlay, 130);
-        intelligenceOverlay = overlay;
-        panel.CloseRequested += () =>
+        try
         {
-            if (intelligenceOverlay == overlay) { Stage.Children.Remove(overlay); intelligenceOverlay = null; }
-            _ = Dispatcher.InvokeAsync(() => { if (!closed) FocusFirst(); }, WTh.DispatcherPriority.Input);
-        };
-        _ = Dispatcher.InvokeAsync(() => panel.Focus(), WTh.DispatcherPriority.Input);
+            var panel = new GHelper.Intelligence.IntelligencePanel(false);
+            var overlay = new WC.Border { Width = 1672, Height = 941, Background = ColorOf("#F7080D19"), Child = panel };
+            WC.Canvas.SetLeft(overlay, 0); WC.Canvas.SetTop(overlay, 0);
+            Stage.Children.Add(overlay); WC.Panel.SetZIndex(overlay, 130);
+            intelligenceOverlay = overlay;
+            panel.CloseRequested += () =>
+            {
+                if (intelligenceOverlay == overlay) { Stage.Children.Remove(overlay); intelligenceOverlay = null; }
+                _ = Dispatcher.InvokeAsync(() => { if (!closed) FocusFirst(); }, WTh.DispatcherPriority.Input);
+            };
+            _ = Dispatcher.InvokeAsync(() => panel.Focus(), WTh.DispatcherPriority.Input);
+        }
+        catch (Exception ex)
+        {
+            Logger.Capture("Axiom Intelligence overlay failed", ex);
+            ShowInfoPanel("Axiom Intelligence", "Axiom Intelligence could not open. WinXotic controls are still available. Details were written to diagnostics.");
+        }
     }
 
     internal void OpenTrailerActionsFromHost() => OpenTrailerActionsPanel();

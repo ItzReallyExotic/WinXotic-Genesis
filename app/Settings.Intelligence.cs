@@ -19,27 +19,50 @@ public partial class SettingsForm : IIntelligenceHost
 
     internal void OpenIntelligence()
     {
-        AttachIntelligence();
-        if (fullscreenLibrary is { IsDisposed: false } library)
+        try
         {
-            IntelligenceWindow.CloseCurrent();
-            library.OpenIntelligence();
-            return;
+            AttachIntelligence();
+            if (fullscreenLibrary is { IsDisposed: false } library)
+            {
+                IntelligenceWindow.CloseCurrent();
+                library.OpenIntelligence();
+                return;
+            }
+            if (consoleHome is { IsDisposed: false } home)
+            {
+                IntelligenceWindow.CloseCurrent();
+                IntelligenceWindow.ShowFor(home, compact: false);
+                return;
+            }
+            IntelligenceWindow.ShowFor(this, compact: true);
         }
-        if (consoleHome is { IsDisposed: false } home)
+        catch (Exception ex)
         {
-            IntelligenceWindow.CloseCurrent();
-            IntelligenceWindow.ShowFor(home, compact: false);
-            return;
+            Logger.Capture("Axiom Intelligence open failed", ex);
+            WinXoticHealth.Report("Axiom Intelligence", "Degraded", WinXoticHealth.Cause(ex));
+            try { IntelligenceWindow.CloseCurrent(); } catch { }
+            try
+            {
+                if (!IsDisposed && !Disposing)
+                    ShowMessage("Axiom Intelligence could not open. WinXotic controls are still available. Details were written to diagnostics.", "Axiom Intelligence");
+            }
+            catch { }
         }
-        IntelligenceWindow.ShowFor(this, compact: true);
     }
 
     private void AttachIntelligence()
     {
         if (intelligenceAttached) return;
-        intelligenceAttached = true;
-        IntelligenceService.Shared.AttachHost(this);
+        try
+        {
+            IntelligenceService.Shared.AttachHost(this);
+            intelligenceAttached = true;
+        }
+        catch (Exception ex)
+        {
+            Logger.Capture("Axiom Intelligence initialization failed", ex);
+            WinXoticHealth.Report("Axiom Intelligence", "Degraded", WinXoticHealth.Cause(ex));
+        }
     }
 
     public string TelemetrySummary()

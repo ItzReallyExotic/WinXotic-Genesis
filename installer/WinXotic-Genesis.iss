@@ -137,11 +137,15 @@ end;
 
 procedure VerifyIntelligencePayload;
 var
-  Model, Svg, Notices: String;
+  Model, Svg, Notices, Llama, Vulkan: String;
 begin
-  Model := ExpandConstant('{app}\Intelligence\Assets\Qwen3-4B-Instruct-2507-Q4_K_M.gguf');
-  Svg := ExpandConstant('{app}\Intelligence\Assets\atomic-core.svg');
-  Notices := ExpandConstant('{app}\Intelligence\Assets\THIRD_PARTY_NOTICES.md');
+  // Inno Setup Pascal strings use backslash escapes; doubled backslashes are required here.
+  // This check runs at ssPostInstall, after [Files] has copied the payload into {app}.
+  Model := ExpandConstant('{app}\\Intelligence\\Assets\\Qwen3-4B-Instruct-2507-Q4_K_M.gguf');
+  Svg := ExpandConstant('{app}\\Intelligence\\Assets\\atomic-core.svg');
+  Notices := ExpandConstant('{app}\\Intelligence\\Assets\\THIRD_PARTY_NOTICES.md');
+  Llama := ExpandConstant('{app}\\LLamaSharp.dll');
+  Vulkan := ExpandConstant('{app}\\runtimes\\win-x64\\native\\vulkan\\llama.dll');
 #ifdef RequireModel
   if not FileExists(Model) then
     RaiseException('Axiom Intelligence model is missing from the installer payload.');
@@ -150,6 +154,10 @@ begin
     RaiseException('Atomic Core asset is missing from the installer payload.');
   if not FileExists(Notices) then
     RaiseException('Third-party notices are missing from the installer payload.');
+  if not FileExists(Llama) then
+    RaiseException('Axiom Intelligence runtime is missing from the installer payload.');
+  if not FileExists(Vulkan) then
+    RaiseException('Axiom Intelligence Vulkan runtime is missing from the installer payload.');
 end;
 
 procedure RunHelper(const Parameters: String);
