@@ -16,7 +16,9 @@ public static class IntelligenceSettings
     public static int AnimationIntensityPercent { get => Math.Clamp(AppConfig.Get("intelligence_animation_intensity", 100), 20, 150); set => AppConfig.Set("intelligence_animation_intensity", Math.Clamp(value, 20, 150)); }
     public static int SpeechVolume { get => Math.Clamp(AppConfig.Get("intelligence_speech_volume", 100), 0, 100); set => AppConfig.Set("intelligence_speech_volume", Math.Clamp(value, 0, 100)); }
     public static int SpeechRate { get => Math.Clamp(AppConfig.Get("intelligence_speech_rate", 0), -5, 5); set => AppConfig.Set("intelligence_speech_rate", Math.Clamp(value, -5, 5)); }
-    public static string VoiceName { get => AppConfig.GetString("intelligence_voice_name", ""); set => AppConfig.Set("intelligence_voice_name", value ?? ""); }
+    public static string VoiceName { get => AppConfig.GetString("intelligence_voice_name", NeuralVoiceCatalog.DefaultId); set => AppConfig.Set("intelligence_voice_name", value ?? NeuralVoiceCatalog.DefaultId); }
+    public static bool UseNeuralVoice { get => AppConfig.IsNotFalse("intelligence_use_neural_voice"); set => AppConfig.Set("intelligence_use_neural_voice", value ? 1 : 0); }
+    public static string Personality { get => AppConfig.GetString("intelligence_personality", AxiomPersonalities.DefaultId); set => AppConfig.Set("intelligence_personality", value ?? AxiomPersonalities.DefaultId); }
     public static int MicrophoneDevice { get => AppConfig.Get("intelligence_microphone_device", -1); set => AppConfig.Set("intelligence_microphone_device", value); }
     public static int OutputDevice { get => AppConfig.Get("intelligence_output_device", -1); set => AppConfig.Set("intelligence_output_device", value); }
     public static int AutoUnloadSeconds { get => Math.Clamp(AppConfig.Get("intelligence_auto_unload_seconds", 180), 30, 3600); set => AppConfig.Set("intelligence_auto_unload_seconds", Math.Clamp(value, 30, 3600)); }

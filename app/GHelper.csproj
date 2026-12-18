@@ -51,6 +51,7 @@
     <Content Include="Intelligence/Assets/atomic-core.svg" CopyToOutputDirectory="PreserveNewest" Link="Intelligence/Assets/atomic-core.svg" />
     <Content Include="Intelligence/Assets/Qwen3-4B-Instruct-2507-Q4_K_M.gguf" CopyToOutputDirectory="PreserveNewest" Link="Intelligence/Assets/Qwen3-4B-Instruct-2507-Q4_K_M.gguf" Condition="'$(IncludeAxiomModel)' != 'false'" />
     <Content Include="Intelligence/Assets/THIRD_PARTY_NOTICES.md" CopyToOutputDirectory="PreserveNewest" Link="Intelligence/Assets/THIRD_PARTY_NOTICES.md" />
+    <Content Include="$(PkgKokoroSharp)\content\voices\**\*" Link="voices\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
@@ -60,6 +61,8 @@
 
   <ItemGroup>
     <PackageReference Include="FftSharp" Version="2.2.0" />
+    <PackageReference Include="KokoroSharp.CPU" Version="0.8.5" />
+    <PackageReference Include="KokoroSharp" Version="0.8.5" GeneratePathProperty="true" />
     <PackageReference Include="LLamaSharp" Version="0.30.0" />
     <PackageReference Include="LLamaSharp.Backend.Cpu" Version="0.30.0" />
     <PackageReference Include="LLamaSharp.Backend.Vulkan" Version="0.30.0" />

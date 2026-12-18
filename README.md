@@ -27,10 +27,18 @@ The installer and binaries are **unsigned**. Windows SmartScreen can show a warn
 ### First launch
 
 1. Run the installer and select an install folder (default `%LOCALAPPDATA%\Programs\WinXotic Genesis`).
-2. Keep **Start WinXotic Genesis when I sign in** enabled. It registers one per-user scheduled task so controller hotkeys and gamepad-to-mouse work at sign-in without a terminal window.
+2. Keep **Start WinXotic Genesis when I sign in (enables controller-to-mouse control before the HUD opens)** enabled — it is selected by default. Silent/automated installs can pass `/ENABLEMOUSECONTROL=1`; WinXotic records `startup_mouse_control=1` in `%APPDATA%\GHelper\config.json`. If you explicitly disable it, later upgrades keep it disabled.
 3. Optional: enable the desktop shortcut and the Exotic PlayStation component.
 4. Finish the wizard and leave **Launch WinXotic Genesis** selected.
 5. If a previous WinXotic installation exists, the installer backs up `config.json` to `%APPDATA%\GHelper\config.pre-genesis-<timestamp>.json`, installs Genesis in its own folder, and removes the previous WinXotic program installation without touching user settings or media data.
+
+## Axiom Intelligence, neural voice and startup mouse control
+
+- **Local neural voice:** Axiom uses KokoroSharp/Kokoro-82M (Apache-2.0, ONNX Runtime CPU) for offline speech. The default voice is **Michael** (`am_michael`). The curated catalog includes Michael, Fenrir, Onyx, Puck, Heart, Bella, Nova, George and Emma. Voice files are bundled in the installer; the 157 MB `kokoro-fp16.onnx` model downloads on first use to `%LOCALAPPDATA%\WinXotic\Intelligence\Voices` and is cached. Windows SAPI remains a fallback when the neural engine is unavailable.
+- **Voice and personality:** Axiom settings provide one-click voice preview, voice/ personality selection, speech speed, volume and animation intensity. Personality presets are High Energy (default), Technical, Casual, Professional, Calm and Custom. Voice and personality persist independently in `config.json` and apply without restarting WinXotic.
+- **Speech preparation:** Markdown, code fences, URLs and emoji are removed from spoken text; common WinXotic terms and units are expanded for clearer pronunciation.
+- **Axiom lifecycle:** Axiom follows its originating hub. Closing the Side Hub or WinXotic Fullscreen closes Axiom and stops speech/microphone capture; Genesis Fullscreen's Axiom view closes with its host. Closing Axiom never closes WinXotic.
+- **Startup input priority:** The `startup` argument initializes controller input before the full interface, AI model or voice engine loads. The installer's startup task is enabled by default and is persisted with `startup_mouse_control` in `config.json`.
 
 ## What is included
 

@@ -712,6 +712,10 @@ namespace GHelper
                 RefreshAmdGraphicsButtons();
                 Task.Run((Action)RefreshPeripheralsBattery);
             }
+            else
+            {
+                try { GHelper.Intelligence.IntelligenceWindow.CloseCurrent(); } catch { }
+            }
         }
 
         private void RefreshPeripheralsBattery()
@@ -1110,9 +1114,15 @@ namespace GHelper
             CheckBox chk = (CheckBox)sender;
 
             if (chk.Checked)
+            {
                 Startup.Schedule();
+                AppConfig.Set("startup_mouse_control", 1);
+            }
             else
+            {
                 Startup.UnSchedule();
+                AppConfig.Set("startup_mouse_control", 0);
+            }
         }
 
         private void ButtonMatrix_Click(object? sender, EventArgs e)

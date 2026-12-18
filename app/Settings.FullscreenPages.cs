@@ -150,6 +150,7 @@ public partial class SettingsForm
                         if (value == Startup.IsScheduled()) return;
                         if (value) Startup.Schedule();
                         else Startup.UnSchedule();
+                        AppConfig.Set("startup_mouse_control", value ? 1 : 0);
                         status = value ? "WinXotic will run at Windows startup." : "WinXotic removed from Windows startup.";
                     }
                     catch (Exception ex) { status = "Startup change failed: " + ex.Message; }

@@ -104,7 +104,7 @@ public sealed class MicrophoneCapture : IDisposable
     public void Dispose() => Stop(false);
 }
 
-// Offline speech synthesis through Windows SAPI, with real PCM playback analysis.
+// Offline speech synthesis. Kokoro neural voices are primary; Windows SAPI is the fallback.
 public sealed class SpeechService : IDisposable
 {
     private readonly object gate = new();
@@ -122,13 +122,16 @@ public sealed class SpeechService : IDisposable
     public event Action? SpeakingStarted;
     public event Action? SpeakingEnded;
 
+    public static IReadOnlyList<VoiceDescriptor> VoiceCatalog => NeuralVoiceCatalog.Voices;
+    public static string EngineStatus => IntelligenceSettings.UseNeuralVoice ? NeuralVoiceService.Status : "Windows SAPI fallback";
+
     public static string[] Voices()
     {
         try { using var synth = new SpeechSynthesizer(); return synth.GetInstalledVoices().Where(v => v.Enabled).Select(v => v.VoiceInfo.Name).ToArray(); }
         catch { return []; }
     }
 
-    public SpeechPlaybackResult Speak(string text, CancellationToken token = default)
+    public SpeechPlaybackResult Speak(string text, CancellationToken token = default, string? voiceOverride = null)
     {
         if (string.IsNullOrWhiteSpace(text)) return new SpeechPlaybackResult(false, 0, 0, "No text to speak.");
         Stop();
@@ -136,7 +139,7 @@ public sealed class SpeechService : IDisposable
         lock (gate) speakCts = cts;
         try
         {
-            byte[] wav = Synthesize(text);
+            byte[] wav = Synthesize(text, voiceOverride, cts.Token);
             if (wav.Length < 44) return new SpeechPlaybackResult(false, 0, 0, "Speech synthesis returned no audio.");
             using var ms = new MemoryStream(wav);
             using var reader = new WaveFileReader(ms);
@@ -149,7 +152,7 @@ public sealed class SpeechService : IDisposable
             double duration = all.Count / (double)(reader.WaveFormat.SampleRate * reader.WaveFormat.Channels);
             var analyzer = new AudioReactiveAnalyzer();
             reader.Position = 0;
-            var waveOut = new WaveOutEvent { DeviceNumber = IntelligenceSettings.OutputDevice, DesiredLatency = 80 };
+            var waveOut = new WaveOutEvent { DeviceNumber = IntelligenceSettings.OutputDevice, DesiredLatency = 80, Volume = Math.Clamp(IntelligenceSettings.SpeechVolume / 100f, 0f, 1f) };
             lock (gate) output = waveOut;
             waveOut.Init(reader);
             IntelligenceState.Shared.SetState(IntelligenceVisualState.Speaking, "Speaking");
@@ -188,6 +191,7 @@ public sealed class SpeechService : IDisposable
         }
         catch (Exception ex)
         {
+            Logger.WriteLine("Speech playback failed: " + ex.Message);
             IntelligenceState.Shared.ResetAudio();
             IntelligenceState.Shared.SetState(IntelligenceVisualState.Idle, "Speech unavailable");
             SpeakingEnded?.Invoke();
@@ -200,12 +204,15 @@ public sealed class SpeechService : IDisposable
         }
     }
 
-    public Task<SpeechPlaybackResult> SpeakAsync(string text, CancellationToken token = default)
+    public Task<SpeechPlaybackResult> SpeakAsync(string text, CancellationToken token = default, string? voiceOverride = null)
     {
-        var task = Task.Run(() => Speak(text, token), token);
+        var task = Task.Run(() => Speak(text, token, voiceOverride), token);
         lock (gate) activePlayback = task;
         return task;
     }
+
+    public Task<SpeechPlaybackResult> PreviewVoiceAsync(string voiceId, string sample, CancellationToken token = default) =>
+        SpeakAsync(sample, token, voiceId);
 
     public void Stop()
     {
@@ -221,10 +228,31 @@ public sealed class SpeechService : IDisposable
         }
     }
 
-    private static byte[] Synthesize(string text)
+    private static byte[] Synthesize(string text, string? voiceOverride, CancellationToken token)
+    {
+        if (IntelligenceSettings.UseNeuralVoice)
+        {
+            try
+            {
+                string voiceId = voiceOverride ?? IntelligenceSettings.VoiceName;
+                if (!NeuralVoiceCatalog.Contains(voiceId)) voiceId = NeuralVoiceCatalog.DefaultId;
+                float speed = 1.0f + IntelligenceSettings.SpeechRate * 0.06f;
+                return NeuralVoiceService.Synthesize(text, voiceId, speed, token);
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                Logger.WriteLine("Neural voice failed, using SAPI fallback: " + ex.Message);
+                NeuralVoiceService.SetError(ex.Message);
+            }
+        }
+        return SynthesizeSapi(text, voiceOverride);
+    }
+
+    private static byte[] SynthesizeSapi(string text, string? voiceOverride)
     {
         using var synth = new SpeechSynthesizer();
-        string wanted = IntelligenceSettings.VoiceName;
+        string wanted = voiceOverride ?? IntelligenceSettings.VoiceName;
         if (!string.IsNullOrWhiteSpace(wanted))
         {
             try { synth.SelectVoice(wanted); } catch { }
@@ -254,5 +282,9 @@ public sealed class SpeechService : IDisposable
         catch (Exception ex) { return new RecognitionResult(false, "", 0, ex.Message); }
     }
 
-    public void Dispose() => Stop();
+    public void Dispose()
+    {
+        Stop();
+        NeuralVoiceService.Unload();
+    }
 }

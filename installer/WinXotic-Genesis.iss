@@ -43,7 +43,7 @@ SignedUninstallerDir={#SignedUninstallerOutput}
 
 [Tasks]
 Name: desktopicon; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"
-Name: startup; Description: "Start WinXotic Genesis when I sign in (required for controller-to-mouse switching before the HUD opens)"; GroupDescription: "Startup:"; Flags: checkedonce
+Name: startup; Description: "Start WinXotic Genesis when I sign in (enables controller-to-mouse control before the HUD opens)"; GroupDescription: "Startup:"
 Name: playstation; Description: "Set up Exotic PlayStation (official Chiaki-ng download, about 119 MB if needed)"; GroupDescription: "Optional streaming components:"
 
 [Files]
@@ -56,8 +56,6 @@ Name: "{autodesktop}\{#ProductName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "
 
 [Run]
 Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Description: "Launch {#ProductName}"; Flags: nowait postinstall skipifsilent
-Filename: "{app}\{#AppExe}"; Parameters: "schedule-startup"; Flags: runhidden waituntilterminated; Tasks: startup
-Filename: "{app}\{#AppExe}"; Parameters: "remove-startup"; Flags: runhidden waituntilterminated; Tasks: not startup
 
 [UninstallRun]
 Filename: "{app}\{#AppExe}"; Parameters: "remove-startup"; Flags: runhidden waituntilterminated; RunOnceId: "WinXoticGenesisRemoveStartup"
@@ -135,9 +133,35 @@ begin
     Log('WinXotic Genesis: settings backup created at ' + Target);
 end;
 
+function StartupDisabledInConfig: Boolean;
+var
+  ConfigPath: String;
+  Lines: TArrayOfString;
+  I: Integer;
+begin
+  Result := False;
+  ConfigPath := ExpandConstant('{userappdata}\GHelper\config.json');
+  if not FileExists(ConfigPath) then Exit;
+  if LoadStringsFromFile(ConfigPath, Lines) then
+    for I := 0 to GetArrayLength(Lines) - 1 do
+      if (Pos('"startup_mouse_control": 0', Lines[I]) > 0) or (Pos('"startup_mouse_control":0', Lines[I]) > 0) then
+        Result := True;
+end;
+
+function MouseControlRequested: Boolean;
+begin
+  Result := WizardIsTaskSelected('startup') or (ExpandConstant('{param:ENABLEMOUSECONTROL|0}') = '1');
+end;
+
+procedure InitializeWizard;
+begin
+  if StartupDisabledInConfig and (WizardForm.TasksList.Items.Count > 0) then
+    WizardForm.TasksList.Checked[0] := False;
+end;
+
 procedure VerifyIntelligencePayload;
 var
-  Model, Svg, Notices, Llama, Vulkan: String;
+  Model, Svg, Notices, Llama, Vulkan, Kokoro, Misaki, Onnx, Voice: String;
 begin
   // Inno Setup Pascal strings use backslash escapes; doubled backslashes are required here.
   // This check runs at ssPostInstall, after [Files] has copied the payload into {app}.
@@ -146,6 +170,10 @@ begin
   Notices := ExpandConstant('{app}\\Intelligence\\Assets\\THIRD_PARTY_NOTICES.md');
   Llama := ExpandConstant('{app}\\LLamaSharp.dll');
   Vulkan := ExpandConstant('{app}\\runtimes\\win-x64\\native\\vulkan\\llama.dll');
+  Kokoro := ExpandConstant('{app}\\KokoroSharp.dll');
+  Misaki := ExpandConstant('{app}\\MisakiSharp.dll');
+  Onnx := ExpandConstant('{app}\\onnxruntime.dll');
+  Voice := ExpandConstant('{app}\\voices\\af_heart.npy');
 #ifdef RequireModel
   if not FileExists(Model) then
     RaiseException('Axiom Intelligence model is missing from the installer payload.');
@@ -158,6 +186,14 @@ begin
     RaiseException('Axiom Intelligence runtime is missing from the installer payload.');
   if not FileExists(Vulkan) then
     RaiseException('Axiom Intelligence Vulkan runtime is missing from the installer payload.');
+  if not FileExists(Kokoro) then
+    RaiseException('Axiom neural voice runtime is missing from the installer payload.');
+  if not FileExists(Misaki) then
+    RaiseException('Axiom neural voice phonemizer is missing from the installer payload.');
+  if not FileExists(Onnx) then
+    RaiseException('Axiom ONNX runtime is missing from the installer payload.');
+  if not FileExists(Voice) then
+    RaiseException('Axiom neural voice files are missing from the installer payload.');
 end;
 
 procedure RunHelper(const Parameters: String);
@@ -180,9 +216,9 @@ begin
 
   VerifyIntelligencePayload;
 
-  if WizardIsTaskSelected('startup') then
+  if MouseControlRequested and not StartupDisabledInConfig then
   begin
-    WizardForm.StatusLabel.Caption := 'Registering WinXotic Genesis startup for this account...';
+    WizardForm.StatusLabel.Caption := 'Registering WinXotic Genesis startup and mouse control for this account...';
     RunHelper('schedule-startup');
   end
   else

@@ -85,6 +85,7 @@ internal sealed class GenesisFullscreenForm : Form
             closing = true;
             gamepad.Stop();
             gamepad.Dispose();
+            try { GHelper.Intelligence.IntelligenceService.Shared.Stop(); } catch { }
             view?.Shutdown();
             try { elementHost.Dispose(); } catch { }
             ownedMedia?.Dispose();

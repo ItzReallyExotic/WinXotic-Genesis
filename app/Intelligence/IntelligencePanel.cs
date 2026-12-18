@@ -232,6 +232,7 @@ public sealed class IntelligencePanel : WC.UserControl
         string voice = IntelligenceSettings.VoiceCommands ? "on" : "off";
         string spoken = IntelligenceSettings.SpokenResponses ? "on" : "off";
         modelText.Text = $"Model: {service.Llm.Status} · Voice {voice} · Speech {spoken} · Memory {service.Memory.Count} · Routines {service.Routines.Count}";
+        if (voiceStatusText != null) voiceStatusText.Text = $"Speech engine: {SpeechService.EngineStatus} · Voice: {NeuralVoiceCatalog.Get(IntelligenceSettings.VoiceName).Name} · Personality: {AxiomPersonalities.Get(IntelligenceSettings.Personality).Name}";
         micButton.Content = service.IsListening ? "Stop talking" : "Talk";
         voiceButton.Content = IntelligenceSettings.SpokenResponses ? "Voice on" : "Voice off";
         var plan = service.PendingPlan;
@@ -289,8 +290,11 @@ public sealed class IntelligencePanel : WC.UserControl
     private readonly Dictionary<string, WC.CheckBox> settingChecks = new();
     private readonly Dictionary<string, WC.Slider> settingSliders = new();
     private WC.ComboBox? voiceCombo;
+    private WC.ComboBox? personalityCombo;
     private WC.ComboBox? backendCombo;
     private WC.TextBlock? settingsModelText;
+    private WC.TextBlock? voiceDescription;
+    private WC.TextBlock? voiceStatusText;
 
     private WC.Border BuildSettings()
     {
@@ -306,6 +310,7 @@ public sealed class IntelligencePanel : WC.UserControl
         AddCheck(panel, "download", "Download model when missing", () => IntelligenceSettings.AllowModelDownload, v => IntelligenceSettings.AllowModelDownload = v);
         AddCheck(panel, "voice", "Voice commands (push-to-talk)", () => IntelligenceSettings.VoiceCommands, v => IntelligenceSettings.VoiceCommands = v);
         AddCheck(panel, "spoken", "Spoken responses", () => IntelligenceSettings.SpokenResponses, v => IntelligenceSettings.SpokenResponses = v);
+        AddCheck(panel, "neural", "Use neural voice (Kokoro)", () => IntelligenceSettings.UseNeuralVoice, v => IntelligenceSettings.UseNeuralVoice = v);
         AddCheck(panel, "continuous", "Continuous conversation", () => IntelligenceSettings.ContinuousConversation, v => IntelligenceSettings.ContinuousConversation = v);
         AddCheck(panel, "adaptive", "Adaptive performance", () => IntelligenceSettings.AdaptivePerformance, v => IntelligenceSettings.AdaptivePerformance = v);
         AddCheck(panel, "library", "Intelligent library management", () => IntelligenceSettings.LibraryManagement, v => IntelligenceSettings.LibraryManagement = v);
@@ -316,13 +321,30 @@ public sealed class IntelligencePanel : WC.UserControl
         AddSlider(panel, "intensity", "Animation intensity", 20, 150, 5, () => IntelligenceSettings.AnimationIntensityPercent, v => IntelligenceSettings.AnimationIntensityPercent = v, v => v + "%");
         AddSlider(panel, "volume", "Speech volume", 0, 100, 5, () => IntelligenceSettings.SpeechVolume, v => IntelligenceSettings.SpeechVolume = v, v => v + "%");
         AddSlider(panel, "rate", "Speech speed", -5, 5, 1, () => IntelligenceSettings.SpeechRate, v => IntelligenceSettings.SpeechRate = v, v => (v >= 0 ? "+" : "") + v);
+        var personalityRow = new WC.StackPanel { Orientation = WC.Orientation.Horizontal, Margin = new W.Thickness(0, 6, 0, 6) };
+        personalityRow.Children.Add(Text("Personality", 14, "#EAF6FF"));
+        personalityCombo = new WC.ComboBox { Width = 260, Margin = new W.Thickness(12, 0, 0, 0), Background = Brush("#EAF6FF"), Foreground = Brush("#080D19"), DisplayMemberPath = "Name" };
+        foreach (var preset in AxiomPersonalities.Presets) personalityCombo.Items.Add(preset);
+        personalityCombo.SelectionChanged += (_, _) => { if (!loadingSettings && personalityCombo.SelectedItem is PersonalityPreset preset) IntelligenceSettings.Personality = preset.Id; };
+        personalityRow.Children.Add(personalityCombo);
+        panel.Children.Add(personalityRow);
         var voiceRow = new WC.StackPanel { Orientation = WC.Orientation.Horizontal, Margin = new W.Thickness(0, 6, 0, 6) };
         voiceRow.Children.Add(Text("Voice", 14, "#EAF6FF"));
-        voiceCombo = new WC.ComboBox { Width = 260, Margin = new W.Thickness(12, 0, 0, 0), Background = Brush("#EAF6FF"), Foreground = Brush("#080D19") };
-        foreach (var v in SpeechService.Voices()) voiceCombo.Items.Add(v);
-        voiceCombo.SelectionChanged += (_, _) => { if (!loadingSettings && voiceCombo.SelectedItem is string name) IntelligenceSettings.VoiceName = name; };
+        voiceCombo = new WC.ComboBox { Width = 260, Margin = new W.Thickness(12, 0, 0, 0), Background = Brush("#EAF6FF"), Foreground = Brush("#080D19"), DisplayMemberPath = "Name" };
+        foreach (var v in SpeechService.VoiceCatalog) voiceCombo.Items.Add(v);
+        voiceCombo.SelectionChanged += (_, _) =>
+        {
+            if (loadingSettings || voiceCombo.SelectedItem is not VoiceDescriptor voice) return;
+            IntelligenceSettings.VoiceName = voice.Id;
+            if (voiceDescription != null) voiceDescription.Text = voice.Description + $" ({voice.Gender}, {voice.Accent})";
+        };
         voiceRow.Children.Add(voiceCombo);
+        voiceRow.Children.Add(Btn("Preview", () => _ = PreviewVoiceAsync()));
         panel.Children.Add(voiceRow);
+        voiceDescription = Text("", 12, "#A8BBD2"); voiceDescription.Margin = new W.Thickness(0, 0, 0, 4);
+        panel.Children.Add(voiceDescription);
+        voiceStatusText = Text("", 12, "#A8BBD2"); voiceStatusText.Margin = new W.Thickness(0, 0, 0, 8);
+        panel.Children.Add(voiceStatusText);
         var backendRow = new WC.StackPanel { Orientation = WC.Orientation.Horizontal, Margin = new W.Thickness(0, 6, 0, 6) };
         backendRow.Children.Add(Text("Inference backend", 14, "#EAF6FF"));
         backendCombo = new WC.ComboBox { Width = 260, Margin = new W.Thickness(12, 0, 0, 0), Background = Brush("#EAF6FF"), Foreground = Brush("#080D19") };
@@ -395,7 +417,7 @@ public sealed class IntelligencePanel : WC.UserControl
         try
         {
             SetCheck("enabled", IntelligenceSettings.Enabled); SetCheck("memory", IntelligenceSettings.MemoryEnabled); SetCheck("download", IntelligenceSettings.AllowModelDownload); SetCheck("voice", IntelligenceSettings.VoiceCommands);
-            SetCheck("spoken", IntelligenceSettings.SpokenResponses); SetCheck("continuous", IntelligenceSettings.ContinuousConversation);
+            SetCheck("spoken", IntelligenceSettings.SpokenResponses); SetCheck("neural", IntelligenceSettings.UseNeuralVoice); SetCheck("continuous", IntelligenceSettings.ContinuousConversation);
             SetCheck("adaptive", IntelligenceSettings.AdaptivePerformance); SetCheck("library", IntelligenceSettings.LibraryManagement);
             SetCheck("diagnostics", IntelligenceSettings.AutomaticDiagnostics); SetCheck("suspend", IntelligenceSettings.SuspendDuringGame);
             SetCheck("motion", IntelligenceSettings.ReducedMotion);
@@ -403,8 +425,14 @@ public sealed class IntelligencePanel : WC.UserControl
             SetSlider("rate", IntelligenceSettings.SpeechRate);
             if (voiceCombo != null)
             {
-                string current = IntelligenceSettings.VoiceName;
-                voiceCombo.SelectedItem = string.IsNullOrWhiteSpace(current) ? voiceCombo.Items.Cast<string>().FirstOrDefault() : current;
+                var current = NeuralVoiceCatalog.Get(IntelligenceSettings.VoiceName);
+                voiceCombo.SelectedItem = voiceCombo.Items.Cast<VoiceDescriptor>().FirstOrDefault(v => v.Id == current.Id) ?? voiceCombo.Items.Cast<VoiceDescriptor>().FirstOrDefault();
+                if (voiceDescription != null) voiceDescription.Text = current.Description + $" ({current.Gender}, {current.Accent})";
+            }
+            if (personalityCombo != null)
+            {
+                var current = AxiomPersonalities.Get(IntelligenceSettings.Personality);
+                personalityCombo.SelectedItem = personalityCombo.Items.Cast<PersonalityPreset>().FirstOrDefault(p => p.Id == current.Id) ?? personalityCombo.Items.Cast<PersonalityPreset>().FirstOrDefault();
             }
             if (backendCombo != null)
             {
@@ -412,7 +440,7 @@ public sealed class IntelligencePanel : WC.UserControl
                 backendCombo.SelectedItem = backendCombo.Items.Contains(backend) ? backend : "auto";
             }
             if (settingsModelText != null)
-                settingsModelText.Text = $"Status: {service.Llm.Status}. Backend: {service.Llm.Backend}. Model: {Path.GetFileName(service.Llm.ModelPath)}. Load time: {service.Llm.LoadMs} ms. Loaded only on demand; unloads after {IntelligenceSettings.AutoUnloadSeconds} s idle.";
+                settingsModelText.Text = $"Status: {service.Llm.Status}. Backend: {service.Llm.Backend}. Model: {Path.GetFileName(service.Llm.ModelPath)}. Load time: {service.Llm.LoadMs} ms. Loaded only on demand; unloads after {IntelligenceSettings.AutoUnloadSeconds} s idle. Speech: {SpeechService.EngineStatus}.";
         }
         finally { loadingSettings = false; }
     }
@@ -425,6 +453,16 @@ public sealed class IntelligencePanel : WC.UserControl
         if (settingsModelText != null) settingsModelText.Text = "Loading local model...";
         bool ok = await service.LoadModelAsync();
         if (settingsModelText != null) settingsModelText.Text = ok ? $"Model ready. Load time: {service.Llm.LoadMs} ms." : "Model unavailable: " + (service.Llm.LastError ?? service.Llm.Status);
+        RefreshState();
+    }
+
+    private async Task PreviewVoiceAsync()
+    {
+        if (voiceCombo?.SelectedItem is not VoiceDescriptor voice) return;
+        if (voiceStatusText != null) voiceStatusText.Text = $"Generating preview with {voice.Name}...";
+        var result = await service.Speech.PreviewVoiceAsync(voice.Id, "Hey! I am Axiom. This is how I sound when I help you with WinXotic Genesis.");
+        if (voiceStatusText != null)
+            voiceStatusText.Text = result.Played ? $"Preview played: {voice.Name}." : "Preview failed: " + (result.Error ?? "unknown error");
         RefreshState();
     }
 

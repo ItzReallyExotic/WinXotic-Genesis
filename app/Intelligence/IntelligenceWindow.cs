@@ -10,6 +10,7 @@ internal sealed class IntelligenceWindow : Form
 {
     private readonly IntelligencePanel panel;
     private static IntelligenceWindow? current;
+    private Form? ownerForm;
 
     private IntelligenceWindow(bool compact)
     {
@@ -25,24 +26,34 @@ internal sealed class IntelligenceWindow : Form
         Controls.Add(host);
         panel.CloseRequested += Close;
         KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape) Close(); };
-        FormClosed += (_, _) => { if (ReferenceEquals(current, this)) current = null; };
+        FormClosed += (_, _) =>
+        {
+            UnhookOwner();
+            if (ReferenceEquals(current, this)) current = null;
+            try { IntelligenceService.Shared.Stop(); } catch { }
+        };
     }
 
     internal static void CloseCurrent()
     {
-        if (current is { IsDisposed: false }) current.Close();
+        if (current is { IsDisposed: false } window) window.Close();
     }
 
     internal static void ShowFor(Form? owner, bool compact)
     {
-        if (current is { IsDisposed: false })
+        if (current is { IsDisposed: false } existing)
         {
-            current.Activate();
-            current.panel.Focus();
-            return;
+            if (owner == null || ReferenceEquals(existing.ownerForm, owner))
+            {
+                existing.Activate();
+                existing.panel.Focus();
+                return;
+            }
+            existing.Close();
         }
         var window = new IntelligenceWindow(compact);
         current = window;
+        window.AttachOwner(owner);
         Rectangle area = owner != null && !owner.IsDisposed ? Screen.FromControl(owner).WorkingArea : Screen.PrimaryScreen!.WorkingArea;
         if (compact)
         {
@@ -63,5 +74,41 @@ internal sealed class IntelligenceWindow : Form
         if (owner != null && !owner.IsDisposed) window.Show(owner); else window.Show();
         window.Activate();
         window.panel.Focus();
+    }
+
+    private void AttachOwner(Form? owner)
+    {
+        ownerForm = owner;
+        if (owner == null) return;
+        owner.FormClosed += OnOwnerFormClosed;
+        owner.VisibleChanged += OnOwnerVisibleChanged;
+        owner.HandleDestroyed += OnOwnerHandleDestroyed;
+    }
+
+    private void UnhookOwner()
+    {
+        if (ownerForm == null) return;
+        try { ownerForm.FormClosed -= OnOwnerFormClosed; } catch { }
+        try { ownerForm.VisibleChanged -= OnOwnerVisibleChanged; } catch { }
+        try { ownerForm.HandleDestroyed -= OnOwnerHandleDestroyed; } catch { }
+        ownerForm = null;
+    }
+
+    private void OnOwnerFormClosed(object? sender, FormClosedEventArgs e) => CloseForOwner();
+    private void OnOwnerHandleDestroyed(object? sender, EventArgs e) => CloseForOwner();
+    private void OnOwnerVisibleChanged(object? sender, EventArgs e)
+    {
+        if (ownerForm != null && !ownerForm.Visible) CloseForOwner();
+    }
+
+    private void CloseForOwner()
+    {
+        if (IsDisposed) return;
+        if (InvokeRequired)
+        {
+            try { BeginInvoke(new Action(CloseForOwner)); } catch { }
+            return;
+        }
+        Close();
     }
 }

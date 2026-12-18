@@ -1,4 +1,5 @@
 using GHelper.Helpers;
+using Microsoft.Win32;
 using Microsoft.Win32.TaskScheduler;
 using System.Diagnostics;
 using System.Reflection;
@@ -9,6 +10,8 @@ public class Startup
 
     static string taskName = "GHelper";
     static string chargeTaskName = taskName + "Charge";
+    static string runKeyName = "WinXoticGenesis";
+    static string runKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
     static string strExeFilePath = Application.ExecutablePath.Trim();
     static string userTaskName = taskName + "_" + WindowsIdentity.GetCurrent().User.Value;
 
@@ -38,12 +41,50 @@ public class Startup
         try
         {
             using (TaskService taskService = new TaskService())
-                return GetUserTask(taskService) != null;
+                if (GetUserTask(taskService) != null) return true;
         }
         catch (Exception e)
         {
             Logger.WriteLine("Can't check startup task status: " + e.Message);
+        }
+
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(runKeyPath);
+            return key?.GetValue(runKeyName) is string value && !string.IsNullOrWhiteSpace(value);
+        }
+        catch (Exception e)
+        {
+            Logger.WriteLine("Can't check startup run key: " + e.Message);
             return false;
+        }
+    }
+
+    static bool ScheduleRunKey()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(runKeyPath);
+            key?.SetValue(runKeyName, "\"" + strExeFilePath + "\" startup");
+            return true;
+        }
+        catch (Exception e)
+        {
+            Logger.WriteLine("Can't create startup run key: " + e.Message);
+            return false;
+        }
+    }
+
+    static void RemoveRunKey()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(runKeyPath, true);
+            key?.DeleteValue(runKeyName, false);
+        }
+        catch (Exception e)
+        {
+            Logger.WriteLine("Can't remove startup run key: " + e.Message);
         }
     }
 
@@ -197,11 +238,42 @@ public class Startup
             try
             {
                 TaskService.Instance.RootFolder.RegisterTaskDefinition(userTaskName, td);
+                AppConfig.Set("startup_mouse_control", 1);
+                AppConfig.Flush();
                 Logger.WriteLine("Startup task scheduled: " + strExeFilePath);
             }
             catch (Exception ex)
             {
                 Logger.WriteLine("Can't create startup task: " + ex.Message);
+
+                // A task created by an elevated installer can be read but not overwritten by a standard user.
+                // Accept it when it already points at this executable, otherwise use the per-user Run key.
+                try
+                {
+                    using var taskService = new TaskService();
+                    var existing = GetUserTask(taskService);
+                    var existingPath = (existing?.Definition.Actions.FirstOrDefault() as ExecAction)?.Path?.Trim() ?? "";
+                    if (existing != null && strExeFilePath.Equals(existingPath, StringComparison.OrdinalIgnoreCase))
+                    {
+                        AppConfig.Set("startup_mouse_control", 1);
+                        AppConfig.Flush();
+                        Logger.WriteLine("Startup task already scheduled: " + strExeFilePath);
+                        return true;
+                    }
+                }
+                catch (Exception checkEx)
+                {
+                    Logger.WriteLine("Can't verify existing startup task: " + checkEx.Message);
+                }
+
+                if (ScheduleRunKey())
+                {
+                    AppConfig.Set("startup_mouse_control", 1);
+                    AppConfig.Flush();
+                    Logger.WriteLine("Startup run key scheduled: " + strExeFilePath);
+                    return true;
+                }
+
                 if (requestElevation && !ProcessHelper.IsUserAdministrator())
                     ProcessHelper.RunAsAdmin("schedule-startup");
                 else if (requestElevation && GHelper.Program.settingsForm != null)
@@ -217,6 +289,7 @@ public class Startup
 
     public static bool UnSchedule(bool requestElevation = true)
     {
+        RemoveRunKey();
         using (TaskService taskService = new TaskService())
         {
             try
