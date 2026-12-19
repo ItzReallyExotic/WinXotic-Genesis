@@ -12,6 +12,8 @@ WinXotic Genesis combines the proven WinXotic RC6 backend with the fullscreen Ge
 
 Latest stable release: **https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/tag/v2.0.0-stable-20261218** (branch `releases/v2.0.0-stable-20261218`)
 
+> **2026-12-18 audit repair (local branch `fix/zero-regression-20261218`):** fixed the Side Hub self-closing crash (wrong `GetCurrentThreadId` DLL), main-trailer muting of micro clips, fullscreen trailer settings key mismatches, live trailer sound toggling, and added output-device/resume audio rebind. Installed DLL `af7ffa66…0d2eb807` matches the tested build; see `DEFECT_REGISTER.md` for evidence and pending physical checks. The published GitHub installer has not been rebuilt or replaced.
+
 - `WinXotic-Genesis-Setup-v2.0.0.exe` — per-user Windows x64 installer wizard (recommended). SHA-256 `f29910860d6fea041f1d9100dc86d7a4d11a5e0a9bb917d57c2b1209f1286930`.
 - `SHA256SUMS.txt` — SHA-256 hash for the installer.
 - Older `v1.0.1` stable release: **https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/tag/v1.0.1** (`WinXotic-Genesis-Setup-v1.0.1.exe` and `WinXotic-Genesis-Portable-v1.0.1.zip`).

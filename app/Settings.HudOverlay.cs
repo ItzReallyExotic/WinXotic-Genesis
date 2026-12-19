@@ -27,7 +27,7 @@ public partial class SettingsForm
     [DllImport("user32.dll", EntryPoint = "SetForegroundWindow")] private static extern bool HudSetForegroundWindow(IntPtr hwnd);
     [DllImport("user32.dll", EntryPoint = "BringWindowToTop")] private static extern bool HudBringWindowToTop(IntPtr hwnd);
     [DllImport("user32.dll", EntryPoint = "AttachThreadInput")] private static extern bool HudAttachThreadInput(uint attach, uint attachTo, bool enable);
-    [DllImport("user32.dll", EntryPoint = "GetCurrentThreadId")] private static extern uint HudGetCurrentThreadId();
+    [DllImport("kernel32.dll", EntryPoint = "GetCurrentThreadId")] private static extern uint HudGetCurrentThreadId();
     [DllImport("user32.dll", EntryPoint = "IsWindow")] private static extern bool HudIsWindow(IntPtr hwnd);
     [DllImport("user32.dll", EntryPoint = "IsWindowVisible")] private static extern bool HudIsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll", EntryPoint = "ShowWindow")] private static extern bool HudShowWindow(IntPtr hwnd, int command);
@@ -194,25 +194,28 @@ public partial class SettingsForm
         if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
         Activate();
         BringToFront();
-        IntPtr foreground = HudGetForegroundWindow();
-        if (foreground == Handle) return;
-        uint ignored;
-        uint foregroundThread = foreground == IntPtr.Zero ? 0 : HudGetWindowThreadProcessId(foreground, out ignored);
-        uint currentThread = HudGetCurrentThreadId();
-        bool attached = false;
         try
         {
-            if (foregroundThread != 0 && foregroundThread != currentThread)
-                attached = HudAttachThreadInput(currentThread, foregroundThread, true);
-            HudBringWindowToTop(Handle);
-            HudSetForegroundWindow(Handle);
-            Focus();
+            IntPtr foreground = HudGetForegroundWindow();
+            if (foreground == Handle) return;
+            uint ignored;
+            uint foregroundThread = foreground == IntPtr.Zero ? 0 : HudGetWindowThreadProcessId(foreground, out ignored);
+            uint currentThread = HudGetCurrentThreadId();
+            bool attached = false;
+            try
+            {
+                if (foregroundThread != 0 && foregroundThread != currentThread)
+                    attached = HudAttachThreadInput(currentThread, foregroundThread, true);
+                HudBringWindowToTop(Handle);
+                HudSetForegroundWindow(Handle);
+                Focus();
+            }
+            finally
+            {
+                if (attached) HudAttachThreadInput(currentThread, foregroundThread, false);
+            }
         }
-        catch (Exception ex) { Logger.WriteLine("HUD foreground restore failed: " + ex.GetType().Name); }
-        finally
-        {
-            if (attached) HudAttachThreadInput(currentThread, foregroundThread, false);
-        }
+        catch (Exception ex) { Logger.WriteLine("HUD foreground restore failed: " + ex.GetType().Name + ": " + ex.Message); }
     }
 
     internal void ResetHudAfterFailure()

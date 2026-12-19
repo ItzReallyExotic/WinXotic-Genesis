@@ -72,6 +72,7 @@ internal partial class GenesisFullscreenView : WC.UserControl
         LoadPrefs();
         BindBrandArt();
         BuildChrome();
+        HookTrailerAudioRecovery();
         toastTimer.Tick += (_, _) => { toastTimer.Stop(); Toast.Visibility = W.Visibility.Collapsed; };
         searchTimer.Tick += (_, _) => { searchTimer.Stop(); if (!closed && started) RefreshList(Current?.Path); };
         PreviewKeyDown += OnPreviewKeyDown;
@@ -1049,6 +1050,7 @@ internal partial class GenesisFullscreenView : WC.UserControl
         autoTicket++;
         lifetime.Cancel();
         try { toastTimer.Stop(); searchTimer.Stop(); } catch { }
+        UnhookTrailerAudioRecovery();
         StopShelf();
         StopMomentum();
         StopMovie(false);

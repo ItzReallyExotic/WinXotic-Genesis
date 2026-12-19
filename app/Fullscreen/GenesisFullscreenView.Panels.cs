@@ -705,18 +705,18 @@ internal partial class GenesisFullscreenView
         OpenNativePanel("Trailer settings", "Playback, downloads, tools and library maintenance. Changes save immediately.", body =>
         {
             AddPanelGroup(body, "Playback");
-            AddToggle(body, "Play trailers automatically in the library", "cosmic_trailer_enabled", true,
+            AddToggle(body, "Play trailers automatically in the library", "genesis_trailer_autoplay", true,
                 "When off, only artwork is shown until you press Preview.");
             AddToggle(body, "Trailer sound", "cosmic_trailer_mute", false, "Mute or unmute the selected spotlight trailer.", invert: true);
-            AddNumber(body, "Trailer volume (0 to 100)", "cosmic_trailer_volume", 75, 0, 100);
+            AddNumber(body, "Trailer volume (0 to 100)", "cosmic_trailer_volume", 20, 0, 100);
             AddCycle(body, "Background media",
                 new[] { "Full trailers", "Micro trailers", "Micro then full", "Static artwork" },
-                "cosmic_trailer_style", 0, "Presentation used behind the carousel shelf.");
+                "cosmic_trailer_presentation", 0, "Presentation used behind the carousel shelf.");
             AddNumber(body, "Microtrailer length in seconds (5 to 10)", "cosmic_micro_seconds", 6, 5, 10, clampMin: 5);
             AddToggle(body, "Mute miniature trailers", "cosmic_micro_mute", true, "Cover trailers stay silent; only the selected trailer has audio.");
-            AddToggle(body, "Loop selected trailer", "cosmic_loop", true, "");
-            AddToggle(body, "Stop trailers when the window loses focus", "cosmic_pause_focus", true, "");
-            AddNumber(body, "Selection delay in milliseconds (0 to 5000)", "cosmic_select_delay", 250, 0, 5000);
+            AddToggle(body, "Loop selected trailer", "cosmic_trailer_loop", true, "");
+            AddToggle(body, "Stop trailers when the window loses focus", "cosmic_trailer_stop_inactive", true, "");
+            AddNumber(body, "Selection delay in milliseconds (0 to 5000)", "cosmic_trailer_delay_ms", 0, 0, 5000);
 
             AddPanelGroup(body, "Automatic downloads");
             AddToggle(body, "Automatically cache matched trailers", "cosmic_trailer_auto_download", true, "Find trailer runs in the background for new games.");
@@ -774,14 +774,14 @@ internal partial class GenesisFullscreenView
     {
         var check = new WC.CheckBox
         {
-            Content = label, IsChecked = invert ? !AppConfig.IsNotFalse(key) : AppConfig.IsNotFalse(key),
+            Content = label, IsChecked = invert ? TrailerAudioPolicy.SoundEnabled(AppConfig.Exists(key) ? AppConfig.Get(key) : null) : AppConfig.IsNotFalse(key),
             Foreground = ColorOf("#F3FAFF"), FontSize = 18,
             Margin = new W.Thickness(0, 6, 0, 0), ToolTip = hint, VerticalContentAlignment = W.VerticalAlignment.Center
         };
         check.Click += (_, _) =>
         {
             bool on = check.IsChecked == true;
-            AppConfig.Set(key, (invert ? !on : on) ? 1 : 0);
+            AppConfig.Set(key, invert ? TrailerAudioPolicy.MuteValue(on) : on ? 1 : 0);
             ApplySettingsLive();
         };
         body.Children.Add(check);
@@ -850,6 +850,11 @@ internal partial class GenesisFullscreenView
         if (closed) return;
         LoadPrefs();
         trailerMuted = AppConfig.Is("cosmic_trailer_mute");
+        if (movie != null)
+        {
+            movie.Volume = TrailerAudioPolicy.MainVolume(trailerVolume);
+            movie.IsMuted = TrailerAudioPolicy.MainMuted(trailerMuted);
+        }
         UpdateTabs();
     }
 

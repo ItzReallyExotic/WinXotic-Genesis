@@ -18,7 +18,8 @@ $suites = @(
     @('PowerControls', 23, ''),
     @('OfflineTrailers', 4, '--replay'),
     @('HudReadings', 21, '--check'),
-    @('SaveSync', 24, '')
+    @('SaveSync', 24, ''),
+    @('ZeroRegression', 18, '')
 )
 $total = 0
 $name = 'prerequisites'

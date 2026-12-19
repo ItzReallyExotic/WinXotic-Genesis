@@ -61,8 +61,11 @@ internal partial class GenesisFullscreenView
     private LibraryGame? movieGame;
     private OfflineTrailer currentClip;
     private LibraryMetadata? currentMeta;
-    private bool trailerPaused, fallbackTried, movieMicro;
+    private bool trailerPaused, fallbackTried;
     private WTh.DispatcherTimer? seekTimer, dwellTimer;
+    private Helpers.AudioEndpointWatcher? trailerAudioWatcher;
+    private Microsoft.Win32.PowerModeChangedEventHandler? trailerPowerHandler;
+    private TimeSpan pendingTrailerSeek;
 
     private Form? boundTop;
     private EventHandler? ownerActivated, ownerDeactivated;
@@ -156,15 +159,14 @@ internal partial class GenesisFullscreenView
         currentClip = clip;
         currentMeta = meta;
         movieGame = game;
-        movieMicro = clip.Micro;
         trailerPaused = false;
+        pendingTrailerSeek = TimeSpan.Zero;
 
-        bool microMuted = AppConfig.IsNotFalse("cosmic_micro_mute");
         var video = new WC.MediaElement
         {
             LoadedBehavior = WC.MediaState.Manual, UnloadedBehavior = WC.MediaState.Manual,
-            Volume = trailerVolume / 100.0,
-            IsMuted = trailerMuted || (clip.Micro && microMuted),
+            Volume = TrailerAudioPolicy.MainVolume(trailerVolume),
+            IsMuted = TrailerAudioPolicy.MainMuted(trailerMuted),
             Stretch = WM.Stretch.Uniform, Opacity = 0
         };
         movie = video;
@@ -188,6 +190,11 @@ internal partial class GenesisFullscreenView
         video.MediaOpened += (_, _) =>
         {
             if (movie != video) return;
+            if (pendingTrailerSeek > TimeSpan.Zero)
+            {
+                try { video.Position = pendingTrailerSeek; } catch (InvalidOperationException) { }
+                pendingTrailerSeek = TimeSpan.Zero;
+            }
             FitActiveVideo();
             var fade = new WMA.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200))
             {
@@ -331,7 +338,7 @@ internal partial class GenesisFullscreenView
         movieGlow = null;
         currentClip = default;
         currentMeta = null;
-        movieMicro = false;
+        pendingTrailerSeek = TimeSpan.Zero;
         trailerPaused = false;
         fallbackTried = false;
         try { releaseFrame?.Invoke(); } catch { }
@@ -422,7 +429,7 @@ internal partial class GenesisFullscreenView
         trailerMuted = !trailerMuted;
         AppConfig.Set("cosmic_trailer_mute", trailerMuted ? 1 : 0);
         if (movie != null)
-            movie.IsMuted = trailerMuted || (movieMicro && AppConfig.IsNotFalse("cosmic_micro_mute"));
+            movie.IsMuted = TrailerAudioPolicy.MainMuted(trailerMuted);
         UpdateTabs();
         Notify(trailerMuted ? "Trailer muted" : "Trailer sound on");
     }
@@ -826,7 +833,64 @@ internal partial class GenesisFullscreenView
     {
         // Only the selected game's main trailer may produce audio. Miniature previews stay muted.
         foreach (var player in shelfPlayers.Values) { player.IsMuted = true; player.Volume = 0; }
-        if (movie != null) movie.IsMuted = trailerMuted || (movieMicro && AppConfig.IsNotFalse("cosmic_micro_mute"));
+        if (movie != null) movie.IsMuted = TrailerAudioPolicy.MainMuted(trailerMuted);
+    }
+
+    // Windows can route a playing MediaElement to a stale audio session after the default
+    // output device changes or after sleep. Rebind only the selected main trailer; the muted
+    // background shelf players continue to run without audio.
+    private void HookTrailerAudioRecovery()
+    {
+        try
+        {
+            trailerAudioWatcher = new Helpers.AudioEndpointWatcher(_ =>
+                Dispatcher.BeginInvoke(new Action(() => RecoverMainTrailerAudio("output-device-changed"))));
+        }
+        catch (Exception ex) { Logger.WriteLine("Trailer audio watcher unavailable: " + ex.GetType().Name); }
+        try
+        {
+            trailerPowerHandler = (_, e) =>
+            {
+                if (e.Mode == Microsoft.Win32.PowerModes.Resume)
+                    Dispatcher.BeginInvoke(new Action(() => RecoverMainTrailerAudio("resume")));
+            };
+            Microsoft.Win32.SystemEvents.PowerModeChanged += trailerPowerHandler;
+        }
+        catch (Exception ex) { Logger.WriteLine("Trailer power watcher unavailable: " + ex.GetType().Name); }
+    }
+
+    private void UnhookTrailerAudioRecovery()
+    {
+        try { trailerAudioWatcher?.Dispose(); } catch { }
+        trailerAudioWatcher = null;
+        if (trailerPowerHandler != null)
+        {
+            try { Microsoft.Win32.SystemEvents.PowerModeChanged -= trailerPowerHandler; } catch { }
+            trailerPowerHandler = null;
+        }
+    }
+
+    private void RecoverMainTrailerAudio(string reason)
+    {
+        if (closed || movie == null || movieGame == null || trailerPaused || host.IsDisposed || !host.Visible) return;
+        try
+        {
+            var source = movie.Source;
+            if (source == null) return;
+            var position = movie.Position;
+            movie.Volume = TrailerAudioPolicy.MainVolume(trailerVolume);
+            movie.IsMuted = TrailerAudioPolicy.MainMuted(trailerMuted);
+            pendingTrailerSeek = position;
+            movie.Stop();
+            movie.Source = null;
+            movie.Source = source;
+            movie.Play();
+            Logger.WriteLine($"Trailer audio rebind ({reason}) for {movieGame.Name}: muted={movie.IsMuted} volume={trailerVolume}");
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException or NotSupportedException)
+        {
+            Logger.WriteLine("Trailer audio rebind failed: " + ex.GetType().Name);
+        }
     }
 
     private bool CanLoop() => !closed && shelfLoops && active && !launching &&

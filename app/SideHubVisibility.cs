@@ -206,7 +206,13 @@ internal sealed class SideHubVisibilityController : IDisposable
             {
                 form.ShowAll();
                 Step("showall");
-                form.RestoreHudForeground();
+                try { form.RestoreHudForeground(); }
+                catch (Exception ex)
+                {
+                    // The Side Hub is already visible; a focus failure must not close it.
+                    Logger.WriteLine("Side Hub focus restore failed: " + ex.GetType().Name + ": " + ex.Message);
+                    WinXoticHealth.Report("HUD lifecycle", "Degraded", "The Side Hub opened, but it could not take foreground focus.");
+                }
                 Step("foreground");
             }
             form.VisualiseGPUMode();
