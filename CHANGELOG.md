@@ -1,5 +1,12 @@
 # Changelog
 
+## Fullscreen exit / Side Hub input freeze repair — 2026-12-18 (branch `fix/zero-regression-20261218`, installed build)
+
+- **Checkpoint / commit:** tag `checkpoint-before-sidehub-input-freeze-20261218` at `5fb6a05`; repair commit `bf332e0`. Installed `WinXoticGenesis.dll` SHA-256 `c177fb4f8969972c9505db476d01818ec5c7bcdee9b1d2df891000efe3f4f4e5` matches the build. Not pushed; no new installer.
+- **ZR-07 (Critical, Side Hub input freeze):** after entering the fullscreen library with live trailers from Full-screen Home and returning, the Side Hub could be summoned but all controls were unresponsive. The UI thread was not blocked (ping 0 ms). Root cause: the inner Genesis fullscreen `Route` captured the owner controls and bounds after the outer ConsoleHome fullscreen route had disabled the Side Hub controls and resized the owner to fullscreen; on exit the inner route restored `Enabled = false` and fullscreen bounds. Fixed by passing the pre-fullscreen owner state through `ScreenNavigation.Route` handoff (`HandoffOwnerState`) so the replacing route restores the real Side Hub bounds and enabled controls. Covers both normal exit and the `HideAll`/`DismissOwnedRoutes` path.
+- **Verification:** Release build 0 warnings / 0 errors; `tests/FullscreenRoute` 57/57 (9 new nested-handoff/input checks); `tests/ZeroRegression` 18/18; `scripts/Test-ManagedRegression.ps1` 9 suites / 231 checks PASS (`dist/managed-regression-input-fix.log`). Live `dist/accept-fullscreen-input-fix.log` 17/17: 100/100 enter/exit cycles with Side Hub controls enabled, hit test reaching the WinXotic process, foreground restored, control-response proof, real mouse clicks every 10th cycle, 20 rapid transitions and hotkey toggles, sidebar/page controls, game launch/return, 0 new crash reports, 0 error log lines. Reproduced before repair in `dist/repro-fullscreen-freeze.log` and confirmed fixed in `dist/repro-fullscreen-freeze-fixed.log`.
+- **Pending physical validation:** user confirmation of the exact sequence on the Ally X with physical controller, touchscreen, mouse and Command Center activation, plus sleep/resume. See `DEFECT_REGISTER.md` ZR-07 and `HANDOFF.md`.
+
 ## Operation Zero Regression audit — 2026-12-18 (branch `fix/zero-regression-20261218`, installed build)
 
 - **Checkpoint / backup:** tag `checkpoint-before-zero-regression-audit-20261218` at `f2a466b`; verified bundle `../WinXotic-Backups/WinXotic-zero-regression-20261218.bundle`; old installed DLL backup `WinXoticGenesis-6d62f804-installed-backup.dll`.
