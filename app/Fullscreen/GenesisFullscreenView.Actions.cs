@@ -171,9 +171,15 @@ internal partial class GenesisFullscreenView
     private async Task LaunchSelectedAsync()
     {
         if (closed || launching || launchPending || Current is not { } game) return;
+        string claim = "game:" + game.Path;
+        if (!LibraryLauncher.TryClaimLaunch(claim)) return;
         launchPending = true;
         try { await LaunchSelectedCoreAsync(game); }
-        finally { launchPending = false; }
+        finally
+        {
+            launchPending = false;
+            LibraryLauncher.ReleaseLaunch(claim);
+        }
     }
 
     private async Task LaunchSelectedCoreAsync(LibraryGame game)

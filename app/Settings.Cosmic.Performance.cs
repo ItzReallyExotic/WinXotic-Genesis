@@ -27,8 +27,11 @@ public partial class SettingsForm
         };
         Shown += (_, _) =>
         {
+            long started = Environment.TickCount64;
             RefreshCosmicResolutions();
             QueueHudLayout();
+            long took = Environment.TickCount64 - started;
+            if (took >= 200) Logger.WriteLine("HUD shown refresh slow: " + took + " ms");
         };
         AddHudSection(CosmicStack(resolution), HudPage.Quick, HudGlyph.Display, "Display", HudFilter.Display);
 

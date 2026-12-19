@@ -142,6 +142,10 @@ public sealed class KeyboardHook : IDisposable
 
     private Window _window = new Window();
     private int _currentId;
+    private readonly object sync = new();
+    private readonly Dictionary<int, (ModifierKeys Modifier, Keys Key)> _registered = new();
+    private readonly HashSet<(ModifierKeys, Keys)> _registeredKeys = new();
+    private bool _disposed;
 
     public KeyboardHook()
     {
@@ -160,12 +164,21 @@ public sealed class KeyboardHook : IDisposable
     /// <param name="key">The key itself that is associated with the hot key.</param>
     public void RegisterHotKey(ModifierKeys modifier, Keys key)
     {
-        // increment the counter.
-        _currentId = _currentId + 1;
-
-        // register the hot key.
-        if (!RegisterHotKey(_window.Handle, _currentId, (uint)modifier, (uint)key))
-            Logger.WriteLine("Couldn’t register " + key);
+        // One Windows hotkey registration per unique modifier/key pair; ignores duplicates.
+        lock (sync)
+        {
+            if (_disposed) return;
+            if (!_registeredKeys.Add((modifier, key))) return;
+            int id = _currentId + 1;
+            if (!RegisterHotKey(_window.Handle, id, (uint)modifier, (uint)key))
+            {
+                _registeredKeys.Remove((modifier, key));
+                Logger.WriteLine("Couldn’t register " + key);
+                return;
+            }
+            _currentId = id;
+            _registered[id] = (modifier, key);
+        }
     }
 
     /// <summary>
@@ -177,19 +190,31 @@ public sealed class KeyboardHook : IDisposable
 
     public void UnregisterAll()
     {
-        // unregister all the registered hot keys.
-        for (int i = _currentId; i > 0; i--)
+        lock (sync)
         {
-            UnregisterHotKey(_window.Handle, i);
+            // Unregister exactly the ids that Windows accepted.
+            foreach (int id in _registered.Keys.ToArray())
+            {
+                try { UnregisterHotKey(_window.Handle, id); } catch { }
+            }
+            _registered.Clear();
+            _registeredKeys.Clear();
+            _currentId = 0;
         }
-        _currentId = 0;
     }
 
     public void Dispose()
     {
+        bool disposeWindow;
+        lock (sync)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            disposeWindow = true;
+        }
         UnregisterAll();
         // dispose the inner native window.
-        _window.Dispose();
+        if (disposeWindow) _window.Dispose();
     }
 
     #endregion

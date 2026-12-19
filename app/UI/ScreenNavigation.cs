@@ -31,7 +31,10 @@ internal static partial class ScreenNavigation
     internal static void DismissOwnedRoutes(Form owner)
     {
         foreach (var route in routes.Where(route => route.Owner == owner || route.Owner.TopLevelControl == owner).Reverse().ToArray())
-            route.Dispose();
+        {
+            try { route.Dispose(); }
+            catch (Exception ex) { Logger.WriteLine("Route dismiss failed: " + ex.GetType().Name); }
+        }
     }
 
     internal static Control? FocusedWithin(Control container)
@@ -394,7 +397,10 @@ internal static partial class ScreenNavigation
             if (close && keepScreen && screen is RForm kept)
             {
                 screen.FormClosed -= ScreenClosed;
-                if (!kept.LeaveScreen())
+                bool left;
+                try { left = kept.LeaveScreen(); }
+                catch (Exception ex) { Logger.WriteLine("Route leave failed: " + ex.GetType().Name); left = false; }
+                if (!left)
                 {
                     screen.FormClosed += ScreenClosed;
                     screen.DialogResult = DialogResult.None;
@@ -408,61 +414,73 @@ internal static partial class ScreenNavigation
             Application.RemoveMessageFilter(this);
             if (!fullscreen && !screen.IsDisposed) screen.CancelButton = originalCancelButton;
             Result = result == DialogResult.None ? DialogResult.Cancel : result;
+            try { timer.Stop(); } catch { }
             timer.Dispose();
             screen.FormClosed -= ScreenClosed;
             owner.Disposed -= OwnerDisposed;
             owner.ClientSizeChanged -= ViewportChanged;
-            bool keepHost = fullscreen && Result == DialogResult.OK && screen is IFullscreenHandoff { KeepFullscreenOnHandoff: true };
             bool handedOff = false;
-            if (keepHost && screen is IFullscreenHandoff { FullscreenHandoffAction: { } handoff } &&
-                !owner.IsDisposed && !owner.Disposing)
+            try
             {
-                // Open the destination route while this screen still covers the display.
-                // The current interface stays visible until the next surface is ready.
-                try { handoff(); }
-                catch (Exception ex) { Logger.WriteLine("Fullscreen handoff failed: " + ex.GetType().Name + " " + ex.Message); }
-                handedOff = HasChildRoute(owner);
-                keepHost = handedOff;
-            }
-            if (close && !screen.IsDisposed)
-            {
-                screen.DialogResult = Result;
-                screen.Close();
-            }
-            if (!owner.IsDisposed && !owner.Disposing)
-            {
-                if (expanded && !keepHost)
+                bool keepHost = fullscreen && Result == DialogResult.OK && screen is IFullscreenHandoff { KeepFullscreenOnHandoff: true };
+                if (keepHost && screen is IFullscreenHandoff { FullscreenHandoffAction: { } handoff } &&
+                    !owner.IsDisposed && !owner.Disposing)
                 {
-                    owner.FormBorderStyle = originalBorder;
-                    owner.MaximumSize = originalMaximum;
-                    owner.Bounds = originalBounds;
-                    owner.WindowState = originalWindowState;
+                    // Open the destination route while this screen still covers the display.
+                    // The current interface stays visible until the next surface is ready.
+                    try { handoff(); }
+                    catch (Exception ex) { Logger.WriteLine("Fullscreen handoff failed: " + ex.GetType().Name + " " + ex.Message); }
+                    handedOff = HasChildRoute(owner);
+                    keepHost = handedOff;
                 }
-                owner.Controls.Remove(shell);
-                if (!handedOff)
+                if (close && !screen.IsDisposed)
                 {
-                    if (ownerClipChanged && owner.IsHandleCreated)
-                        SetWindowLongPtr(owner.Handle, -16, (nint)ownerStyleBeforeClip);
-                    foreach (var (control, enabled, visible) in prior)
+                    try { screen.DialogResult = Result; screen.Close(); }
+                    catch (Exception ex) { Logger.WriteLine("Screen close failed: " + ex.GetType().Name); }
+                }
+                if (!owner.IsDisposed && !owner.Disposing)
+                {
+                    if (expanded && !keepHost)
                     {
-                        if (control.IsDisposed) continue;
-                        control.Enabled = enabled;
-                        if (concealHud) control.Visible = visible;
+                        owner.FormBorderStyle = originalBorder;
+                        owner.MaximumSize = originalMaximum;
+                        owner.Bounds = originalBounds;
+                        owner.WindowState = originalWindowState;
                     }
-                    if (!ControllerNavigation.RestoreFocus(owner, focus))
-                        owner.SelectNextControl(null, true, true, true, true);
-                    if (owner is GHelper.Library.CosmicLibraryForm library && !HasChildRoute(owner)) library.SetRouteActive(false);
-                    if (owner is SettingsForm hud) hud.RefreshHudTopMost();
+                    owner.Controls.Remove(shell);
+                    if (!handedOff)
+                    {
+                        if (ownerClipChanged && owner.IsHandleCreated)
+                            SetWindowLongPtr(owner.Handle, -16, (nint)ownerStyleBeforeClip);
+                        foreach (var (control, enabled, visible) in prior)
+                        {
+                            if (control.IsDisposed) continue;
+                            control.Enabled = enabled;
+                            if (concealHud) control.Visible = visible;
+                        }
+                        if (!ControllerNavigation.RestoreFocus(owner, focus))
+                            owner.SelectNextControl(null, true, true, true, true);
+                        if (owner is GHelper.Library.CosmicLibraryForm library && !HasChildRoute(owner)) library.SetRouteActive(false);
+                        if (owner is SettingsForm hud) hud.RefreshHudTopMost();
+                    }
                 }
             }
-            // The caller may still need the edited fields after the route finishes.
-            if (!screen.IsDisposed)
+            finally
             {
-                screen.Hide();
-                body.Controls.Remove(screen);
+                // Always remove the obsolete visual surface, event links and shell even after errors.
+                if (!screen.IsDisposed)
+                {
+                    try { screen.Hide(); } catch { }
+                    try { body.Controls.Remove(screen); } catch { }
+                }
+                try
+                {
+                    if (shell.Parent != null) shell.Parent.Controls.Remove(shell);
+                }
+                catch { }
+                try { shell.Dispose(); } catch { }
+                completion.TrySetResult(Result);
             }
-            shell.Dispose();
-            completion.TrySetResult(Result);
         }
 
         public void Dispose() => Complete(DialogResult.Cancel);

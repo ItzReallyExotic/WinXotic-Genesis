@@ -396,17 +396,22 @@ public partial class SettingsForm
             string label = shortcut.ToString();
             page.Add(Act("Launch " + label, IconPlay, shortcut.Path, () =>
             {
+                string claim = "shortcut:" + shortcut.Path;
+                if (!LibraryLauncher.TryClaimLaunch(claim)) { status = "Launch already requested for " + label + "."; return; }
+                bool releaseNow = false;
                 try
                 {
-                    if (!File.Exists(shortcut.Path)) { status = "The selected executable is missing."; return; }
+                    if (!File.Exists(shortcut.Path)) { status = "The selected executable is missing."; releaseNow = true; return; }
                     using var process = Process.Start(new ProcessStartInfo(shortcut.Path)
                     {
                         UseShellExecute = true,
                         WorkingDirectory = Path.GetDirectoryName(shortcut.Path) ?? ""
                     });
                     status = "Launched " + label + ".";
+                    _ = Task.Delay(2000).ContinueWith(_ => LibraryLauncher.ReleaseLaunch(claim), TaskScheduler.Default);
                 }
-                catch (Exception ex) { status = "Could not launch " + label + ": " + ex.Message; }
+                catch (Exception ex) { status = "Could not launch " + label + ": " + ex.Message; releaseNow = true; }
+                finally { if (releaseNow) LibraryLauncher.ReleaseLaunch(claim); }
             }));
             page.Add(Act("Remove " + label, "\uE74D", "Remove this shortcut from the list", () =>
             {

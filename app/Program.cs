@@ -66,8 +66,9 @@ namespace GHelper
         private static int handlingUiFailure;
         private static int uiFailureCount;
         private static long uiFailureWindowStart;
-        private static long lastHudToggleTick;
-        private const int HudToggleDebounceMs = 220;
+
+        // One authoritative, thread-safe controller owns Side Hub visibility and lifecycle.
+        internal static SideHubVisibilityController? SideHubVisibility;
 
         private static void Run(string[] args)
         {
@@ -178,6 +179,7 @@ namespace GHelper
             Logger.WriteLine("App launched: " + AppConfig.GetModel() + " :" + Assembly.GetExecutingAssembly().GetName().Version.ToString() + CultureInfo.CurrentUICulture + (ProcessHelper.IsUserAdministrator() ? "." : ""));
 
             settingsForm = new SettingsForm();
+            SideHubVisibility = new SideHubVisibilityController(settingsForm);
             modeControl = new ModeControl();
             gpuControl = new GPUModeControl(settingsForm);
             allyControl = new AllyControl(settingsForm);
@@ -361,11 +363,15 @@ namespace GHelper
             Application.Idle -= OpenHudAtStartup;
             try
             {
-                var screen = Screen.PrimaryScreen ?? Screen.FromControl(settingsForm);
-                settingsForm.DockHud(screen);
-                settingsForm.PrepareHudShow(false);
-                settingsForm.Show();
-                settingsForm.ShowAll();
+                if (SideHubVisibility is { } visibility) visibility.Open("hud-startup");
+                else
+                {
+                    var screen = Screen.PrimaryScreen ?? Screen.FromControl(settingsForm);
+                    settingsForm.DockHud(screen);
+                    settingsForm.PrepareHudShow(false);
+                    settingsForm.Show();
+                    settingsForm.ShowAll();
+                }
                 Logger.WriteLine("HUD startup: side hub shown");
             }
             catch (Exception ex) { Logger.WriteLine("HUD startup: " + ex.Message); }
@@ -572,54 +578,13 @@ namespace GHelper
         public static void SettingsToggle(bool checkForFocus = true, bool trayClick = false)
         {
             if (settingsForm == null || settingsForm.IsDisposed || settingsForm.Disposing) return;
-            if (settingsForm.InvokeRequired)
+            if (SideHubVisibility is { } visibility)
             {
-                try { settingsForm.BeginInvoke(() => SettingsToggle(checkForFocus, trayClick)); }
-                catch (InvalidOperationException) { }
+                visibility.Toggle(trayClick ? "tray" : "hud-button", checkForFocus, trayClick);
                 return;
             }
-            long now = Environment.TickCount64;
-            if (now - lastHudToggleTick < HudToggleDebounceMs) return;
-            lastHudToggleTick = now;
-            try
-            {
-                if (settingsForm.Visible)
-                {
-                    // In passive overlay mode the game keeps foreground, so any HUD button closes it.
-                    // Otherwise a press while another window is in front focuses the HUD again.
-                    if (!settingsForm.PassiveOverlay && checkForFocus && !settingsForm.HasAnyFocus(trayClick))
-                    {
-                        settingsForm.CaptureScalingTarget();
-                        settingsForm.ShowAll();
-                    }
-                    else
-                    {
-                        settingsForm.HideAll();
-                    }
-                }
-                else
-                {
-                    var screen = Screen.PrimaryScreen;
-                    if (screen is null) screen = Screen.FromControl(settingsForm);
-
-                    // Snapshot the game window before the HUD changes focus or window style.
-                    settingsForm.CaptureScalingTarget();
-                    settingsForm.DockHud(screen);
-                    bool passive = settingsForm.ShouldOpenHudPassive();
-                    settingsForm.PrepareHudShow(passive);
-                    settingsForm.Show();
-                    if (passive) settingsForm.RefreshHudTopMost();
-                    else settingsForm.ShowAll();
-                    settingsForm.VisualiseGPUMode();
-                }
-            }
-            catch (Exception ex)
-            {
-                Logger.Capture("HUD toggle failed", ex);
-                WinXoticHealth.Report("HUD lifecycle", "Degraded", WinXoticHealth.Cause(ex));
-                try { settingsForm.ResetHudAfterFailure(); }
-                catch (Exception resetError) { Logger.WriteLine("HUD reset failed: " + resetError.GetType().Name); }
-            }
+            // Defensive fallback if visibility was never initialized.
+            settingsForm.HideAll();
         }
 
         static void TrayIcon_MouseClick(object? sender, MouseEventArgs e)
@@ -639,6 +604,8 @@ namespace GHelper
         static void OnExit(object sender, EventArgs e)
         {
             WinXoticHealth.Report("Application lifecycle", "Healthy", "Shutdown started");
+            try { SideHubVisibility?.Dispose(); } catch { }
+            SideHubVisibility = null;
             // Closing or quitting WinXotic never stops the independent Axiom background agent.
             if (!GHelper.Intelligence.AxiomBridge.RemoteActive)
                 try { GHelper.Intelligence.IntelligenceService.Shared.ExitBackgroundHost(); } catch { }

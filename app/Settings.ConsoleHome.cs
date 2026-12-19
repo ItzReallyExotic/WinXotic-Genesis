@@ -9,24 +9,34 @@ namespace GHelper;
 public partial class SettingsForm
 {
     private ConsoleHome? consoleHome;
-    private bool openingConsoleHome;
+    private long consoleHomeGeneration;
+    private long consoleHomeOpeningGeneration;
+    private CancellationTokenSource? consoleHomeOpenCancel;
 
     private async Task OpenConsoleHomeAsync()
     {
-        if (consoleHome != null || openingConsoleHome || ScreenNavigation.HasChildRoute(this)) return;
+        if (consoleHome != null || Interlocked.Read(ref consoleHomeOpeningGeneration) != 0 || ScreenNavigation.HasChildRoute(this)) return;
         AttachIntelligence();
-        openingConsoleHome = true;
+        long generation = Interlocked.Increment(ref consoleHomeGeneration);
+        Interlocked.Exchange(ref consoleHomeOpeningGeneration, generation);
+        var cancel = new CancellationTokenSource();
+        consoleHomeOpenCancel = cancel;
+        var token = cancel.Token;
+        ConsoleHome? openedHome = null;
         try
         {
             // Reading the game library can touch disk and scan hundreds of entries.
             // Keep it off the UI thread so opening Full-screen Home never stalls the hub.
             var recent = await Task.Run(() =>
             {
+                token.ThrowIfCancellationRequested();
                 var library = new GameLibrary();
                 return library.Games().OrderByDescending(game => library.Get(game.Path).LastPlayed).Take(5).ToArray();
-            });
+            }, token);
+            // The Side Hub may close while the library snapshot is loading; never open Home afterward.
+            if (token.IsCancellationRequested || generation != Interlocked.Read(ref consoleHomeGeneration) || IsDisposed || Disposing || !Visible) return;
             var titles = recent.Select(game => new ConsoleHome.Title(game.Name,
-                () => OpenFullscreenLibrary(selectedGame:game.Path,launchSelectedGame:true),
+                () => { if (!IsDisposed && !Disposing) _ = LaunchLibraryGameFromSideHubAsync(game); },
                 () => OpenFullscreenLibrary(selectedGame:game.Path),
                 (banner,token) => CosmicArtwork.ReadThumbnailAsync(game.Path,
                     banner ? CosmicArtwork.Kind.Banner : CosmicArtwork.Kind.Cover, banner ? 960 : 220,token))).ToArray();
@@ -108,6 +118,7 @@ public partial class SettingsForm
             home.HandoffAction=() => OpenFullscreenLibrary();
             Logger.WriteLine($"Transition Home built in {Environment.TickCount64 - homeStarted} ms");
             consoleHome=home;
+            openedHome=home;
             if(groups.Any(group=>group.Items.Any(item=>item.IsBrightness)))
                 home.Shown += async (_,_) =>
                 {
@@ -116,14 +127,22 @@ public partial class SettingsForm
                 };
             if(hudReadings!=null) home.Publish(hudReadings.Captions);
             var result=await ScreenNavigation.ShowFullscreenAsync(this,home);
-            if(result==DialogResult.OK && !IsDisposed && !Disposing)
+            if(result==DialogResult.OK && !IsDisposed && !Disposing && generation == Interlocked.Read(ref consoleHomeGeneration))
                 home.SelectedAction?.Invoke();
         }
+        catch(OperationCanceledException) when (token.IsCancellationRequested) { }
         catch(Exception ex)
         {
+            if (token.IsCancellationRequested || generation != Interlocked.Read(ref consoleHomeGeneration)) return;
             Logger.Capture("Full-screen Home",ex);
             if(!IsDisposed && !Disposing) ShowMessage("Could not open the selected workspace. See WinXotic diagnostics.","Full-screen Home");
         }
-        finally { consoleHome=null; openingConsoleHome=false; }
+        finally
+        {
+            if (ReferenceEquals(consoleHomeOpenCancel, cancel)) consoleHomeOpenCancel = null;
+            cancel.Dispose();
+            if (ReferenceEquals(consoleHome, openedHome)) consoleHome = null;
+            Interlocked.CompareExchange(ref consoleHomeOpeningGeneration, 0, generation);
+        }
     }
 }

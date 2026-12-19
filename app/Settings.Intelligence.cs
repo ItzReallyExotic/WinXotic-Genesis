@@ -291,8 +291,8 @@ public partial class SettingsForm : IIntelligenceHost
         RunOnUi(() =>
         {
             if (fullscreenLibrary is { IsDisposed: false } open) open.Close();
-            Show();
-            ShowAll();
+            if (Program.SideHubVisibility is { } visibility) visibility.Open("axiom");
+            else { Show(); ShowAll(); }
             navigateHudPage?.Invoke(page.Value);
             verified = Visible && hudPage == page.Value;
         });

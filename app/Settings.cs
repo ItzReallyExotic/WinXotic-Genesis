@@ -706,6 +706,7 @@ namespace GHelper
 
         private void SettingsForm_VisibleChanged(object? sender, EventArgs e)
         {
+            long started = Environment.TickCount64;
             sensorTimer.Enabled = this.Visible || sensorsAlways;
             if (this.Visible)
             {
@@ -716,11 +717,14 @@ namespace GHelper
             {
                 try { GHelper.Intelligence.IntelligenceWindow.CloseCurrent(); } catch { }
             }
+            long took = Environment.TickCount64 - started;
+            if (took >= 200) Logger.WriteLine("HUD visible handler slow: " + took + " ms");
         }
 
         private void RefreshPeripheralsBattery()
         {
-            PeripheralsProvider.RefreshBatteryForAllDevices(true);
+            // Do not force a HID rescan on every show; the provider throttles to 20 seconds.
+            PeripheralsProvider.RefreshBatteryForAllDevices();
         }
 
         private void ButtonUpdates_Click(object? sender, EventArgs e)
@@ -1473,17 +1477,80 @@ namespace GHelper
             ToggleAmdGraphicsFeature(AmdGraphicsFeatures.Rsr, buttonRSR, "RSR");
         }
 
+        private const int AmdGraphicsRefreshMinIntervalMs = 15_000;
+        private int amdGraphicsRefreshGeneration;
+        private int amdGraphicsRefreshBusy;
+        private long amdGraphicsRefreshTick;
+
         private void RefreshAmdGraphicsButtons()
         {
-            RefreshAmdGraphicsButton(AmdGraphicsFeatures.Afmf, buttonAFMF, "AFMF");
-            RefreshAmdGraphicsButton(AmdGraphicsFeatures.Rsr, buttonRSR, "RSR");
-            if (cosmicRis != null)
-                RefreshAmdGraphicsButton(AmdGraphicsFeatures.Ris, cosmicRis, "RIS");
+            if (IsDisposed || Disposing) return;
+            // ADLX driver queries are slow and allocate driver handles; do not repeat them on every show.
+            long now = Environment.TickCount64;
+            if (amdGraphicsRefreshTick != 0 && now - amdGraphicsRefreshTick < AmdGraphicsRefreshMinIntervalMs) return;
+            Interlocked.Increment(ref amdGraphicsRefreshGeneration);
+            StartAmdGraphicsRefreshWorker();
         }
 
-        private void RefreshAmdGraphicsButton(int feature, RButton button, string label)
+        private void StartAmdGraphicsRefreshWorker()
         {
-            if (!AmdGraphicsFeatures.TryGetState(feature, out bool supported, out bool enabled))
+            // ADLX bridge calls can block for seconds and are not safe to run concurrently.
+            // Keep a single background worker so showing the Side Hub never stalls the UI
+            // thread and repeated opens never overlap native driver calls.
+            if (Interlocked.CompareExchange(ref amdGraphicsRefreshBusy, 1, 0) != 0) return;
+            Task.Run(() =>
+            {
+                int scannedGeneration = 0;
+                try
+                {
+                    while (true)
+                    {
+                        scannedGeneration = Volatile.Read(ref amdGraphicsRefreshGeneration);
+                        if (IsDisposed || Disposing) return;
+                        var results = new List<(RButton Button, string Label, bool Ok, bool Supported, bool Enabled)>();
+                        bool ok = AmdGraphicsFeatures.TryGetState(AmdGraphicsFeatures.Afmf, out bool afmfSupported, out bool afmfEnabled);
+                        results.Add((buttonAFMF, "AFMF", ok, afmfSupported, afmfEnabled));
+                        ok = AmdGraphicsFeatures.TryGetState(AmdGraphicsFeatures.Rsr, out bool rsrSupported, out bool rsrEnabled);
+                        results.Add((buttonRSR, "RSR", ok, rsrSupported, rsrEnabled));
+                        if (cosmicRis != null)
+                        {
+                            ok = AmdGraphicsFeatures.TryGetState(AmdGraphicsFeatures.Ris, out bool risSupported, out bool risEnabled);
+                            results.Add((cosmicRis, "RIS", ok, risSupported, risEnabled));
+                        }
+                        if (IsDisposed || Disposing) return;
+                        if (scannedGeneration != Volatile.Read(ref amdGraphicsRefreshGeneration)) continue;
+                        if (!IsHandleCreated) return;
+                        try
+                        {
+                            BeginInvoke((Action)(() => ApplyAmdGraphicsRefresh(scannedGeneration, results)));
+                            amdGraphicsRefreshTick = Environment.TickCount64;
+                        }
+                        catch (InvalidOperationException) { }
+                        return;
+                    }
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref amdGraphicsRefreshBusy, 0);
+                    if (!IsDisposed && !Disposing && scannedGeneration != Volatile.Read(ref amdGraphicsRefreshGeneration))
+                        StartAmdGraphicsRefreshWorker();
+                }
+            });
+        }
+
+        private void ApplyAmdGraphicsRefresh(int generation, List<(RButton Button, string Label, bool Ok, bool Supported, bool Enabled)> results)
+        {
+            if (IsDisposed || Disposing || generation != Volatile.Read(ref amdGraphicsRefreshGeneration)) return;
+            foreach (var item in results)
+            {
+                if (item.Button.IsDisposed) continue;
+                ApplyAmdGraphicsState(item.Button, item.Label, item.Ok, item.Supported, item.Enabled);
+            }
+        }
+
+        private static void ApplyAmdGraphicsState(RButton button, string label, bool ok, bool supported, bool enabled)
+        {
+            if (!ok)
             {
                 button.Enabled = false;
                 button.Activated = false;
@@ -1494,6 +1561,12 @@ namespace GHelper
             button.Enabled = supported;
             button.Activated = supported && enabled;
             button.Text = !supported ? label + " · unsupported" : label + (enabled ? " · ON" : " · OFF");
+        }
+
+        private void RefreshAmdGraphicsButton(int feature, RButton button, string label)
+        {
+            bool ok = AmdGraphicsFeatures.TryGetState(feature, out bool supported, out bool enabled);
+            ApplyAmdGraphicsState(button, label, ok, supported, enabled);
         }
 
         private void ToggleAmdGraphicsFeature(int feature, RButton button, string label)
@@ -1542,7 +1615,8 @@ namespace GHelper
                     "Confirm game window", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
                 if (!target.IsCurrent || (!ContainsFocus && !PassiveOverlay) || AppConfig.Is(AppConfig.AntiCheatMode) || !scalingSession.Begin(capture)) return;
                 var hud = Handle;
-                Hide();
+                if (Program.SideHubVisibility is { } visibilityController) visibilityController.Close("lossless-scaling");
+                else Hide();
                 hidden = true;
                 bool Allowed() => scalingSession.Sending(capture) && !IsDisposed && !Disposing && !Visible && !AppConfig.Is(AppConfig.AntiCheatMode);
                 if (!target.RestoreFocus(hud, Allowed))
@@ -1715,32 +1789,45 @@ namespace GHelper
         /// </summary>
         public void HideAll()
         {
-            try
+            // Route nested and external hide requests through the single visibility controller.
+            if (Program.SideHubVisibility is { Executing: false } controller)
             {
-                fullscreenLibrary?.SuppressHudReturn();
-                Hide();
-                try { GHelper.UI.ScreenNavigation.DismissOwnedRoutes(this); }
-                catch (Exception ex) { Logger.WriteLine("Route close failed: " + ex.GetType().Name); }
-                SafeCloseOwned(fansForm);
-                SafeCloseOwned(extraForm);
-                SafeCloseOwned(updatesForm);
-                SafeCloseOwned(matrixForm);
-                SafeCloseOwned(slashForm);
-                SafeCloseOwned(handheldForm);
-                SafeCloseOwned(overlayForm);
-                SafeCloseOwned(mouseSettings);
-                SafeCloseOwned(keyboardSettings);
-                SafeCloseOwned(headsetSettings);
+                controller.Close("HideAll");
+                return;
             }
-            catch (Exception ex)
-            {
-                Logger.Capture("HUD hide failed", ex);
-            }
-            finally
-            {
-                ExitPassiveOverlay();
-                MemoryHelper.TrimAfter();
-            }
+            HideAllCore();
+        }
+
+        internal void HideAllCore()
+        {
+            // Invalidate any pending asynchronous Home open so it cannot resurrect a surface.
+            Interlocked.Increment(ref consoleHomeGeneration);
+            Interlocked.Exchange(ref consoleHomeOpeningGeneration, 0);
+            try { consoleHomeOpenCancel?.Cancel(); } catch { }
+            try { hudControllerTimer?.Stop(); } catch { }
+            try { fullscreenLibrary?.SuppressHudReturn(); }
+            catch (Exception ex) { Logger.WriteLine("Fullscreen suppress failed: " + ex.GetType().Name); }
+            try { Hide(); }
+            catch (Exception ex) { Logger.Capture("HUD hide failed", ex); }
+            try { GHelper.UI.ScreenNavigation.DismissOwnedRoutes(this); }
+            catch (Exception ex) { Logger.WriteLine("Route close failed: " + ex.GetType().Name); }
+            consoleHome = null;
+            SafeCloseOwned(fansForm);
+            SafeCloseOwned(extraForm);
+            SafeCloseOwned(updatesForm);
+            SafeCloseOwned(matrixForm);
+            SafeCloseOwned(slashForm);
+            SafeCloseOwned(handheldForm);
+            SafeCloseOwned(overlayForm);
+            SafeCloseOwned(mouseSettings);
+            SafeCloseOwned(keyboardSettings);
+            SafeCloseOwned(headsetSettings);
+            try { ExitPassiveOverlay(); }
+            catch (Exception ex) { Logger.WriteLine("Passive overlay reset failed: " + ex.GetType().Name); }
+            try { UpdateCosmicLiveActivity(); }
+            catch { }
+            try { MemoryHelper.TrimAfter(); }
+            catch { }
         }
 
         private static void SafeCloseOwned(Form? form)
@@ -1763,7 +1850,7 @@ namespace GHelper
                 return;
             }
             if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
-            Activate();
+            RestoreHudForeground();
         }
 
         public DialogResult ShowMessage(string text, string title = "", MessageBoxButtons buttons = MessageBoxButtons.OK)

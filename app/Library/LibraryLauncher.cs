@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 
@@ -14,6 +15,13 @@ internal sealed record LibraryAction(string Name, LibraryActionKind Kind, string
 
 internal static class LibraryLauncher
 {
+    // Shared, thread-safe launch claims prevent duplicate requests from the Side Hub and fullscreen UI.
+    private static readonly ConcurrentDictionary<string, byte> launchClaims = new(StringComparer.OrdinalIgnoreCase);
+
+    internal static bool TryClaimLaunch(string key) => launchClaims.TryAdd(key, 0);
+    internal static void ReleaseLaunch(string key) => launchClaims.TryRemove(key, out _);
+    internal static bool IsLaunching(string key) => launchClaims.ContainsKey(key);
+
     internal static IReadOnlyList<LibraryAction> Actions(LibraryGame game)
     {
         if (game.Actions is { Length: > 0 } configured) return configured;

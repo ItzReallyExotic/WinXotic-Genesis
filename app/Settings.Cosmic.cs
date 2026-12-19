@@ -255,8 +255,8 @@ public partial class SettingsForm
                         AccessibleName = game.Name + " cover", Cursor = Cursors.Hand };
                     void OpenGame()
                     {
-                        if (item.InLibrary) OpenFullscreenLibrary(selectedGame: game.Path, launchSelectedGame: true);
-                        else OpenCosmicTarget(game.Path);
+                        if (IsDisposed || Disposing) return;
+                        _ = LaunchLibraryGameFromSideHubAsync(game);
                     }
                     image.Paint += (_, args) =>
                     {
@@ -835,31 +835,9 @@ public partial class SettingsForm
             if (launching || list.SelectedItem is not CosmicShortcut shortcut) return;
             launching = true;
             launch.Enabled = false;
-
             try
             {
-                await Task.Run(() =>
-                {
-                    if (!File.Exists(shortcut.Path)) throw new FileNotFoundException("The selected executable is missing.");
-                    using var process = Process.Start(new ProcessStartInfo(shortcut.Path)
-                    {
-                        UseShellExecute = true,
-                        WorkingDirectory = Path.GetDirectoryName(shortcut.Path) ?? ""
-                    });
-                });
-                if (IsDisposed) return;
-                if (games)
-                {
-                    new GameLibrary().MarkPlayed(shortcut.Path, TimeSpan.Zero);
-                    refreshHomeGames?.Invoke();
-                }
-                if (games && shortcut.Profile is int mode && Modes.GetDictonary().ContainsKey(mode))
-                    Program.modeControl.SetPerformanceMode(mode);
-                HideAll();
-            }
-            catch (Exception ex)
-            {
-                if (!IsDisposed) ShowMessage(ex.Message, title);
+                await LaunchSideHubShortcutAsync(shortcut.Path, shortcut.Profile, title, games);
             }
             finally
             {

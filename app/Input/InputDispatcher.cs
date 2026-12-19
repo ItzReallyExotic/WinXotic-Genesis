@@ -44,6 +44,7 @@ namespace GHelper.Input
 
         KeyboardListener listener;
         KeyboardHook hook = new KeyboardHook();
+        readonly object keyRegistrationGate = new();
 
         public InputDispatcher()
         {
@@ -147,6 +148,9 @@ namespace GHelper.Input
 
         public void RegisterKeys()
         {
+            // Serialize hotkey re-registration; repeated calls cannot overlap or duplicate shortcuts.
+            lock (keyRegistrationGate)
+            {
             hook.UnregisterAll();
 
             string actionM1 = AppConfig.GetString("m1");
@@ -225,7 +229,7 @@ namespace GHelper.Input
             for (int slot = 0; slot < AsusKeyboard.LaunchSlots; slot++)
                 if (AsusKeyboard.LaunchCommand(slot).Length > 0)
                     hook.RegisterHotKey(ModifierKeys.Control | ModifierKeys.Shift | ModifierKeys.Alt, Keys.F1 + slot);
-
+            }
         }
 
         private static IEnumerable<ushort> GetActiveMouseComboCarriers()
@@ -675,10 +679,8 @@ namespace GHelper.Input
                 case "ghelper":
                     try
                     {
-                        Program.settingsForm.BeginInvoke(delegate
-                        {
-                            Program.SettingsToggle();
-                        });
+                        // The visibility controller marshals and debounces on its own.
+                        Program.SettingsToggle();
                     }
                     catch (Exception ex)
                     {
