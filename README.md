@@ -4,17 +4,17 @@
 
 # WinXotic Genesis
 
-**Version 2.0.0 (Axiom Intelligence 2.0 release candidate; public v1.0.1 remains stable)** · Windows handheld gaming shell for ASUS ROG Ally and compatible x64 Windows devices.
+**Version 2.0.0 Stable (release 2026-12-18)** · Windows handheld gaming shell for ASUS ROG Ally and compatible x64 Windows devices.
 
 WinXotic Genesis combines the proven WinXotic RC6 backend with the fullscreen Genesis interface. It is an independent product built on the GPL-3.0 WinXotic/G-Helper foundation. Existing `%APPDATA%\GHelper` settings and `%LOCALAPPDATA%\WinXotic` data remain compatible.
 
 ## Download and install
 
-Latest release: **https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/latest**
+Latest stable release: **https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/tag/v2.0.0-stable-20261218** (branch `releases/v2.0.0-stable-20261218`)
 
-- `WinXotic-Genesis-Setup-v1.0.1.exe` — per-user Windows x64 installer wizard (recommended).
-- `WinXotic-Genesis-Portable-v1.0.1.zip` — portable x64 package. Extract it anywhere and run `WinXoticGenesis.exe`.
-- `SHA256SUMS.txt` — SHA-256 hashes for both packages.
+- `WinXotic-Genesis-Setup-v2.0.0.exe` — per-user Windows x64 installer wizard (recommended). SHA-256 `f29910860d6fea041f1d9100dc86d7a4d11a5e0a9bb917d57c2b1209f1286930`.
+- `SHA256SUMS.txt` — SHA-256 hash for the installer.
+- Older `v1.0.1` stable release: **https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/tag/v1.0.1** (`WinXotic-Genesis-Setup-v1.0.1.exe` and `WinXotic-Genesis-Portable-v1.0.1.zip`).
 
 The installer and binaries are **unsigned**. Windows SmartScreen can show a warning; verify the SHA-256 checksum before you run a package. No paid signing service is used.
 
@@ -37,7 +37,7 @@ The installer and binaries are **unsigned**. Windows SmartScreen can show a warn
 - **Direct game launch:** Side Hub Recent Games, Quick Launch, shortcuts and launcher entries now start games directly through the new `SideHubGameLaunchService`. They never create or activate fullscreen WinXotic (`GenesisFullscreenForm`) as an intermediate step. Launch arguments, ROM/emulator targets, save sync, profiles, playtime tracking and launch claims are preserved, and the Side Hub dismisses after a successful start.
 - **One Command Center lifecycle:** all open/close/toggle paths use one thread-safe `SideHubVisibilityController` with `Closed/Opening/Open/Closing` states, a 40 ms high-resolution duplicate guard, safe interruption during transitions and one cleanup path for routes, owned forms, timers and passive overlay state. Foreground focus restore is reliable, and passive overlay mode is used only over a game or WinXotic's own window, not over the desktop. Hotkey registration is serialized and deduplicated.
 - **Responsiveness and resource fixes:** AMD ADLX feature-state queries that could block the UI thread for seconds now run on one serialized background worker throttled to 15 s; peripheral battery refresh uses the provider's 20 s throttle; rapid presses are no longer dropped by low-resolution tick timing.
-- **Validation:** Release build 0 warnings/0 errors. Local commit `808dc116d2b6532332c12bc139baa572cacaa060` after checkpoint `checkpoint-before-sidehub-repair-20261218` (`d523a8a`); not pushed or published. `dist/accept-sidehub-repair.log` passes 59/59 checks on the installed build: one Side Hub window, 100 sequential toggles with no failures or duplicates, 0/100 foreground mismatches, rapid and transition toggles, Quick Launch and Recent shelf PC/emulator/Steam direct launches with no Genesis fullscreen surface, passive overlay style/foreground preservation, Axiom host and sidebar navigation, stable processes/handles and no lifecycle errors. Installer SHA-256 `f29910860d6fea041f1d9100dc86d7a4d11a5e0a9bb917d57c2b1209f1286930`; installed `WinXoticGenesis.dll` SHA-256 `6d62f804d3b4d60a15a7d2b28751757602f1a0cee4b21b5ef201d12adf162e93` matches publish. See `HANDOFF.md` for limits: physical Command Center/controller/touch presses, real gameplay, visual Lossless Scaling capture check, reboot and long stress were not run by the agent; Side Hub App Shortcuts, Favorites and fullscreen library launch were compiled but not runtime-tested in this pass.
+- **Validation and release:** Release build 0 warnings/0 errors. Repair commit `808dc116d2b6532332c12bc139baa572cacaa060` after checkpoint `checkpoint-before-sidehub-repair-20261218` (`d523a8a`); docs commit follows on branch `releases/v2.0.0-stable-20261218`, tag `v2.0.0-stable-20261218`. Published as **WinXotic Genesis v2.0.0 Stable (2026-12-18)**; this is the first stable release of this repair line and no issues have been reported so far. `dist/accept-sidehub-repair.log` passes 59/59 checks on the installed build: one Side Hub window, 100 sequential toggles with no failures or duplicates, 0/100 foreground mismatches, rapid and transition toggles, Quick Launch and Recent shelf PC/emulator/Steam direct launches with no Genesis fullscreen surface, passive overlay style/foreground preservation, Axiom host and sidebar navigation, stable processes/handles and no lifecycle errors. Installer SHA-256 `f29910860d6fea041f1d9100dc86d7a4d11a5e0a9bb917d57c2b1209f1286930`; installed `WinXoticGenesis.dll` SHA-256 `6d62f804d3b4d60a15a7d2b28751757602f1a0cee4b21b5ef201d12adf162e93` matches publish. See `HANDOFF.md` for limits: physical Command Center/controller/touch presses, real gameplay, visual Lossless Scaling capture check, reboot and long stress were not run by the agent; Side Hub App Shortcuts, Favorites and fullscreen library launch were compiled but not runtime-tested in this pass.
 
 ## Axiom Intelligence, neural voice and startup mouse control
 
