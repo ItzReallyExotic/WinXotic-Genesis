@@ -794,6 +794,7 @@ internal partial class GenesisFullscreenView
 
             AddPanelGroup(body, "Automatic downloads");
             AddToggle(body, "Automatically cache matched trailers", "cosmic_trailer_auto_download", true, "Find trailer runs in the background for new games.");
+            AddToggle(body, "Complete Recomp trailers automatically", "recomp_auto_import", false, "Reuse matching library videos, then try Steam and permitted YouTube downloads for installed Recomp games.");
             AddToggle(body, "Find public YouTube links", "cosmic_youtube_auto_discover", true, "Online links are only saved; downloads are started only when you import.");
             AddCycle(body, "YouTube download quality", new[] { "480p (smaller)", "720p", "1080p" },
                 "cosmic_youtube_height", 1, "A compatible H.264/AAC MP4 is produced for every source.");

@@ -376,7 +376,7 @@ namespace GHelper
 
         private void Handheld_Shown(object? sender, EventArgs e)
         {
-            Height = Program.settingsForm.Height;
+            if (TopLevel) Height = Program.settingsForm.Height;
             Program.settingsForm.PositionHudDialog(this);
         }
 

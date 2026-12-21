@@ -81,7 +81,7 @@ internal static class Atmosphere
     }
     public static bool Battery => SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Offline;
     public static int Interval(Climate c) => c.Reduced ? 1000 : c.Quality switch {
-        "Battery Saver" => 100, "Balanced" => 50, "High" => 33, "Maximum" => 25, _ => Battery ? 83 : 40 };
+        "Battery Saver" => 100, "Balanced" => 50, "High" => 33, "Maximum" => 16, _ => Battery ? 33 : 16 };
     public static (byte r,byte g,byte b) Color(Climate c) => c.Tint switch {
         "Violet" => (191,124,255), "Ice" => (201,233,255), "Gold" => (255,181,96), _ => (84,218,255) };
     public static double Seconds => Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
@@ -95,7 +95,8 @@ internal static class Atmosphere
     {
         if (!c.Particles || c.Weather is "Fog" or "Clouds" or "Live") return;
         bool rain=c.Rain, snow=c.Weather=="Snow";
-        int budget=Interval(c) switch { >=80 => 100, >=50 => 180, >=33 => 280, _ => 420 };
+        int budget=c.Quality switch { "Battery Saver" => 100, "Balanced" => 180, "High" => 280,
+            "Automatic" when Battery => 100, _ => 420 };
         int count=(int)(budget*(snow?1.9:rain?1.35:1)*Math.Clamp(c.Density/100d,0,1)*Math.Min(1,Math.Sqrt(w*h/650000))*(rain||snow?1:.44));
         double wind=Math.Clamp(c.Wind/100d,-1,1);
         for(int j=0;j<count;j++)
@@ -134,6 +135,7 @@ internal static class Atmosphere
     {
         AtmosphereAudio.Refresh();
         var clock=new System.Windows.Forms.Timer();
+        long nextCheck=0;
         void Refresh()
         {
             clock.Stop();
@@ -141,15 +143,21 @@ internal static class Atmosphere
             target.Invalidate();
             if(target.Visible && Visible(Active,side)&& !Active.Reduced)
             {
-                clock.Interval=Math.Max(50,Interval(Active));
+                clock.Interval=Interval(Active);
                 clock.Start();
             }
         }
         clock.Tick+=(_,_)=>{
-            if(target.FindForm() is {WindowState:FormWindowState.Minimized} || !target.Visible)return;
-            if(target.FindForm()?.ContainsFocus==true)
+            if(!target.Visible || target.FindForm() is not { } form || form.WindowState==FormWindowState.Minimized)return;
+            // The passive Side Hub deliberately leaves keyboard focus with the game.
+            if(form.ContainsFocus || (side && form is SettingsForm { PassiveOverlay: true }))
             {
-                if(Active.Live) _=LocalWeather.Sync();
+                if(Environment.TickCount64>=nextCheck)
+                {
+                    nextCheck=Environment.TickCount64+5000;
+                    clock.Interval=Interval(Active);
+                    if(Active.Live) _=LocalWeather.Sync();
+                }
                 target.Invalidate();
             }
         };
@@ -167,6 +175,8 @@ internal sealed class ClimateLayer : W.FrameworkElement
     private readonly Func<Climate>? preview;
     private Climate? prior, current;
     private bool paused;
+    private long nextCheck;
+    private int scheduledInterval;
     public void Suspend(bool value){paused=value;Refresh();}
     private double transition, elapsed, previous;
     public ClimateLayer(Func<Climate>? draft=null)
@@ -176,25 +186,54 @@ internal sealed class ClimateLayer : W.FrameworkElement
         Focusable=false;
         ClipToBounds=true;
         Loaded+=(_,_)=>{ Atmosphere.Changed+=Refresh;Refresh();AtmosphereAudio.Refresh(); };
-        Unloaded+=(_,_)=>{ Atmosphere.Changed-=Refresh; timer.Stop(); };
+        Unloaded+=(_,_)=>{ Atmosphere.Changed-=Refresh; StopFrames(); };
         IsVisibleChanged+=(_,_)=>Refresh();
         timer.Tick+=(_,_)=>{
-            if(!IsVisible)return;
-            if(preview==null && Atmosphere.Active.Live) _=LocalWeather.Sync();
-            var scene=preview?.Invoke()??Atmosphere.Active;
-            int interval=scene.Reduced?30000:Atmosphere.Interval(scene);
-            if(timer.Interval.TotalMilliseconds!=interval)timer.Interval=TimeSpan.FromMilliseconds(interval);
+            if(Environment.TickCount64>=nextCheck)
+            {
+                nextCheck=Environment.TickCount64+5000;
+                if(preview==null && Atmosphere.Active.Live) _=LocalWeather.Sync();
+                if(scheduledInterval!=Atmosphere.Interval(preview?.Invoke()??Atmosphere.Active)) Refresh();
+            }
             InvalidateVisual();
         };
     }
-    public void Refresh()
+
+    private double nextFrame;
+    private int frameRate;
+    private void StopFrames()
     {
         timer.Stop();
+        M.CompositionTarget.Rendering -= RenderFrame;
+    }
+
+    private void RenderFrame(object? sender, EventArgs args)
+    {
+        double now = ((M.RenderingEventArgs)args).RenderingTime.TotalSeconds;
+        if(nextFrame==0) nextFrame=now;
+        if(now + .001 < nextFrame) return;
+        double period = 1d / frameRate;
+        // Retain the fractional deadline across refreshes and skip missed frames.
+        nextFrame += (1 + Math.Max(0, Math.Floor((now - nextFrame) / period))) * period;
+        InvalidateVisual();
+    }
+
+    public void Refresh()
+    {
+        StopFrames();
         if(!paused && IsLoaded && IsVisible && (preview!=null || Atmosphere.Visible(Atmosphere.Active,false)))
         {
             previous=Atmosphere.Seconds;
             var scene=preview?.Invoke()??Atmosphere.Active;
-            timer.Interval=TimeSpan.FromMilliseconds(scene.Reduced?30000:Atmosphere.Interval(scene));
+            int interval=scheduledInterval=Atmosphere.Interval(scene);
+            bool animate=!scene.Reduced && interval<=33;
+            if(animate)
+            {
+                frameRate=interval==16 ? 60 : 30;
+                nextFrame=0;
+                M.CompositionTarget.Rendering += RenderFrame;
+            }
+            timer.Interval=TimeSpan.FromMilliseconds(scene.Reduced ? 30000 : animate ? 5000 : interval);
             timer.Start();
         }
         InvalidateVisual();

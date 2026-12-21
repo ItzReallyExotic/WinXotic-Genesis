@@ -177,7 +177,7 @@ namespace GHelper
 
         private void Updates_Shown(object? sender, EventArgs e)
         {
-            Height = Program.settingsForm.Height;
+            if (TopLevel) Height = Program.settingsForm.Height;
             Program.settingsForm.PositionHudDialog(this);
             AlignLabelUpdates();
             LoadUpdates(true);

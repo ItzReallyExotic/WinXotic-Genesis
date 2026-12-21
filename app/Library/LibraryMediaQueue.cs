@@ -401,6 +401,9 @@ internal sealed class LibraryMediaQueue : IDisposable
                     status(reason);
                     continue;
                 }
+                bool recomp = library.Get(game.Path).Platform == "Recompiled";
+                var project = recomp ? RecompiledGameDiscovery.Lookup(game.Path) : null;
+                if (project != null) game = game with { Title = project.Title };
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(operation.Token);
                 timeout.CancelAfter(TimeSpan.FromMinutes(5));
                 var token = timeout.Token;
@@ -412,6 +415,12 @@ internal sealed class LibraryMediaQueue : IDisposable
                     Exception? metadataFailure = null;
                     if (job.Metadata)
                     {
+                        if (project?.Cover is { } coverUrl && !File.Exists(CosmicArtwork.Slots(game.Path, CosmicArtwork.Kind.Cover)))
+                        {
+                            try { await CosmicArtwork.SaveAsync(game.Path, CosmicArtwork.Kind.Cover, coverUrl, token, replace: false); }
+                            catch (Exception ex) when (!token.IsCancellationRequested && ex is HttpRequestException or IOException or ArgumentException or TaskCanceledException)
+                            { Logger.WriteLine("Recomp store artwork: " + ex.GetType().Name); }
+                        }
                         LibraryMetadata? match = null;
                         try
                         {
@@ -493,6 +502,9 @@ internal sealed class LibraryMediaQueue : IDisposable
         }
     }
 
+    private static string MediaTitle(string title) =>
+        string.Concat(title.Where(char.IsLetterOrDigit)).ToUpperInvariant();
+
     private async Task<string> ProcessTrailersAsync(LibraryGame game, Job job, CancellationToken token)
     {
         if (!job.Trailer && !job.Micro && !job.Verify) return "";
@@ -522,6 +534,28 @@ internal sealed class LibraryMediaQueue : IDisposable
             (false, true) => "Missing or unreadable offline full trailer.",
             _ => "Neither offline trailer could be decoded."
         };
+        if (!local && job.Trailer && !job.Replace && job.Url == null && !metadata.AuthorizedTrailer &&
+            library.Get(game.Path).Platform == "Recompiled" && AppConfig.Is("recomp_auto_import") &&
+            AppConfig.IsNotFalse("cosmic_trailer_auto_download"))
+        {
+            var original = library.Games().FirstOrDefault(candidate =>
+                !candidate.Path.Equals(game.Path, StringComparison.OrdinalIgnoreCase) &&
+                MediaTitle(YouTubeTrailerSearch.GameTitle(candidate)) == MediaTitle(game.Name) &&
+                OfflineTrailer.Available(library.Get(candidate.Path).Metadata?.LocalVideo));
+            if (original != null)
+            {
+                var source = library.Get(original.Path).Metadata!.LocalVideo;
+                var reused = await TrailerImporter.ImportLocalAsync(library, game, source, false, null, token);
+                if (reused.Success) return "";
+            }
+            if (AppConfig.IsNotFalse("cosmic_youtube_auto_discover"))
+            {
+                var imported = await TrailerImporter.ImportAutoAsync(library, game,
+                    _ => Task.FromResult(AppConfig.Is("recomp_auto_import")), false, null, token);
+                token.ThrowIfCancellationRequested();
+                return imported.Success ? "" : imported.Message;
+            }
+        }
         bool online = false;
         Exception? providerFailure = null;
         if (job.Trailer && (!local || job.Replace))

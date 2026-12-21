@@ -5,6 +5,45 @@ namespace GHelper.Library;
 
 internal static class RecompiledGameDiscovery
 {
+    internal sealed record Media(string Title, string? Cover);
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Media> MediaByPath =
+        new(StringComparer.OrdinalIgnoreCase);
+    private const string LongshotArt = "https://longshot.magicbean.dev/social/longshot.png";
+    internal static Media? Lookup(string path) => MediaByPath.GetValueOrDefault(path) ??
+        (Path.GetFileName(path).Equals("Longshot.exe", StringComparison.OrdinalIgnoreCase)
+            ? new Media("Longshot", LongshotArt) : null);
+
+    // Use the launcher project id, not the binary name, to find the original game.
+    private static Dictionary<string, Media> ReadCatalog(string recordFile, HashSet<string> installed, CancellationToken token)
+    {
+        var result = new Dictionary<string, Media>(StringComparer.OrdinalIgnoreCase);
+        string path = Path.Combine(Path.GetDirectoryName(recordFile)!, "cache", "pc-catalog.json");
+        if (!File.Exists(path)) return result;
+        try
+        {
+            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (file.Length > 64 * 1024 * 1024) return result;
+            using var data = JsonDocument.Parse(file);
+            if (!data.RootElement.TryGetProperty("apps", out var apps) || apps.ValueKind != JsonValueKind.Array) return result;
+            foreach (var app in apps.EnumerateArray())
+            {
+                token.ThrowIfCancellationRequested();
+                if (app.ValueKind != JsonValueKind.Object || ReadString(app, "id") is not { } id || !installed.Contains(id)) continue;
+                string? title = ReadString(app, "game");
+                if (string.IsNullOrWhiteSpace(title) || title.Length > 160) continue;
+                string? url = ReadString(app, "cover");
+                result[id] = new(title.Trim(), IsStoreCover(url) ? url : null);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException or InvalidOperationException)
+        { Logger.WriteLine("Recomp catalog skipped: " + ex.GetType().Name); }
+        return result;
+    }
+
+    internal static bool IsStoreCover(string? source) =>
+        source == LongshotArt || Uri.TryCreate(source, UriKind.Absolute, out var url) && url.Scheme == "https" && url.IsDefaultPort &&
+        url.UserInfo.Length == 0 && url.Host == "recompstore.com" && url.AbsolutePath.StartsWith("/media/pc-", StringComparison.Ordinal);
+
     // RecompLauncher documents its Windows library default and the actual game
     // binaries separately from the upstream setup and builder executables.
     internal static IEnumerable<ImportedGame> ScanDefault(CancellationToken token)
@@ -55,7 +94,9 @@ internal static class RecompiledGameDiscovery
             if (document.RootElement.ValueKind != JsonValueKind.Object ||
                 !document.RootElement.TryGetProperty("installed", out var installed) || installed.ValueKind != JsonValueKind.Object)
                 return result;
-            foreach (var property in installed.EnumerateObject().Take(3000))
+            var entries = installed.EnumerateObject().Take(3000).ToArray();
+            var catalog = ReadCatalog(recordFile, entries.Select(e => e.Name).ToHashSet(StringComparer.OrdinalIgnoreCase), token);
+            foreach (var property in entries)
             {
                 token.ThrowIfCancellationRequested();
                 var entry = property.Value;
@@ -63,8 +104,16 @@ internal static class RecompiledGameDiscovery
                     (entry.TryGetProperty("build_cut", out var interrupted) && interrupted.ValueKind == JsonValueKind.True)) continue;
                 string? folder = ReadString(entry, "path"), relative = ReadString(entry, "exe");
                 if (string.IsNullOrWhiteSpace(folder) || string.IsNullOrWhiteSpace(relative) ||
-                    !Path.IsPathFullyQualified(folder) || Path.IsPathRooted(relative)) continue;
+                    !Path.IsPathFullyQualified(folder)) continue;
                 string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)) + Path.DirectorySeparatorChar;
+                if (Path.IsPathRooted(relative))
+                {
+                    // Relocated installs can have an absolute path inside the managed library.
+                    if (!Path.IsPathFullyQualified(relative)) continue;
+                    string managed = Path.Combine(Path.GetPathRoot(Environment.SystemDirectory)!, "Recomp Library") + Path.DirectorySeparatorChar;
+                    if (!root.StartsWith(managed, StringComparison.OrdinalIgnoreCase)) continue;
+                    root = managed;
+                }
                 string path = Path.GetFullPath(Path.Combine(root, relative));
                 if (!path.StartsWith(root, StringComparison.OrdinalIgnoreCase) ||
                     !Path.GetExtension(path).Equals(".exe", StringComparison.OrdinalIgnoreCase) || !IsWindowsExecutable(path)) continue;
@@ -72,6 +121,8 @@ internal static class RecompiledGameDiscovery
                 if (name.Length > 160) continue;
                 string? tag = ReadString(entry, "tag");
                 if (tag?.Length > 80) tag = null;
+                if (catalog.TryGetValue(property.Name, out var media)) MediaByPath[path] = media;
+                else MediaByPath.TryRemove(path, out _);
                 result.Add(new(new LibraryGame(path, null, name,
                     [new("Play", LibraryActionKind.Executable, path, WorkingDirectory: Path.GetDirectoryName(path)!)],
                     RecompVersion: tag), "Recompiled", Artwork: ReadArtwork(recordFile, entry)));

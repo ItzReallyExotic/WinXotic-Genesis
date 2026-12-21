@@ -210,14 +210,17 @@ public partial class SettingsForm
         }
     }
 
+    private readonly Dictionary<HudPage, (Control Surface, Func<int,int> Fit)> shelfLayouts = [];
+
     private void AddGameShelf(HudPage page)
     {
         bool recompiled = page == HudPage.Recompiled;
         const int columns = 3;
-        const int batchSize = 18;
+        const int batchSize = 9;
+        int start = 0;
         var covers = new TableLayoutPanel
         {
-            AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Top,
+            Height = 0, Dock = DockStyle.Top,
             ColumnCount = columns, GrowStyle = TableLayoutPanelGrowStyle.AddRows
         };
         for (int index = 0; index < columns; index++)
@@ -225,7 +228,17 @@ public partial class SettingsForm
 
         var empty = CreateHudLabel(recompiled ? "Looking for installed recompilations…" : "Games appear here after you play them.", 10, HudMuted);
         empty.Height = HudPixels(30);
-        var section = CosmicStack(covers, empty);
+        var pager = new Panel { Height = HudPixels(30), Visible = false };
+        var previous = CreateHudLink("Previous", "Previous games");
+        var nextPage = CreateHudLink("Next", "Next games");
+        previous.Dock = DockStyle.Left;
+        nextPage.Dock = DockStyle.Right;
+        previous.Width = nextPage.Width = HudPixels(100);
+        var number = CreateHudLabel("", 9, HudMuted);
+        number.Dock = DockStyle.Fill;
+        number.TextAlign = ContentAlignment.MiddleCenter;
+        pager.Controls.AddRange([number, previous, nextPage]);
+        var section = CosmicStack(covers, empty, pager);
         var viewport = hudViewport!;
         (LibraryGame Game, DateTimeOffset Played, bool InLibrary)[] recent = [];
         var checkedCovers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -238,14 +251,32 @@ public partial class SettingsForm
         var artworkLookup = new SemaphoreSlim(1);
         CancellationTokenSource? artwork = null;
 
-        void LoadMore()
+        previous.Click += (_, _) => ShowPage(start - batchSize);
+        nextPage.Click += (_, _) => ShowPage(start + batchSize);
+
+        void ShowPage(int offset)
         {
-            if (artwork == null || covers.Controls.Count >= recent.Length) return;
+            if (artwork == null || offset < 0 || offset >= recent.Length) return;
+            start = offset;
+            LoadPage();
+        }
+
+        void LoadPage()
+        {
+            if (artwork == null) return;
             var token = artwork.Token;
-            int start = covers.Controls.Count;
+            if (start >= recent.Length) start = 0;
+            pager.Visible = recent.Length > batchSize;
+            previous.Enabled = start > 0;
+            nextPage.Enabled = start + batchSize < recent.Length;
+            number.Text = $"{start / batchSize + 1} / {(recent.Length + batchSize - 1) / batchSize}";
             covers.SuspendLayout();
             try
             {
+                foreach (Control old in covers.Controls.Cast<Control>().ToArray()) old.Dispose();
+                covers.RowStyles.Clear();
+                covers.RowCount = 0;
+                coverTiles.Clear();
                 foreach (var item in recent.Skip(start).Take(batchSize))
                 {
                     var game = item.Game;
@@ -275,7 +306,7 @@ public partial class SettingsForm
                     var button = CosmicControl(game.Name, OpenGame);
                     button.Dock = DockStyle.Bottom;
                     button.AutoEllipsis = true;
-                    button.Enter += (_, _) => viewport.BeginInvoke(LoadNearEnd);
+
                     tile.Controls.Add(image);
                     tile.Controls.Add(button);
                     image.Disposed += (_, _) => image.Image?.Dispose();
@@ -304,7 +335,12 @@ public partial class SettingsForm
                     _ = LoadRecentCoverAsync(game, image, checkedCovers, artworkLookup, token, fetch: !recompiled);
                 }
             }
-            finally { covers.ResumeLayout(); }
+            finally
+            {
+                // Keep the grid within the sidebar even when the last row is incomplete.
+                covers.Height = covers.RowStyles.Count * HudPixels(156);
+                covers.ResumeLayout();
+            }
             QueueHudLayout();
         }
 
@@ -394,25 +430,54 @@ public partial class SettingsForm
                 await section.InvokeAsync(() =>
                 {
                     if (token.IsCancellationRequested || section.IsDisposed) return;
-                    recent = played.Values.OrderByDescending(item => item.Played)
+                    var snapshot = played.Values.OrderByDescending(item => item.Played)
                         .ThenBy(item => item.Game.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
-                    foreach (Control tile in covers.Controls.Cast<Control>().ToArray()) tile.Dispose();
-                    coverTiles.Clear();
-                    clips = resolved;
-                    covers.RowStyles.Clear();
-                    covers.Visible = recent.Length > 0;
-                    if (recompiled) empty.Text = "No installed recompilations found. Import an existing folder above.";
-                    empty.Visible = recent.Length == 0;
-                    LoadMore();
+                    // Snapshot reads recreate the action arrays. Compare their contents so
+                    // returning from a child route does not tear down unchanged live hosts.
+                    if (!recompiled && snapshot.Length == recent.Length && covers.Controls.Count > 0 &&
+                        resolved.Count == clips.Count && resolved.All(kv => clips.TryGetValue(kv.Key, out var old) && old == kv.Value) &&
+                        snapshot.Zip(recent).All(pair => pair.First.InLibrary == pair.Second.InLibrary &&
+                            pair.First.Game with { Actions = pair.Second.Game.Actions } == pair.Second.Game &&
+                            (pair.First.Game.Actions ?? []).SequenceEqual(pair.Second.Game.Actions ?? [])))
+                    {
+                        recent = snapshot;
+                        foreach (var row in recent.Skip(start).Take(covers.Controls.Count))
+                            if (coverTiles.TryGetValue(row.Game.Path, out var image))
+                                _ = LoadRecentCoverAsync(row.Game, image, checkedCovers, artworkLookup, token);
+                        previews?.Queue();
+                        return;
+                    }
+                    recent = snapshot;
+                    section.SuspendLayout();
+                    covers.SuspendLayout();
+                    try
+                    {
+
+
+                        clips = resolved;
+
+                        covers.Visible = recent.Length > 0;
+                        if (recompiled) empty.Text = "No installed recompilations found. Import an existing folder above.";
+                        empty.Visible = recent.Length == 0;
+                        LoadPage();
+                    }
+                    finally
+                    {
+                        covers.ResumeLayout();
+                        section.ResumeLayout();
+                    }
+                    QueueHudLayout();
                 }, token);
                 if (recompiled && !token.IsCancellationRequested)
                 {
-                    var artworkUpdates = new Progress<string>(path =>
+                    QueueRecompMedia(recent.Select(row => row.Game), library);
+                    refreshRecompArtwork = path =>
                     {
                         if (token.IsCancellationRequested || !coverTiles.TryGetValue(path, out var target) || target.IsDisposed) return;
                         var item = recent.FirstOrDefault(row => row.Game.Path.Equals(path, StringComparison.OrdinalIgnoreCase));
                         if (item.Game != null) _ = LoadRecentCoverAsync(item.Game, target, checkedCovers, artworkLookup, token, fetch: false);
-                    });
+                    };
+                    var artworkUpdates = new Progress<string>(refreshRecompArtwork);
                     await RecompArtwork.PopulateAsync(recent.Select(item => item.Game).ToArray(), artworkSources, artworkUpdates, token);
                 }
 
@@ -429,15 +494,10 @@ public partial class SettingsForm
                 artwork?.Cancel();
                 artwork?.Dispose();
                 artwork = null;
+                if (recompiled) refreshRecompArtwork = null;
                 previews?.Stop();
             }
         };
-        void LoadNearEnd()
-        {
-            if (!viewport.IsDisposed && hudPage == page &&
-                viewport.AutoScrollMinSize.Height + viewport.AutoScrollPosition.Y - viewport.ClientSize.Height < HudPixels(240))
-                LoadMore();
-        }
         var previousShelfFocus = moveRecentGameFocus;
         moveRecentGameFocus = (focused, direction) =>
         {
@@ -446,21 +506,41 @@ public partial class SettingsForm
 
             int index = covers.Controls.GetChildIndex(tile);
             int next = index + columns * direction;
-            if (direction > 0 && next >= covers.Controls.Count && covers.Controls.Count < recent.Length)
-                LoadMore();
-
-            // Let directional navigation leave the shelf when there is no next row.
-            if (next < 0 || (direction > 0 && index / columns == (covers.Controls.Count - 1) / columns))
-                return false;
+            if (direction > 0 && index / columns == (covers.Controls.Count - 1) / columns)
+            {
+                if (start + batchSize >= recent.Length) return false;
+                ShowPage(start + batchSize);
+                next = index % columns;
+            }
+            else if (next < 0)
+            {
+                if (start == 0) return false;
+                ShowPage(start - batchSize);
+                next += batchSize;
+            }
             var destination = covers.Controls[Math.Min(next, covers.Controls.Count - 1)];
             destination.Controls.OfType<Button>().Single().Focus();
-            viewport.ScrollControlIntoView(destination);
             return true;
         };
-        viewport.Scroll += (_, _) => { previews?.Queue(); LoadNearEnd(); };
-        viewport.MouseWheel += (_, _) => viewport.BeginInvoke(LoadNearEnd);
         section.Disposed += (_, _) => { previews?.Dispose(); artwork?.Cancel(); artwork?.Dispose(); };
         AddHudSection(section, page, HudGlyph.Controller, recompiled ? "Installed recompilations" : "Recently played", fullWidth: true);
+        var surface = section.Parent!;
+        shelfLayouts[page] = (surface, available =>
+        {
+            int rows = covers.RowStyles.Count;
+            if (rows == 0) return 0;
+            int chrome = surface.Padding.Vertical + (pager.Visible ? pager.Height : 0);
+            int rowHeight = RouteLayout.ShelfRow(available, chrome, rows, HudPixels(65), HudPixels(156));
+            if (covers.Height != rowHeight * rows)
+            {
+                covers.SuspendLayout();
+                foreach (RowStyle style in covers.RowStyles) style.Height = rowHeight;
+                covers.Height = rows * rowHeight;
+                covers.ResumeLayout(true);
+                previews?.Queue();
+            }
+            return chrome + rows * rowHeight;
+        });
     }
 
     private static async Task LoadRecentCoverAsync(LibraryGame game, PictureBox target, HashSet<string> checkedCovers,

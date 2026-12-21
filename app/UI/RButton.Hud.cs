@@ -44,7 +44,7 @@ namespace GHelper.UI
             if (hud.Icon != HudGlyph.None)
             {
                 var iconCenter = hud.Centered ? center : new Point(bounds.Left + Px(25), center.Y);
-                HudDrawing.Icon(graphics, hud.Icon, iconCenter, Px(hud.Centered ? 23 : 26),
+                HudDrawing.Icon(graphics, hud.Icon, iconCenter, Math.Min(bounds.Height, Px(hud.Centered ? 23 : 26)),
                     hud.Centered && !Activated && !hud.ColorizeIcon ? hud.Muted : hud.Accent);
             }
 

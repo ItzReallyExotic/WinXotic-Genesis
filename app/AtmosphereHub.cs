@@ -164,6 +164,8 @@ internal sealed class AtmosphereHub : Form
         city.Foreground=name.Foreground=Ink("#D8F6FF");
         city.CaretBrush=name.CaretBrush=M.Brushes.White;
         city.ToolTip="City to send to Open-Meteo";System.Windows.Automation.AutomationProperties.SetName(city,"City");
+        city.Text=LocalWeather.Query;
+        city.KeyDown+=async (_,e)=>{if(e.Key==I.Key.Enter){e.Handled=true;await Update(false);}};
         live.Children.Add(city);
         live.Children.Add(Row(Button("Look up city",async()=>await Update(false)),Button("Use my location",async()=>await Update(true)),
             Button("Expand preview",Expand)));
@@ -216,7 +218,13 @@ internal sealed class AtmosphereHub : Form
         bool ok=gps?await LocalWeather.Locate():await LocalWeather.Sync(city.Text,true);
         if(IsDisposed)return;
         BindReport();
-        if(ok)Select(Climate.Factory[0]);else status.Text="No update. Check city, connection or location permission.";
+        if(ok)
+        {
+            city.Text=LocalWeather.Query;
+            Select(Climate.Factory[0]);
+            status.Text="Location saved. Apply atmosphere to enable live weather.";
+        }
+        else status.Text=LocalWeather.Status.Trim();
     }
     private void Select(Climate c)
     {
@@ -229,9 +237,19 @@ internal sealed class AtmosphereHub : Form
         status.Text="Preview  ·  "+c.Name+"     Changes apply only when saved to the dashboard.";
         ControlsForPage();
     }
-    private void Apply()
+    private async void Apply()
     {
-        if(draft.Live && LocalWeather.Report==null){status.Text="Look up a city or use device location first.";return;}
+        if(draft.Enabled && city.Text.Trim().Length>0 && city.Text.Trim()!=LocalWeather.Query)
+        {
+            var selection=draft;
+            status.Text="Checking city…";
+            bool found=await LocalWeather.Sync(city.Text,true);
+            if(IsDisposed || draft!=selection)return;
+            BindReport();
+            if(!found){status.Text=LocalWeather.Status.Trim();return;}
+            Select(Climate.Factory[0]);
+        }
+        if(draft.Live && !LocalWeather.HasLocation){status.Text="Look up a city or use device location first.";return;}
         Atmosphere.Apply(draft);status.Text=draft.Enabled?"Applied  ·  "+draft.Name:"Weather effects off";
     }
     private void ControlsForPage()

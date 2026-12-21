@@ -1,5 +1,9 @@
 # WinXotic Genesis handoff
 
+## 2.1.0-alpha.5
+
+The new settings layout and trailer focus path still need visual verification. See the validation report for the limits of completed tests. [Release notes](RELEASE-v2.1.0-alpha.5.md) · [Validation](docs/ALLY-RENDER-AUDIT.md)
+
 ## 2.1.0-alpha.4 · 21 December 2026
 
 The release branch and tag are releases/v2.1.0-alpha.4 and v2.1.0-alpha.4. The tag identifies a clean snapshot of the tested source. Use the attached SHA256SUMS.txt for binaries. Preserve the stable tag. Continue with isolated automated tests. First measure immediate cold requests, then profile frame pacing under simultaneous inference and playback, then verify provisioning and rollback in a separate Windows environment. Do not include personal data in fixtures.

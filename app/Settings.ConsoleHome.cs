@@ -144,7 +144,11 @@ public partial class SettingsForm
         {
             if (ReferenceEquals(consoleHomeOpenCancel, cancel)) consoleHomeOpenCancel = null;
             cancel.Dispose();
-            if (ReferenceEquals(consoleHome, openedHome)) consoleHome = null;
+            if (ReferenceEquals(consoleHome, openedHome))
+            {
+                consoleHome = null;
+                if (!IsDisposed && !Disposing) sensorTimer.Enabled = Visible || sensorsAlways;
+            }
             Interlocked.CompareExchange(ref consoleHomeOpeningGeneration, 0, generation);
         }
     }

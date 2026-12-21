@@ -1,5 +1,9 @@
 # WinXotic dependencies
 
+## 2.1.0-alpha.5
+
+Sidebar fitting reuses WinForms controls and the existing HUD pager. No package changes. [Release notes](RELEASE-v2.1.0-alpha.5.md) · [Validation](docs/ALLY-RENDER-AUDIT.md)
+
 ## Automated Ally regression · 2026-12-20
 
 Standby initialization uses the existing LLamaSharp, KokoroSharp and NAudio versions. No new runtime dependency or paid service was added. [Evidence](docs/AXIOM-ISOLATED-REGRESSION.md)

@@ -12,6 +12,7 @@ namespace GHelper.Mode
 
         private static bool customFans = false;
         private static int customPower = 0;
+        internal static int AppliedPowerTarget => Volatile.Read(ref customPower);
 
         private int _cpuUV = 0;
         private int _igpuUV = 0;
@@ -188,6 +189,10 @@ namespace GHelper.Mode
                     await Task.Delay(TimeSpan.FromMilliseconds(1000), ct);
                     ct.ThrowIfCancellationRequested();
                     AutoPower();
+                    ct.ThrowIfCancellationRequested();
+                    TdpTelemetry.Invalidate();
+                    if (!settings.IsDisposed && settings.IsHandleCreated)
+                        settings.BeginInvoke(() => settings.RefreshSensors(true));
                     
                     var command = AppConfig.GetModeString("mode_command");
                     if (command is not null)
@@ -404,6 +409,7 @@ namespace GHelper.Mode
                 Program.acpi.DeviceSet(AsusACPI.PPT_APUA3, limit_total, "PowerLimit A3");
                 Program.acpi.DeviceSet(AsusACPI.PPT_APUA0, limit_slow, "PowerLimit A0");
                 customPower = limit_total;
+                TdpTelemetry.Invalidate();
             }
             else if (isAMD)
             {
@@ -618,7 +624,7 @@ namespace GHelper.Mode
                 if (smu == null) return false;
                 PowerLimits? lim = smu.GetPowerLimits();
                 if (lim == null) return false;
-                double value = lim.Slow > 0 ? lim.Slow : lim.Stapm;
+                double value = lim.Stapm > 0 ? lim.Stapm : lim.Slow;
                 if (value is > 0 and <= 500)
                 {
                     watts = (int)Math.Round(value);

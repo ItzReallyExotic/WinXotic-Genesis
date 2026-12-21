@@ -186,6 +186,11 @@ internal static partial class ScreenNavigation
         private readonly bool ownerClipChanged;
         private readonly IButtonControl? originalCancelButton;
         private int headerHeight;
+        private readonly Size initialContent;
+        private readonly int initialDpi;
+        private bool positioning;
+        private readonly bool fitSettings;
+        private float appliedScale = 1;
         private bool expanded;
         private DialogResult? leaving;
         private ushort previousInput;
@@ -256,6 +261,20 @@ internal static partial class ScreenNavigation
             concealHud = !fullscreen && owner is SettingsForm or Library.CosmicLibraryForm or Library.LibraryDialog or Library.CosmicAppearancePage or Streaming.ExoticPlayStationPage;
             if (screen.TopLevel && screen.Owner != null) screen.Owner = null;
             screen.TopMost = false;
+            fitSettings = !fullscreen && owner is SettingsForm && screen is
+                (Fans or Handheld or Updates or Matrix or Slash or Extra or AsusMouseSettings or AsusHeadsetSettings or AsusKeyboardSettings);
+            initialContent = screen.ClientSize;
+            if (fitSettings)
+            {
+                initialContent = new Size(Math.Max(screen.MinimumSize.Width, screen.ClientSize.Width),
+                    Math.Max(screen.MinimumSize.Height, screen is Fans fans
+                        ? Math.Max(fans.SliderHeight, screen.ClientSize.Height) : screen.ClientSize.Height));
+                // Font-based autoscaling would apply the fit factor twice.
+                if (screen.AutoScaleMode == AutoScaleMode.Font) screen.AutoScaleMode = AutoScaleMode.None;
+                screen.AutoSize = false;
+                screen.AutoScroll = false;
+            }
+            initialDpi = screen.DeviceDpi;
             screen.TopLevel = false;
             screen.FormBorderStyle = FormBorderStyle.None;
             screen.DialogResult = DialogResult.None;
@@ -323,20 +342,29 @@ internal static partial class ScreenNavigation
                 else
                 {
                     var area = Screen.FromControl(owner).WorkingArea;
-                    if (!fullscreen && owner.TopLevel && (owner.ClientSize.Width < screen.Width || owner.ClientSize.Height < screen.Height + 52))
+                    if (owner.TopLevel)
                     {
-                        owner.MaximumSize = Size.Empty;
-                        var size = new Size(Math.Min(area.Width, Math.Max(owner.Width, screen.Width + 12)),
-                            Math.Min(area.Height, Math.Max(owner.Height, screen.Height + 54)));
-                        owner.Bounds = new Rectangle(Math.Clamp(owner.Left, area.Left, area.Right - size.Width),
-                            Math.Clamp(owner.Top, area.Top, area.Bottom - size.Height), size.Width, size.Height);
-                        expanded = true;
+                        var target = RouteLayout.Fit(area, owner.Bounds, owner.Size - owner.ClientSize,
+                            new Size(Math.Max(initialContent.Width, screen.MinimumSize.Width), Math.Max(initialContent.Height, screen.MinimumSize.Height)), headerHeight);
+                        if (target != owner.Bounds)
+                        {
+                            expanded = true;
+                            owner.MaximumSize = Size.Empty;
+                            owner.Bounds = target;
+                        }
                     }
                 }
                 Position();
                 if (screen is RForm themed) themed.InitTheme();
                 screen.Show();
                 shell.Show();
+                if (!fullscreen && !Completed)
+                {
+                    screen.Shown += ViewportChanged;
+                    if (fitSettings) screen.Layout += SettingsLayoutChanged;
+                    screen.DpiChangedAfterParent += ViewportChanged;
+                    Position();
+                }
                 if (Completed) return;
                 foreach (var (control, _, _) in prior)
                 {
@@ -424,15 +452,88 @@ internal static partial class ScreenNavigation
 
         private void Position()
         {
-            if (Completed || screen.IsDisposed) return;
-            shell.Bounds = owner.ClientRectangle;
-            int header = Math.Min(headerHeight, shell.ClientSize.Height);
-            body.Bounds = new Rectangle(0, header, shell.ClientSize.Width, shell.ClientSize.Height - header);
-            body.AutoScroll = !fullscreen && (screen.MinimumSize.Width > body.ClientSize.Width ||
-                screen.MinimumSize.Height > body.ClientSize.Height);
-            screen.Bounds = new Rectangle(Point.Empty, fullscreen ? body.ClientSize :
-                new Size(Math.Max(body.ClientSize.Width, screen.MinimumSize.Width),
-                    Math.Max(body.ClientSize.Height, screen.MinimumSize.Height)));
+            if (Completed || screen.IsDisposed || positioning) return;
+            positioning = true;
+            try
+            {
+                shell.Bounds = owner.ClientRectangle;
+                int header = Math.Min(headerHeight, shell.ClientSize.Height);
+                body.Bounds = new Rectangle(0, header, shell.ClientSize.Width, shell.ClientSize.Height - header);
+                if (fullscreen)
+                {
+                    screen.Bounds = body.ClientRectangle;
+                    return;
+                }
+                if (fitSettings)
+                {
+                    FitSettings();
+                    return;
+                }
+                body.AutoScroll = screen.MinimumSize.Width > body.ClientSize.Width ||
+                    screen.MinimumSize.Height > body.ClientSize.Height;
+                screen.Bounds = new Rectangle(body.AutoScrollPosition,
+                    new Size(Math.Max(body.ClientSize.Width, screen.MinimumSize.Width),
+                        Math.Max(body.ClientSize.Height, screen.MinimumSize.Height)));
+            }
+            finally { positioning = false; }
+        }
+
+        private bool fitPending;
+        private void SettingsLayoutChanged(object? sender, LayoutEventArgs e)
+        {
+            if (positioning || fitPending || Completed || !screen.IsHandleCreated) return;
+            fitPending = true;
+            screen.BeginInvoke(() => { fitPending = false; Position(); });
+        }
+
+        private void FitSettings()
+        {
+            var viewport = body.ClientSize;
+            if (viewport.Width <= 0 || viewport.Height <= 0) return;
+            double dpi = (double)screen.DeviceDpi / Math.Max(1, initialDpi);
+            int width = (int)Math.Round(initialContent.Width * dpi);
+            int height = (int)Math.Round(initialContent.Height * dpi);
+            // Docked stacks can grow after hardware discovery or a tab change.
+            int stack = screen is Fans fans ? fans.SliderHeight :
+                screen.Controls.Cast<Control>().Where(c => c.Visible && c.Dock is DockStyle.Top or DockStyle.Bottom)
+                    .Sum(c => c.Height) + screen.Padding.Vertical;
+            if (stack > viewport.Height)
+                height = Math.Max(height, (int)Math.Ceiling((stack + 4) / appliedScale));
+            float target = RouteLayout.ScaleToFit(viewport, new Size(width, height));
+            if (stack > viewport.Height || target < appliedScale - 0.001f ||
+                (target > appliedScale + 0.001f && stack * target / appliedScale <= viewport.Height))
+            {
+                float factor = target / appliedScale;
+                if (Math.Abs(factor - 1) > 0.001f)
+                {
+                    screen.SuspendLayout();
+                    try
+                    {
+                        screen.Scale(new SizeF(factor, factor));
+                        ScaleFonts(screen, factor);
+                        appliedScale = target;
+                    }
+                    finally { screen.ResumeLayout(true); }
+                }
+            }
+            screen.Bounds = body.ClientRectangle;
+        }
+
+        private readonly Dictionary<Control, Font> scaledFonts = new();
+        private void ScaleFonts(Control root, float factor)
+        {
+            // Process explicit fonts before the inherited parent font changes.
+            foreach (Control child in root.Controls) ScaleFonts(child, factor);
+            if (root is not Form && !System.ComponentModel.TypeDescriptor.GetProperties(root)[nameof(Control.Font)]!.ShouldSerializeValue(root)) return;
+            var old = root.Font;
+            var scaled = new Font(old.FontFamily, Math.Max(1, old.Size * factor), old.Style, old.Unit);
+            root.Font = scaled;
+            if (scaledFonts.Remove(root, out var previous)) previous.Dispose();
+            else root.Disposed += (_, _) =>
+            {
+                if (scaledFonts.Remove(root, out var last)) last.Dispose();
+            };
+            scaledFonts[root] = scaled;
         }
 
         private void ScreenClosed(object? sender, FormClosedEventArgs args) => Complete(screen.DialogResult, false);
@@ -466,6 +567,9 @@ internal static partial class ScreenNavigation
             screen.FormClosed -= ScreenClosed;
             owner.Disposed -= OwnerDisposed;
             owner.ClientSizeChanged -= ViewportChanged;
+            screen.Shown -= ViewportChanged;
+            screen.Layout -= SettingsLayoutChanged;
+            screen.DpiChangedAfterParent -= ViewportChanged;
             bool handedOff = false;
             try
             {

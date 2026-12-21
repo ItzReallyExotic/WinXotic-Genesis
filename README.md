@@ -1,4 +1,5 @@
 <p align="center">
+
   <img src="docs/winxotic-banner.jpg" width="1280" alt="WinXotic Genesis banner">
 </p>
 
@@ -6,13 +7,25 @@
 
 Windows x64 gaming shell for ASUS ROG Ally and Ally X. This prerelease includes local Axiom voice and chat, customizable atmosphere effects, simultaneous trailers and controller navigation.
 
+## Side Hub sizing and trailer focus
+
+Side Hub icons fit the rail. Use Previous and Next for additional games or controls. Focusing a Recently Played game starts its full trailer when available.
+
+## Ally X update · 21 December 2026
+
+Home keeps simultaneous trailers and transparent Atmosphere effects. Recomp auto-import can fill missing covers and trailers for installed games. The Ally X TDP target follows the active power profile when hardware readings are unavailable. [Rendering investigation and test limits](docs/ALLY-RENDER-AUDIT.md)
+
+## Weather location
+
+In Atmosphere Hub, enter a city and press Enter or choose Look up city. Apply atmosphere enables the live scene. The saved city remains available when another preset is selected.
+
 ## Download
 
-**[2.1.0-alpha.4 prerelease](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/tag/v2.1.0-alpha.4)** · 21 December 2026 · Unsigned
+**[2.1.0-alpha.5 prerelease](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/tag/v2.1.0-alpha.5)** · 21 December 2026 · Unsigned
 
-[Installer](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.1.0-alpha.4/WinXotic-Genesis-Setup-v2.1.0-alpha.4.exe) · [Portable ZIP](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.1.0-alpha.4/WinXotic-Genesis-Portable-v2.1.0-alpha.4.zip) · [Checksums](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.1.0-alpha.4/SHA256SUMS.txt) · [Previous stable release](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/tag/v2.0.0-stable-20261218)
+[Installer](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.1.0-alpha.5/WinXotic-Genesis-Setup-v2.1.0-alpha.5.exe) · [Portable ZIP](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.1.0-alpha.5/WinXotic-Genesis-Portable-v2.1.0-alpha.5.zip) · [Checksums](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.1.0-alpha.5/SHA256SUMS.txt) · [Previous stable release](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/tag/v2.0.0-stable-20261218)
 
-[Release notes](RELEASE-v2.1.0-alpha.4.md) · [Validation](docs/AXIOM-ISOLATED-REGRESSION.md) · [Tracker](TRACKER.md) · [Handoff](HANDOFF.md) · [Changelog](CHANGELOG.md)
+[Release notes](RELEASE-v2.1.0-alpha.5.md) · [Validation](docs/ALLY-RENDER-AUDIT.md) · [Tracker](TRACKER.md) · [Handoff](HANDOFF.md) · [Changelog](CHANGELOG.md)
 
 Back up your user folders before upgrading. Select a local chat model in Axiom → Runtime. Missing chat weights require an initial download. Cold replies and frame pacing under load remain open issues. See the release notes for installation and rollback.
 
@@ -28,7 +41,7 @@ Back up your user folders before upgrading. Select a local chat model in Axiom �
 2. Run Setup or extract the full portable ZIP into a new directory. Use one copy at a time. Both variants use local per-user data.
 3. Open Axiom → Runtime. Chat weights require an initial download unless already present. Choose Gemma 4 E4B (about 4.98 GB) or Qwen3 4B (about 2.50 GB). Automatic mode considers available local weights, memory and battery. Kokoro, Whisper and keyword files are included.
 
-The README inside the binary packages predates publication. This page and the [release notes](RELEASE-v2.1.0-alpha.4.md) contain the current download and rollback instructions.
+See the [release notes](RELEASE-v2.1.0-alpha.5.md) for upgrade and rollback instructions.
 
 ## Validation on Ally X
 

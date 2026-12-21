@@ -190,6 +190,37 @@ internal static class TrailerDownload
                 {
                     // Sample the body of the trailer and leave the opening and ending cards outside the montage.
                     double start = selection?.Start ?? Math.Max(0, sourceDuration - clipLength) * (clips == 1 ? 0.25 : 0.17 + 0.56 * index / (clips - 1));
+                    // Avoid sampling sustained fades in automatic montages. Stay inside this cut's interval.
+                    if (clips > 1 && selection == null)
+                    {
+                        async Task<int> BlackSamples(double offset)
+                        {
+                            string report = await RunToolAsync(tools[0], ["-nostdin", "-v", "error",
+                                "-protocol_whitelist", localProtocols, "-threads", "2", "-ss", Time(offset),
+                                "-t", Time(clipLength), "-i", path, "-an", "-sn", "-dn", "-vf",
+                                "fps=4,scale=96:54,blackframe=amount=98:threshold=22,metadata=mode=print:key=lavfi.blackframe.pblack:file=-",
+                                "-f", "null", "-"], token).ConfigureAwait(false);
+                            return report.Split("lavfi.blackframe.pblack=").Length - 1;
+                        }
+                        int black = await BlackSamples(start).ConfigureAwait(false);
+                        if (black >= 2)
+                        {
+                            double spacing = (sourceDuration - clipLength) * 0.56 / (clips - 1);
+                            double shift = Math.Min(2 * clipLength, (spacing - clipLength) / 2);
+                            if (shift > 0)
+                            {
+                                foreach (double candidate in new[] { start + shift, start - shift })
+                                {
+                                    if (candidate < 0 || candidate + clipLength > sourceDuration) continue;
+                                    int score = await BlackSamples(candidate).ConfigureAwait(false);
+                                    if (score >= black) continue;
+                                    start = candidate;
+                                    black = score;
+                                    if (black == 0) break;
+                                }
+                            }
+                        }
+                    }
                     arguments.AddRange(["-protocol_whitelist", localProtocols, "-threads", "2", "-ss", Time(start),
                         "-t", Time(clipLength), "-i", path]);
                     filters.Add($"[{index}:v:0]{scale},setpts=PTS-STARTPTS[v{index}]");

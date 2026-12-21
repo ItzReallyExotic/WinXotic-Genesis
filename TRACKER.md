@@ -1,5 +1,9 @@
 # WinXotic Genesis tracker
 
+## 2.1.0-alpha.5
+
+Layout math and persistence tests passed. Visual checks remain pending. [Release notes](RELEASE-v2.1.0-alpha.5.md) · [Validation](docs/ALLY-RENDER-AUDIT.md)
+
 ## 2.1.0-alpha.4 · 21 December 2026
 
 Verified in the isolated regression series — 240 managed checks, 72 service checks, 22 segmentation and related checks, 39 controller steps, 13 preset previews and ten simultaneous spoken turns. Open — immediate cold latency, frame pacing, extended battery, clean install and migration. Signing remains outstanding.

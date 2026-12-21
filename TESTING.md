@@ -1,5 +1,9 @@
 # WinXotic testing
 
+## 2.1.0-alpha.5
+
+HudReadings --route-fit passed 180 page geometries, 60 rail cases and one to three shelf rows. The --layout run passed 13 storage checks. These are isolated checks, not on-screen validation. [Release notes](RELEASE-v2.1.0-alpha.5.md) · [Validation](docs/ALLY-RENDER-AUDIT.md)
+
 ## Automated Ally regression · 2026-12-20
 
 Added isolated genesis-playback and genesis-windows, reply-latency and silent-output. Input masks pass through the host controller handler. Automated controller coverage does not establish physical hardware acceptance. [Evidence](docs/AXIOM-ISOLATED-REGRESSION.md)

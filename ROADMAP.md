@@ -1,5 +1,9 @@
 # WinXotic roadmap
 
+## 2.1.0-alpha.5
+
+Verify touch targets and label readability on device across all three Fans tabs, all nine settings routes and a library spanning multiple pages. [Release notes](RELEASE-v2.1.0-alpha.5.md) · [Validation](docs/ALLY-RENDER-AUDIT.md)
+
 ## Automated Ally regression · 2026-12-20
 
 Reduce latency before standby finishes. Compare isolated mixed rendering with a matched isolated baseline and validate provisioning separately. [Evidence](docs/AXIOM-ISOLATED-REGRESSION.md)

@@ -134,8 +134,8 @@ namespace GHelper
             var crown = new Panel { Dock = DockStyle.Top, Height = HudPixels(37), AccessibleName = "WinXotic crown" };
             crown.Paint += (_, e) => HudDrawing.Icon(e.Graphics, HudGlyph.Crown,
                 new Point(crown.Width / 2, crown.Height / 2), HudPixels(25), HudAccent);
-            var railLinks = new Panel { Dock = DockStyle.Fill, BackColor = HudRail, AutoScroll = true };
-            HiddenScrollbars.Attach(railLinks);
+            var railLinks = new HudPaintPanel { Dock = DockStyle.Fill, BackColor = HudRail };
+
             var power = ConfigureHudLink(new HudSidebarButton(), "", "Power menu", HudGlyph.Shutdown);
             hudRailColors[power] = Color.Coral;
             toolTip.SetToolTip(power, "Power menu");
@@ -234,7 +234,7 @@ namespace GHelper
                 Padding = new Padding(0, 0, 0, HudPixels(6))
             };
 
-            var viewport = new HudViewport { Dock = DockStyle.Fill, AutoScroll = true, TabStop = false };
+            var viewport = new HudViewport { Dock = DockStyle.Fill, TabStop = false };
             hudViewport = viewport;
             Atmosphere.Attach(viewport, true);
             Atmosphere.Attach(railLinks, true);
@@ -297,11 +297,11 @@ namespace GHelper
             {
                 HighlightHudDrop(null);
                 viewport.SuspendLayout();
-                viewport.AutoScrollPosition = Point.Empty;
+
                 heading.Text = pageLinks.First(link => link.Page == hudPage).Button.AccessibleName;
                 bool quick = hudPage == HudPage.Quick;
                 ApplyCosmicHudLayers();
-                viewport.AutoScroll = !quick;
+
                 filters.Visible = quick;
                 profiles.Visible = quick && !editingHud && hudFilter is HudFilter.All or HudFilter.System;
                 edit.Visible = quick;
@@ -524,7 +524,7 @@ namespace GHelper
         private void AddHudSection(Panel section, HudPage page, HudGlyph icon, string heading,
             HudFilter filter = HudFilter.All, bool fullWidth = false)
         {
-            var surface = new Panel { BackColor = Color.Transparent };
+            var surface = new HudPaintPanel { BackColor = Color.Transparent };
             surface.Paint += (_, e) =>
             {
                 HudDrawing.Surface(e.Graphics, surface.ClientRectangle, HudPixels(12), HudSurface, HudBorder);
@@ -606,8 +606,8 @@ namespace GHelper
         private void InitializeHudPager(Panel viewport)
         {
             hudPager = new Panel { Visible = false, BackColor = HudBackground };
-            hudPrevious = CreateHudLink("‹", "Previous Performance tiles");
-            hudNext = CreateHudLink("›", "Next Performance tiles");
+            hudPrevious = CreateHudLink("‹", "Previous page");
+            hudNext = CreateHudLink("›", "Next page");
             hudPrevious.Dock = DockStyle.Left;
             hudNext.Dock = DockStyle.Right;
             hudPrevious.Width = hudNext.Width = HudPixels(40);
@@ -681,6 +681,17 @@ namespace GHelper
             if (CommitPerformanceLayout()) LayoutHudCards();
         }
 
+        // A transparent child asks its parent to paint the animated backdrop.
+        // Present the backdrop, surface and heading in the same paint transaction.
+        private sealed class HudPaintPanel : Panel
+        {
+            internal HudPaintPanel()
+            {
+                DoubleBuffered = true;
+                ResizeRedraw = true;
+            }
+        }
+
         private sealed class HudViewport : Panel
         {
             internal HudViewport()
@@ -715,7 +726,7 @@ namespace GHelper
                 int gap = HudPixels(overview ? 3 : 5);
                 int total = Math.Max(1, viewport.Width);
                 int half = Math.Max(1, (total - gap) / 2);
-                var scroll = viewport.AutoScrollPosition;
+
                 var visibleCards = new List<(Control Surface, int Height, bool FullWidth)>();
                 var ordered = performance ? OrderedPerformanceCards() : hudCards.Where(card => card.Page == hudPage);
                 var eligible = ordered.Where(HudCardAvailable)
@@ -760,9 +771,22 @@ namespace GHelper
                     i += pair ? 2 : 1;
                 }
 
+                // Allocate the remaining height to the live grid after measuring the action rows.
+                if (shelfLayouts.TryGetValue(hudPage, out var shelf))
+                {
+                    int index = rows.FindIndex(r => visibleCards[r.First].Surface == shelf.Surface);
+                    if (index >= 0)
+                    {
+                        var row = rows[index];
+                        int free = viewport.ClientSize.Height - gap - rows.Sum(r => r.Height + gap) + row.Height;
+                        int height = shelf.Fit(free);
+                        if (height > 0) rows[index] = (row.First, row.Count, height);
+                    }
+                }
+
                 int pagerHeight = HudPixels(31);
                 List<List<(int First, int Count, int Height)>> pages = [[]];
-                bool needsPager = performance && rows.Sum(row => row.Height + gap) + gap > viewport.ClientSize.Height;
+                bool needsPager = rows.Sum(row => row.Height + gap) + gap > viewport.ClientSize.Height;
                 int reserved = needsPager ? pagerHeight + gap : 0;
                 int remaining = viewport.ClientSize.Height - reserved - gap;
                 foreach (var row in rows)
@@ -784,12 +808,12 @@ namespace GHelper
                 int y = gap;
                 foreach (var row in shownRows)
                 {
-                    visibleCards[row.First].Surface.Bounds = new Rectangle(scroll.X, y + scroll.Y, visibleCards[row.First].FullWidth ? total : half, row.Height);
+                    visibleCards[row.First].Surface.Bounds = new Rectangle(0, y, visibleCards[row.First].FullWidth ? total : half, row.Height);
                     if (row.Count == 2)
-                        visibleCards[row.First + 1].Surface.Bounds = new Rectangle(half + gap + scroll.X, y + scroll.Y, half, row.Height);
+                        visibleCards[row.First + 1].Surface.Bounds = new Rectangle(half + gap, y, half, row.Height);
                     y += row.Height + gap;
                 }
-                viewport.AutoScrollMinSize = performance ? Size.Empty : new Size(0, y);
+
                 hudPager!.Visible = pages.Count > 1;
                 if (hudPager.Visible)
                 {

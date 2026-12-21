@@ -9,16 +9,62 @@ public partial class SettingsForm
 {
     private LibraryMediaQueue? backgroundMedia;
 
+    private Action<string>? refreshRecompArtwork;
+    private readonly HashSet<string> queuedRecomp = new(StringComparer.OrdinalIgnoreCase);
+
+    private void QueueRecompMedia(IEnumerable<LibraryGame> games, GameLibrary library)
+    {
+        bool covers = AppConfig.IsNotFalse("cosmic_metadata_auto");
+        bool trailers = AppConfig.IsNotFalse("cosmic_trailer_auto_download");
+        if (backgroundMedia == null || (!covers && !trailers)) return;
+        var states = library.States();
+        var pending = games.Where(game =>
+        {
+            var metadata = states.GetValueOrDefault(game.Path)?.Metadata;
+            return (covers && !File.Exists(CosmicArtwork.Slots(game.Path, CosmicArtwork.Kind.Cover)) ||
+                trailers && (!OfflineTrailer.Available(metadata?.LocalVideo) || !OfflineTrailer.Available(metadata?.LocalMicroVideo)))
+                && queuedRecomp.Add(game.Path);
+        }).ToArray();
+        if (pending.Length == 0) return;
+        Logger.WriteLine($"Recomp media queue: {pending.Length} installed titles with missing artwork or trailers");
+        backgroundMedia.Enqueue(pending, covers, trailers);
+    }
+
+    private async Task QueueInstalledRecompAsync(GameLibrary catalog)
+    {
+        if (!AppConfig.IsNotFalse("cosmic_metadata_auto") && !AppConfig.IsNotFalse("cosmic_trailer_auto_download")) return;
+        try
+        {
+            var games = await Task.Run(() =>
+            {
+                var entries = RecompiledGameDiscovery.ScanDefault(CancellationToken.None).ToArray();
+                var paths = entries.Select(e => e.Game.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                foreach (var game in catalog.Import(entries.Select(e => e.Game)))
+                    catalog.Save(game.Path, catalog.Get(game.Path) with { Platform = "Recompiled" });
+                var states = catalog.States();
+                return catalog.Games().Where(g => (paths.Contains(g.Path) ||
+                    states.GetValueOrDefault(g.Path)?.Platform == "Recompiled") && File.Exists(g.Path)).ToArray();
+            });
+            if (!IsDisposed && !Disposing) QueueRecompMedia(games, catalog);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
+        { Logger.Capture("Installed Recomp media discovery", ex); }
+    }
+
     private void AddCosmicSettings()
     {
         var catalog = new GameLibrary();
         backgroundMedia = new LibraryMediaQueue(catalog,
             message => fullscreenLibrary?.ShowMediaStatus(message),
-            path => fullscreenLibrary?.RefreshMedia(path));
+            path =>
+            {
+                fullscreenLibrary?.RefreshMedia(path);
+                refreshRecompArtwork?.Invoke(path);
+            });
         Disposed += (_, _) => backgroundMedia.Dispose();
         // Defer the first catalog snapshot until the startup message loop is running.
         var start = new System.Windows.Forms.Timer { Interval = 1000 };
-        start.Tick += (_, _) =>
+        start.Tick += async (_, _) =>
         {
             start.Dispose();
             if (AppConfig.IsNotFalse("cosmic_trailer_auto_download") && !AppConfig.Is("cosmic_trailer_backfill_v4"))
@@ -27,6 +73,7 @@ public partial class SettingsForm
                     false, true, start: false, micro: true);
                 AppConfig.Set("cosmic_trailer_backfill_v4", 1);
             }
+            await QueueInstalledRecompAsync(catalog);
             backgroundMedia.ResumeWork();
         };
         start.Start();

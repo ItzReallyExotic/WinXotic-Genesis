@@ -1,5 +1,9 @@
 # WinXotic architecture
 
+## 2.1.0-alpha.5
+
+RouteLayout measures the working area and reserves the navigation header. ScreenNavigation fits embedded settings pages. The sidebar arranges visible icons and renders nine games per shelf page. [Release notes](RELEASE-v2.1.0-alpha.5.md) · [Validation](docs/ALLY-RENDER-AUDIT.md)
+
 ## Automated Ally regression · 2026-12-20
 
 LocalLlm prepares the decoder under its existing inference semaphore. Neural voice loading uses a separate single-flight gate. The dashboard remembers an inactive clip only while the original game remains selected. [Evidence](docs/AXIOM-ISOLATED-REGRESSION.md)

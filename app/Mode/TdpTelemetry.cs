@@ -18,11 +18,30 @@ internal static class TdpTelemetry
     internal static Func<int?>? ConfiguredReaderOverride { get; set; }
     internal static Func<int?>? HardwareReaderOverride { get; set; }
 
+    // Expire both readback caches when the controller actually changes the limit.
+    // A probe already in flight must not repopulate them for the previous mode.
+    private static int revision;
+    private static int loggedProfile = -1;
+    internal static int Revision => Volatile.Read(ref revision);
+    internal static void Invalidate()
+    {
+        lock (Gate)
+        {
+            Interlocked.Increment(ref revision);
+            lastAcpiProbe = lastSmuProbe = -SmuCacheMs;
+            cachedAcpi = cachedSmu = null;
+        }
+    }
+
     internal static TdpReading Read()
     {
         int? configured = ConfiguredReaderOverride?.Invoke() ?? ReadConfigured();
         int? hardware = HardwareReaderOverride?.Invoke() ?? ReadHardware();
-        return TdpReading.Resolve(configured, hardware);
+        var reading = TdpReading.Resolve(configured, hardware);
+        int mode = Modes.GetCurrent();
+        if (Interlocked.Exchange(ref loggedProfile, mode) != mode)
+            Logger.WriteLine($"TDP status profile={mode} watts={reading.Watts} source={reading.Source}");
+        return reading;
     }
 
     internal static int? ReadConfigured()
@@ -33,29 +52,39 @@ internal static class TdpTelemetry
             int current = ally.CurrentTdpLimit;
             if (current > 0) return current;
         }
+        // The saved slider is not the running target when profile power is off.
+        if (AppConfig.ContainsModel("RC72LA") && !AppConfig.IsApplyPower())
+        {
+            int applied = ModeControl.AppliedPowerTarget;
+            if (applied > 0) return applied;
+            return TdpReading.AllyXProfileTarget(Modes.GetCurrentBase(), SystemInformation.PowerStatus.PowerLineStatus);
+        }
         return configured;
     }
 
     private static int? ReadHardware()
     {
-        int? acpi = ReadAcpi();
+        int generation = Revision;
+        int? acpi = ReadAcpi(generation);
+        if (acpi.HasValue) return acpi;
 
         long now = Environment.TickCount64;
         lock (Gate)
         {
-            if (now - lastSmuProbe < SmuCacheMs) return acpi ?? cachedSmu;
+            if (now - lastSmuProbe < SmuCacheMs) return cachedSmu;
         }
 
         int? smu = ProbeSmu();
         lock (Gate)
         {
+            if (generation != revision) return null;
             cachedSmu = smu;
             lastSmuProbe = now;
         }
-        return acpi ?? smu;
+        return smu;
     }
 
-    private static int? ReadAcpi()
+    private static int? ReadAcpi(int generation)
     {
         long now = Environment.TickCount64;
         lock (Gate)
@@ -77,6 +106,7 @@ internal static class TdpTelemetry
         }
         lock (Gate)
         {
+            if (generation != revision) return null;
             cachedAcpi = value;
             lastAcpiProbe = now;
         }

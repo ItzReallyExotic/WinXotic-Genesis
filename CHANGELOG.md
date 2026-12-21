@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.1.0-alpha.5
+
+Sized the sidebar rail to visible icons and paged overflowing cards and game shelves. Fans and Power reserves both columns. Nine settings routes fit the space below Back. Focused trailers now work with audio-bearing previews. Buffered Atmosphere repainting, persisted weather location, included Recomp media and refreshed TDP targets. [Release notes](RELEASE-v2.1.0-alpha.5.md) · [Validation](docs/ALLY-RENDER-AUDIT.md)
+
 ## 2.1.0-alpha.4 · 21 December 2026
 
 Added resource-aware standby preparation, segmented local speech, stream-specific volume and cancellable playback. Fixed Atmosphere ownership, manual trailer restoration and controller focus. Added one bounded decoder retry and automated desktop isolation.

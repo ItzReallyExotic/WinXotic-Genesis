@@ -1,5 +1,9 @@
 # WinXotic build instructions
 
+## 2.1.0-alpha.5
+
+Build with Build-Exotic.ps1. The route geometry helper is shared with the HudReadings harness. [Release notes](RELEASE-v2.1.0-alpha.5.md) · [Validation](docs/ALLY-RENDER-AUDIT.md)
+
 ## Automated Ally regression · 2026-12-20
 
 Use a fresh temporary test output for each library fixture. Build the native candidate through Build-Exotic.ps1. Store all logs, personal assets and binaries outside this repository. [Evidence](docs/AXIOM-ISOLATED-REGRESSION.md)

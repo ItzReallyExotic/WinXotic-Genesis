@@ -273,7 +273,8 @@ internal static class CosmicArtwork
         }
         if (!Uri.TryCreate(source, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps ||
             !(uri.Host.EndsWith(".steamgriddb.com", StringComparison.OrdinalIgnoreCase) ||
-              uri.Host.EndsWith(".steamstatic.com", StringComparison.OrdinalIgnoreCase) || uri.Host == "images.igdb.com"))
+              uri.Host.EndsWith(".steamstatic.com", StringComparison.OrdinalIgnoreCase) || uri.Host == "images.igdb.com" ||
+              Library.RecompiledGameDiscovery.IsStoreCover(source)))
             throw new IOException("The artwork provider returned an unsupported image URL.");
 
         using var response = await Client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, ct);

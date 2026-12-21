@@ -84,20 +84,14 @@ public partial class SettingsForm
             marker.Invalidate();
         }
 
-        int ScrollDirection()
-        {
-            if (moving == null || !rail.ClientRectangle.Contains(pointer) || !rail.VerticalScroll.Visible) return 0;
-            int edge = Math.Min(moving.Button.Height / 2, rail.ClientSize.Height / 4);
-            int scroll = -rail.AutoScrollPosition.Y;
-            if (pointer.Y < edge && scroll > 0) return -1;
-            return pointer.Y >= rail.ClientSize.Height - edge && scroll < rail.AutoScrollMinSize.Height - rail.ClientSize.Height ? 1 : 0;
-        }
-
         void Arrange(bool animate)
         {
             if (ordered.Length == 0) { timer.Stop(); return; }
+            int height = RouteLayout.RailHeight(rail.ClientSize.Height, ordered.Length, HudPixels(37));
+            foreach (var entry in ordered)
+                if (entry.Button.Height != height) entry.Button.Height = height;
             var slots = Slots();
-            int scroll = rail.AutoScrollPosition.Y;
+
             int width = rail.ClientSize.Width;
             bool smooth = animate && !GHelper.Library.CosmicLibraryForm.ReduceMotion;
             long now = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -115,7 +109,7 @@ public partial class SettingsForm
                     else if (i > insertionIndex && i <= originalIndex) source--;
                 }
                 var button = ordered[source].Button;
-                int top = slots[i] + scroll;
+                int top = slots[i];
                 if (moving?.Button == button)
                 {
                     int min = Math.Min(0, top);
@@ -132,7 +126,7 @@ public partial class SettingsForm
                 if (button.Top != top || button.Width != width || button.Left != 0)
                     button.SetBounds(0, top, width, button.Height);
             }
-            bool keepRunning = settling || ScrollDirection() != 0;
+            bool keepRunning = settling;
             lastFrame = keepRunning ? now : 0;
             timer.Enabled = keepRunning && rail.Visible;
         }
@@ -144,7 +138,7 @@ public partial class SettingsForm
             if (rail.ClientRectangle.Contains(pointer))
             {
                 var slots = Slots();
-                int center = pointer.Y - rail.AutoScrollPosition.Y - grabOffset + moving!.Button.Height / 2;
+                int center = pointer.Y - grabOffset + moving!.Button.Height / 2;
                 next = originalIndex;
                 while (next > 0 && center <= slots[next - 1] + ordered[next - 1].Button.Height / 2) next--;
                 while (next < ordered.Length - 1 && center >= slots[next + 1] + ordered[next + 1].Button.Height / 2) next++;
@@ -153,28 +147,13 @@ public partial class SettingsForm
             SetMarker(next < 0 || next == originalIndex ? null : ordered[next].Button, next > originalIndex);
         }
 
-        timer.Tick += (_, _) =>
-        {
-            if (moving != null && rail.ClientRectangle.Contains(pointer) && rail.VerticalScroll.Visible)
-            {
-                int edge = Math.Min(moving.Button.Height / 2, rail.ClientSize.Height / 4);
-                int direction = ScrollDirection();
-                if (direction != 0)
-                {
-                    int scroll = Math.Clamp(-rail.AutoScrollPosition.Y + direction * Math.Max(1, edge / 3), 0,
-                        Math.Max(0, rail.AutoScrollMinSize.Height - rail.ClientSize.Height));
-                    if (scroll != -rail.AutoScrollPosition.Y) rail.AutoScrollPosition = new Point(0, scroll);
-                    Preview(pointer);
-                }
-            }
-            Arrange(true);
-        };
+        timer.Tick += (_, _) => Arrange(true);
 
         arrangeSidebar = () =>
         {
             ordered = LoadSidebarLayout().Where(item => !item.Hidden)
                 .Select(item => sidebarEntries.First(entry => entry.Page == item.Page)).ToArray();
-            rail.AutoScrollMinSize = new Size(0, ordered.Sum(entry => entry.Button.Height));
+
             Arrange(false);
         };
         rail.VisibleChanged += (_, _) =>
@@ -188,7 +167,7 @@ public partial class SettingsForm
         };
         rail.SizeChanged += (_, _) => Arrange(false);
         rail.ClientSizeChanged += (_, _) => Arrange(false);
-        rail.Scroll += (_, _) => Arrange(false);
+
         rail.DpiChangedAfterParent += (_, _) => arrangeSidebar();
         rail.Disposed += (_, _) => { timer.Dispose(); menu.Dispose(); };
 
@@ -196,7 +175,7 @@ public partial class SettingsForm
         {
             var button = entry.Button;
             button.Dock = DockStyle.None;
-            // Width follows the viewport, so these controls contribute only to the panel's vertical scroll extent.
+            // Slots are sized from the available rail height.
             button.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             if (button.ContextMenuStrip == null) button.ContextMenuStrip = menu;
             button.CanReorder = () => !sidebarDraggingLocked && moving == null;
@@ -222,7 +201,7 @@ public partial class SettingsForm
                 int upper = Math.Max(0, rail.ClientSize.Height - button.Height);
                 int top = Math.Clamp(pointer.Y - grabOffset, 0, upper);
                 if (button.Top != top) button.Top = top;
-                if (before != insertionIndex || ScrollDirection() != 0)
+                if (before != insertionIndex)
                 {
                     if (GHelper.Library.CosmicLibraryForm.ReduceMotion) Arrange(false);
                     else if (rail.Visible) timer.Start();
@@ -314,11 +293,11 @@ public partial class SettingsForm
         }
         finally { rail.ResumeLayout(true); }
         arrangeSidebar?.Invoke();
-        if (focused != null && rail is ScrollableControl viewport)
+        if (focused != null)
         {
             var target = focused.Visible ? focused : buttons[HudPage.Home];
             target.Focus();
-            viewport.ScrollControlIntoView(target);
+
         }
     }
 

@@ -49,7 +49,7 @@ namespace GHelper.Ally
 
         static int tdpMin = 6;
         static int tdpStable = tdpMin;
-        static int tdpCurrent = -1;
+        static volatile int tdpCurrent = -1;
 
         static volatile bool autoTDP = false;
         private static int timerRunning;
@@ -358,6 +358,7 @@ namespace GHelper.Ally
             Program.acpi.DeviceSet(AsusACPI.PPT_APUC1, tdp, null);
 
             tdpCurrent = tdp;
+            GHelper.Mode.TdpTelemetry.Invalidate();
         }
 
         private void Timer_Elapsed(object? sender, System.Timers.ElapsedEventArgs e)
@@ -433,6 +434,7 @@ namespace GHelper.Ally
         {
             autoTDP = !autoTDP;
             tdpCurrent = -1;
+            GHelper.Mode.TdpTelemetry.Invalidate();
 
             if (!autoTDP)
             {

@@ -18,7 +18,10 @@ internal sealed class RecentTrailerShelf : IDisposable
         internal ElementHost? Surface;
         internal Video? Player;
         internal readonly string? Full = full;
-        internal bool FullPlaying;
+        internal Video? FocusPlayer;
+        internal EventHandler? Align;
+        internal EventHandler? PresentPreview;
+        internal EventHandler? PresentFocus;
         internal bool Opened;
         internal bool Failed;
     }
@@ -99,8 +102,8 @@ internal sealed class RecentTrailerShelf : IDisposable
     internal void Queue()
     {
         if (disposed) return;
-        Silence();
-        if (!settle.Enabled) settle.Start();
+        settle.Stop();
+        settle.Start();
     }
 
     internal void Sync()
@@ -140,7 +143,14 @@ internal sealed class RecentTrailerShelf : IDisposable
             Stretch = Stretch.UniformToFill, IsMuted = true, Volume = 0, Focusable = false
         };
         tile.Player = video;
-        var host = new ElementHost { Dock = DockStyle.Fill, TabStop = false, Child = video, Cursor = Cursors.Hand };
+        // The same host owns the preview and the optional audio-bearing focus clip.
+        var frame = new System.Windows.Controls.Grid { ClipToBounds = true, Background = System.Windows.Media.Brushes.Black };
+        frame.Children.Add(video);
+        var host = new ElementHost
+        {
+            AutoSize = false, Bounds = tile.Cover.Bounds, TabStop = false,
+            BackColor = System.Drawing.Color.Black, Child = frame, Cursor = Cursors.Hand
+        };
         tile.Surface = host;
         bool Current() => !disposed && ReferenceEquals(tile.Player, video);
         video.MediaEnded += (_, _) =>
@@ -153,31 +163,62 @@ internal sealed class RecentTrailerShelf : IDisposable
         video.MediaOpened += (_, _) =>
         {
             if (!Current()) return;
+            if (!video.HasVideo) { Fail(tile, new InvalidDataException("Missing video stream")); return; }
             tile.Opened = true;
-            if (ReferenceEquals(audible, tile)) PlayAudio(tile);
+            tile.PresentPreview = PresentWhenPlaying(video, () =>
+            {
+                if (!Current() || host.IsDisposed) return;
+                tile.PresentPreview = null;
+                host.BringToFront();
+                if (ReferenceEquals(audible, tile)) PlayAudio(tile);
+            });
         };
-        video.MouseMove += (_, args) =>
+        frame.MouseMove += (_, args) =>
         {
             if (Current() && args.StylusDevice == null) TrackPointer();
         };
-        video.MouseLeave += (_, _) => TrackPointer();
-        video.MouseLeftButtonUp += (_, args) =>
+        frame.MouseLeave += (_, _) => TrackPointer();
+        frame.MouseLeftButtonUp += (_, args) =>
         {
             if (!Current()) return;
             args.Handled = true;
             Silence();
             tile.Launch();
         };
-        video.MouseRightButtonUp += (_, args) =>
+        frame.MouseRightButtonUp += (_, args) =>
         {
             if (!Current()) return;
             args.Handled = true;
             Silence();
             tile.Edit?.Invoke();
         };
-        tile.Cover.Controls.Add(host);
+        tile.Align = (_, _) => { if (Current() && !host.IsDisposed) host.Bounds = tile.Cover.Bounds; };
+        tile.Cover.LocationChanged += tile.Align;
+        tile.Cover.SizeChanged += tile.Align;
+        tile.Cover.Parent!.Controls.Add(host);
+        host.SendToBack();
         video.Source = new Uri(tile.Path, UriKind.Absolute);
         video.Play();
+    }
+
+    // MediaOpened describes the stream, not a presented frame. Observe the
+    // running media clock across a WPF composition pass before transferring
+    // ownership of the visible surface. A close cancels the subscription.
+    private static EventHandler PresentWhenPlaying(Video video, Action present)
+    {
+        TimeSpan? submitted = null;
+        void Rendering(object? sender, EventArgs args)
+        {
+            if (video.IsBuffering || !video.HasVideo || video.NaturalVideoWidth == 0 ||
+                video.Position <= TimeSpan.Zero || !video.IsArrangeValid) return;
+            var frame = ((RenderingEventArgs)args).RenderingTime;
+            if (submitted == null) { submitted = frame; return; }
+            if (submitted == frame) return;
+            CompositionTarget.Rendering -= Rendering;
+            video.Dispatcher.InvokeAsync(present, System.Windows.Threading.DispatcherPriority.Loaded);
+        }
+        CompositionTarget.Rendering += Rendering;
+        return Rendering;
     }
 
     private void Fail(Tile tile, Exception error)
@@ -190,7 +231,7 @@ internal sealed class RecentTrailerShelf : IDisposable
     internal void SelectForAudio(PictureBox? cover, string input = "cover")
     {
         var selected = tiles.Find(t => t.Cover == cover);
-        if (!enabled() || AppConfig.Is("cosmic_trailer_mute")) selected = null;
+        if (!enabled()) selected = null;
         previousPoint = Cursor.Position;
         pointerOwnsFocus = input == "pointer" && selected != null;
         if (ReferenceEquals(selected, audible)) return;
@@ -210,42 +251,92 @@ internal sealed class RecentTrailerShelf : IDisposable
     private void PlayAudio(Tile tile)
     {
         if (tile.Player is not { } video || !tile.Opened) return;
-        if (!video.HasAudio && !tile.FullPlaying && tile.Full != null)
+        if (tile.Full != null && tile.Surface?.Child is System.Windows.Controls.Grid frame)
         {
-            // Legacy micro trailers were encoded without an audio track. Switch only
-            // this tile to the paired local full video so picture and sound stay in sync.
-            tile.FullPlaying = true;
-            tile.Opened = false;
-            video.Source = new Uri(tile.Full, UriKind.Absolute);
-            video.Play();
+            if (tile.FocusPlayer != null) return;
+            // Audio-bearing previews also need the full trailer on focus. Keep the preview
+            // running silently until the focused full clip is ready in the same visual.
+            var full = new Video
+            {
+                LoadedBehavior = Behavior.Manual, UnloadedBehavior = Behavior.Close,
+                Stretch = Stretch.UniformToFill, IsMuted = true, Volume = 0,
+                Focusable = false, IsHitTestVisible = false, Opacity = 0
+            };
+            tile.FocusPlayer = full;
+            bool Current() => ReferenceEquals(tile.FocusPlayer, full) && ReferenceEquals(audible, tile);
+            void ResumePreview()
+            {
+                if (!Current()) return;
+                ReleaseFocus(tile);
+                EnableSound(video);
+            }
+            full.MediaOpened += (_, _) =>
+            {
+                if (!Current()) return;
+                if (!full.HasVideo) { ResumePreview(); return; }
+                tile.PresentFocus = PresentWhenPlaying(full, () =>
+                {
+                    if (!Current()) return;
+                    tile.PresentFocus = null;
+                    full.Opacity = 1;
+                    Logger.WriteLine($"Shelf full trailer playing tile={tiles.IndexOf(tile)} duration={full.NaturalDuration}");
+                    EnableSound(full);
+                });
+            };
+            full.MediaEnded += (_, _) =>
+            {
+                if (!Current()) return;
+                try { full.Position = TimeSpan.Zero; full.Play(); }
+                catch (InvalidOperationException) { ResumePreview(); }
+            };
+            full.MediaFailed += (_, _) => ResumePreview();
+            frame.Children.Add(full);
+            full.Source = new Uri(tile.Full, UriKind.Absolute);
+            full.Play();
             return;
         }
+        EnableSound(video);
+    }
+
+    private static void EnableSound(Video video)
+    {
         video.Volume = TrailerAudioPolicy.MainVolume(AppConfig.Get("cosmic_trailer_volume", 20));
         video.IsMuted = AppConfig.Is("cosmic_trailer_mute");
-        Logger.WriteLine($"Shelf audio track={video.HasAudio} full={tile.FullPlaying} volume={video.Volume:F2} muted={video.IsMuted}");
+        Logger.WriteLine($"Shelf audio track={video.HasAudio} volume={video.Volume:F2} muted={video.IsMuted}");
+    }
+
+    private void ReleaseFocus(Tile tile)
+    {
+        if (tile.FocusPlayer is not { } full) return;
+        if (tile.PresentFocus != null) CompositionTarget.Rendering -= tile.PresentFocus;
+        tile.PresentFocus = null;
+        tile.FocusPlayer = null;
+        try { full.IsMuted = true; full.Close(); }
+        catch (InvalidOperationException ex) { Logger.WriteLine("Focus trailer close: " + ex.GetType().Name); }
+        finally { if (full.Parent is System.Windows.Controls.Grid frame) frame.Children.Remove(full); }
     }
 
     private void Silence()
     {
-        if (audible is { Player: { } player } tile)
+        if (audible is { } tile)
         {
+            audible = null;
+            if (tile.Player is { } player) player.IsMuted = true;
+            ReleaseFocus(tile);
             Logger.WriteLine("Shelf audio released");
-            player.IsMuted = true;
-            if (tile.FullPlaying && tile.Cover.Visible && !tile.Cover.IsDisposed)
-            {
-                tile.FullPlaying = false;
-                tile.Opened = false;
-                player.Source = new Uri(tile.Path, UriKind.Absolute);
-                player.Play();
-            }
         }
-        audible = null;
     }
 
     private void Close(Tile tile)
     {
         if (ReferenceEquals(audible, tile)) audible = null;
-        tile.Opened = tile.FullPlaying = false;
+        ReleaseFocus(tile);
+        if (tile.PresentPreview != null) CompositionTarget.Rendering -= tile.PresentPreview;
+        tile.PresentPreview = null;
+        tile.Cover.LocationChanged -= tile.Align;
+        tile.Cover.SizeChanged -= tile.Align;
+        tile.Align = null;
+        tile.Opened = false;
         var video = tile.Player;
         tile.Player = null;
         if (video == null) return;

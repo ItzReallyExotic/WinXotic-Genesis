@@ -1,5 +1,9 @@
 # WinXotic security
 
+## 2.1.0-alpha.5
+
+Page fitting and game paging run locally. They require no additional access to user data. [Release notes](RELEASE-v2.1.0-alpha.5.md) · [Validation](docs/ALLY-RENDER-AUDIT.md)
+
 ## Automated Ally regression · 2026-12-20
 
 The automated desktop is created without switching the interactive desktop. It shares the Windows account. Use disposable, microphone-off test data and local weights only. [Evidence](docs/AXIOM-ISOLATED-REGRESSION.md)

@@ -1,5 +1,9 @@
 # WinXotic recovery
 
+## 2.1.0-alpha.5
+
+Exit both processes and restore the previous installation with its matching user data backup. [Release notes](RELEASE-v2.1.0-alpha.5.md) · [Validation](docs/ALLY-RENDER-AUDIT.md)
+
 ## Automated Ally regression · 2026-12-20
 
 The baseline checkpoint e6f7ca7 predates the latency and controller work. These tests require no installed rollback. Disable standby preparation under Runtime if additional memory pressure occurs. [Evidence](docs/AXIOM-ISOLATED-REGRESSION.md)

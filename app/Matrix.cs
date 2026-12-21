@@ -662,7 +662,7 @@ namespace GHelper
 
         public void FormPosition()
         {
-            if (Height < Program.settingsForm.Height)
+            if (TopLevel && Height < Program.settingsForm.Height)
                 Height = Program.settingsForm.Height;
 
             Program.settingsForm.PositionHudDialog(this);

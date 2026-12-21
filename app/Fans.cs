@@ -48,6 +48,11 @@ namespace GHelper
         {
 
             InitializeComponent();
+            // Reserve the slider and chart columns together.
+            AutoSize = false;
+            int columns = panelSliders.Width + panelFans.MinimumSize.Width;
+            MinimumSize = new Size(columns, MinimumSize.Height);
+            Width = Math.Max(Width, columns);
 
             fanSensorControl = new FanSensorControl(this);
 
@@ -391,6 +396,9 @@ namespace GHelper
             string name = CpuInfo.Name;
             if (name.Length > 0) Text = Properties.Strings.FansAndPower + " - " + name;
         }
+
+        internal int SliderHeight => panelSliders.Padding.Vertical + panelNav.Height +
+            Math.Max(panelPower.Height, Math.Max(panelGPU.Height, panelAdvanced.Height));
 
         public void ToggleNavigation(int index = 0)
         {
@@ -914,12 +922,6 @@ namespace GHelper
 
         public void FormPosition()
         {
-            if (Height < Program.settingsForm.Height)
-            {
-                MinimumSize = new Size(MinimumSize.Width, Program.settingsForm.Height);
-                Height = Program.settingsForm.Height;
-            }
-
             Program.settingsForm.PositionHudDialog(this);
         }
 

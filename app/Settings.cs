@@ -707,7 +707,8 @@ namespace GHelper
         private void SettingsForm_VisibleChanged(object? sender, EventArgs e)
         {
             long started = Environment.TickCount64;
-            sensorTimer.Enabled = this.Visible || sensorsAlways;
+            sensorTimer.Enabled = this.Visible || sensorsAlways || consoleHome != null;
+            if (Visible) RefreshSensors(true);
             if (this.Visible)
             {
                 RefreshAmdGraphicsButtons();
@@ -1951,6 +1952,7 @@ namespace GHelper
 
             bool wantApu = sampleHudApu || consoleHome != null || fullscreenLibrary != null;
             float? measuredApu = null;
+            int revision = TdpTelemetry.Revision;
             TdpReading tdp = TdpReading.Unavailable;
             await Task.Run(() =>
             {
@@ -2001,7 +2003,7 @@ namespace GHelper
                     
                     labelBattery.Text = battery;
                     RefreshCosmicBattery();
-                    PublishHudReadings(measuredApu, tdp);
+                    if (revision == TdpTelemetry.Revision) PublishHudReadings(measuredApu, tdp);
                     if (cosmicCpuBoost?.Visible == true || streamCpuBoost?.Visible == true) RefreshCosmicBoost();
                     if (!batteryMouseOver && !batteryFullMouseOver) labelCharge.Text = charge;
                 });

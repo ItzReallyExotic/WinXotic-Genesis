@@ -10,6 +10,46 @@ internal sealed class Harness : Form
     [STAThread]
     static int Main(string[] args)
     {
+        if (args.Contains("--route-fit"))
+        {
+            int count = 0;
+            foreach (var area in new[] { new Rectangle(0,0,1280,680), new Rectangle(0,0,1600,876),
+                new Rectangle(-1920,20,1920,1032), new Rectangle(120,40,1024,600) })
+            foreach (var dpi in new[] { 96, 120, 144, 168, 192 })
+            {
+                int rail = area.Height - 140 * dpi / 96;
+                foreach (int links in new[] { 3, 9, 15 })
+                {
+                    int slot = RouteLayout.RailHeight(rail, links, 37 * dpi / 96);
+                    if (slot < 1 || slot * links > rail) throw new Exception("Rail overflow");
+                }
+                foreach (var design in new Size[] { new(1350,1318), new(1400,912), new(1310,690), new(900,1340),
+                    new(800,523), new(1033,1759), new(1412,1712), new(900,1423), new(900,548) })
+                {
+                    var content = new Size(design.Width * dpi / 192, design.Height * dpi / 192);
+                    var owner = new Rectangle(area.Right - 575, area.Top + 5, 575, area.Height - 10);
+                    var chrome = new Size(12,28);
+                    var bounds = RouteLayout.Fit(area, owner, chrome, content, 52);
+                    var viewport = bounds.Size - chrome - new Size(0,52);
+                    float factor = RouteLayout.ScaleToFit(viewport, content);
+                    if (!area.Contains(bounds) || factor <= 0 || factor > 1 ||
+                        Math.Round(content.Width * factor) > viewport.Width ||
+                        Math.Round(content.Height * factor) > viewport.Height)
+                        throw new Exception($"Page overflow {design} {dpi} {area}");
+                    count++;
+                }
+            }
+            for (int rows = 1; rows <= 3; rows++)
+                foreach (int chrome in new[] { 46, 76 })
+                    for (int height = chrome + rows * 65; height <= 1200; height++)
+                    {
+                        int row = RouteLayout.ShelfRow(height, chrome, rows, 65, 156);
+                        if (row < 65 || row > 156 || rows * row + chrome > height)
+                            throw new Exception("Game shelf overflow");
+                    }
+            Console.WriteLine($"{count} route geometries, 60 rail layouts and shelf row sizing passed");
+            return 0;
+        }
         if (args.Contains("--gpu")) { TestGpu(); return 0; }
         if (args.Contains("--battery")) { TestBattery(); return 0; }
         if (args.Contains("--media")) { TestMedia(); return 0; }
@@ -209,6 +249,11 @@ internal sealed class Harness : Form
             "unverified limit is marked as a target");
         Check((snapshot with { TdpSource=TdpSource.HardwareVerified }).Format(HudMetric.ConfiguredTdp)=="18W",
             "verified hardware limit has no target suffix");
+        Check(TdpReading.AllyXProfileTarget(2, PowerLineStatus.Online)==13,"Silent ignores inactive slider");
+        Check(TdpReading.AllyXProfileTarget(0, PowerLineStatus.Offline)==17,"Performance profile");
+        Check(TdpReading.AllyXProfileTarget(1, PowerLineStatus.Online)==30,"Turbo plugged in");
+        Check(TdpReading.AllyXProfileTarget(1, PowerLineStatus.Offline)==25,"Turbo battery");
+        Check(TdpReading.AllyXProfileTarget(1, PowerLineStatus.Unknown)==null,"no invented charger state");
         Check(TdpReading.Resolve(17,null)==new TdpReading(17,TdpSource.Configured),"missing readback uses configured target");
         Check(TdpReading.Resolve(17,24)==new TdpReading(24,TdpSource.HardwareVerified),"verified readback wins over configured target");
         Check(TdpReading.Resolve(-1,null)==TdpReading.Unavailable && TdpReading.Resolve(0,0)==TdpReading.Unavailable,
