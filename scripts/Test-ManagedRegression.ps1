@@ -13,12 +13,13 @@ $env:NUGET_PACKAGES = Join-Path $scratch 'packages'
 $suites = @(
     @('RomDiscovery', 25, ''),
     @('ScalingTarget', 12, ''),
-    @('FullscreenRoute', 48, ''),
+    @('FullscreenRoute', 57, ''),
     @('Streaming', 47, ''),
     @('PowerControls', 23, ''),
     @('OfflineTrailers', 4, '--replay'),
     @('HudReadings', 21, '--check'),
-    @('SaveSync', 24, '')
+    @('SaveSync', 24, ''),
+    @('ZeroRegression', 27, '')
 )
 $total = 0
 $name = 'prerequisites'

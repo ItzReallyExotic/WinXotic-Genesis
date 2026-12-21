@@ -30,16 +30,26 @@ public partial class SettingsForm
             if (focus is not (TextBoxBase or ComboBox or ListBox or TrackBar or NumericUpDown) && focus?.Parent is not NumericUpDown)
             {
                 int direction = keys switch { Keys.Up => 1, Keys.Down => 2, Keys.Left => 4, _ => 8 };
-                if (direction is 1 or 2 && moveRecentGameFocus?.Invoke(focus, direction == 1 ? -1 : 1) == true) return true;
-                if (ControllerNavigation.Move(this, focus, direction, hudViewport)) return true;
+                if (direction is 1 or 2 && moveRecentGameFocus?.Invoke(focus, direction == 1 ? -1 : 1) == true ||
+                    ControllerNavigation.Move(this, focus, direction, hudViewport))
+                {
+                    UpdateRecentAudioFocus();
+                    return true;
+                }
             }
         }
         return base.ProcessCmdKey(ref message, keys);
     }
 
+    private void UpdateRecentAudioFocus()
+    {
+        var current = ScreenNavigation.FocusedWithin(this);
+        recentShelf?.SelectForAudio(current?.Parent?.Controls.OfType<PictureBox>().FirstOrDefault(), "direction");
+    }
+
     private void InitializeHudController()
     {
-        var input = new System.Windows.Forms.Timer { Interval = 35 };
+        var input = new System.Windows.Forms.Timer { Interval = 50 };
         hudControllerTimer = input;
         ushort previous = 0;
         int heldDirection = 0;
@@ -85,8 +95,9 @@ public partial class SettingsForm
             if ((pressed & 0x1000) != 0) { ControllerNavigation.Activate(focused); return; }
             int direction = ControllerNavigation.RepeatDirection(now, pressed, ref heldDirection, ref nextDirection);
             if (direction == 0 || ControllerNavigation.Adjust(focused, direction)) return;
-            if (direction is 1 or 2 && moveRecentGameFocus?.Invoke(focused, direction == 1 ? -1 : 1) == true) return;
-            ControllerNavigation.Move(this, focused, direction, hudViewport);
+            if (!(direction is 1 or 2 && moveRecentGameFocus?.Invoke(focused, direction == 1 ? -1 : 1) == true))
+                ControllerNavigation.Move(this, focused, direction, hudViewport);
+            UpdateRecentAudioFocus();
         };
     }
 }

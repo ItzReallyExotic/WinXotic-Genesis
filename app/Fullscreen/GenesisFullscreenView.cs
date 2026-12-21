@@ -72,9 +72,11 @@ internal partial class GenesisFullscreenView : WC.UserControl
         LoadPrefs();
         BindBrandArt();
         BuildChrome();
+        HookTrailerAudioRecovery();
         toastTimer.Tick += (_, _) => { toastTimer.Stop(); Toast.Visibility = W.Visibility.Collapsed; };
         searchTimer.Tick += (_, _) => { searchTimer.Stop(); if (!closed && started) RefreshList(Current?.Path); };
         PreviewKeyDown += OnPreviewKeyDown;
+        AddHandler(WIn.Keyboard.GotKeyboardFocusEvent, new WIn.KeyboardFocusChangedEventHandler(OnViewFocusChanged), true);
         Loaded += (_, _) => MotionState();
     }
 
@@ -97,21 +99,39 @@ internal partial class GenesisFullscreenView : WC.UserControl
         return brush;
     }
 
-    private void BindBrandArt()
+    private static readonly Lazy<Task<BitmapSource?>> BrandSource = new(() => Task.Run<BitmapSource?>(() =>
     {
         try
         {
-            var art = new WMI.BitmapImage(new Uri("pack://application:,,,/WinXoticGenesis;component/Fullscreen/Assets/Command.png", UriKind.Absolute));
+            var art = new WMI.BitmapImage();
+            art.BeginInit();
+            art.CacheOption = WMI.BitmapCacheOption.OnLoad;
+            art.UriSource = new Uri("pack://application:,,,/WinXoticGenesis;component/Fullscreen/Assets/Command.png", UriKind.Absolute);
+            art.SourceRect = new W.Int32Rect(0, 0, 294, 941);
+            art.EndInit();
             art.Freeze();
+            return art;
+        }
+        catch (Exception ex)
+        {
+            Logger.WriteLine("Genesis fullscreen artwork: " + ex.GetType().Name);
+            return null;
+        }
+    }));
+
+    internal static void PrepareBrandArt() => _ = BrandSource.Value;
+
+    private async void BindBrandArt()
+    {
+        try
+        {
+            var art = await BrandSource.Value;
+            if (art == null || closed) return;
             BrandArt.Background = CropArt(art, 0, 0, 294, 204);
             BrandScene.Background = CropArt(art, 0, 722, 294, 219);
         }
-        catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException)
-        {
-            Logger.WriteLine("Genesis fullscreen artwork: " + ex.GetType().Name);
-        }
+        catch (Exception ex) { Logger.WriteLine("Genesis artwork binding: " + ex.GetType().Name); }
     }
-
     private void LoadPrefs()
     {
         shelfStyle = Math.Clamp(AppConfig.Get("genesis_shelf_style", 0), 0, 2);
@@ -136,7 +156,7 @@ internal partial class GenesisFullscreenView : WC.UserControl
     {
         var button = new WC.Button
         {
-            Height = 52, HorizontalContentAlignment = W.HorizontalAlignment.Left,
+            Height = 46, HorizontalContentAlignment = W.HorizontalAlignment.Left,
             HorizontalAlignment = W.HorizontalAlignment.Stretch, Padding = new W.Thickness(4)
         };
         System.Windows.Automation.AutomationProperties.SetName(button, label);
@@ -196,13 +216,18 @@ internal partial class GenesisFullscreenView : WC.UserControl
             VerticalAlignment = W.VerticalAlignment.Center, TextTrimming = W.TextTrimming.CharacterEllipsis
         };
 
+    private ClimateLayer? dashboardClimate;
     private void BuildChrome()
     {
+        var climate = new ClimateLayer { Width = 1672, Height = 941 };
+        dashboardClimate = climate;
+        Stage.Children.Add(climate);
+        WC.Panel.SetZIndex(climate, 2);
         WC.Panel.SetZIndex(Rail, 4);
-        if (heroStage != null) heroStage.ContextMenu = CreateTrailerContextMenu();
         BuildRail();
         BuildTabs();
         BuildBody();
+        AttachTrailerContextMenu();
         UpdateHints();
         UpdateReadings();
     }
@@ -211,10 +236,12 @@ internal partial class GenesisFullscreenView : WC.UserControl
     {
         Rail.Children.Clear();
         Rail.Children.Add(IntelligenceNavButton());
+        Rail.Children.Add(NavButton("Atmosphere Hub", "\uE753", () => AtmosphereHub.Open(host)));
         Rail.Children.Add(NavButton("Library", "\uE8F1", () => SetView(0)));
         Rail.Children.Add(NavButton("Recent", "\uE81C", () => SetView(1)));
         Rail.Children.Add(NavButton("Favorites", "\uE734", () => SetView(2)));
-        Rail.Children.Add(NavButton("Collections", "\uE8B7", CycleCollection, t => collectionsLabel = t));
+        collectionsButton = NavButton("Collections", "\uE8B7", CycleCollection, t => collectionsLabel = t);
+        Rail.Children.Add(collectionsButton);
         Rail.Children.Add(NavButton("Trailer actions", "\uE768", () => OpenTrailerActionsPanel()));
         Rail.Children.Add(NavButton("Trailer queue", "\uE8FD", ShowQueue));
         Rail.Children.Add(NavButton("Trailer settings", "\uE713", OpenTrailerSettings));
@@ -274,7 +301,7 @@ internal partial class GenesisFullscreenView : WC.UserControl
         root.RowDefinitions.Add(new WC.RowDefinition { Height = new W.GridLength(1, W.GridUnitType.Auto) });
 
         // Cinema stage with the video/artwork, glass details and playback controls.
-        heroStage = new WC.Grid { ClipToBounds = true, Margin = new W.Thickness(0, 0, 0, 6) };
+        heroStage = new WC.Grid { ClipToBounds = true, Background = WM.Brushes.Transparent, Margin = new W.Thickness(0, 0, 0, 6) };
         heroStage.SizeChanged += (_, _) => FitActiveVideo();
         WC.Grid.SetRow(heroStage, 0);
         root.Children.Add(heroStage);
@@ -569,16 +596,36 @@ internal partial class GenesisFullscreenView : WC.UserControl
     {
         if (closed) return;
         active = value;
+        dashboardClimate?.Suspend(!value);
         if (!value)
         {
-            if (trailerStopInactive) StopMovie(false);
+            if (trailerStopInactive && movie != null)
+            {
+                var game = movieGame;
+                var clip = currentClip;
+                bool resume = !trailerPaused && !trailersPaused && !launching && game != null && clip.Path != null;
+                TimeSpan position = movie.Position;
+                StopMovie(false);
+                if (resume) inactiveClip = (game!, clip, position);
+            }
             StopShelf();
         }
         else
         {
             MotionState();
             StartShelf();
-            if (movie == null && !trailersPaused) ScheduleAutoTrailer();
+            var saved = inactiveClip;
+            inactiveClip = null;
+            if (movie == null && !trailersPaused && !launching)
+            {
+                if (saved is { } prior && Current?.Path == prior.Game.Path &&
+                    prior.Clip.Path != null && OfflineTrailer.Available(prior.Clip.Path))
+                {
+                    PlayClip(prior.Game, prior.Clip, true);
+                    pendingTrailerSeek = prior.Position;
+                }
+                else ScheduleAutoTrailer();
+            }
         }
     }
 
@@ -620,11 +667,14 @@ internal partial class GenesisFullscreenView : WC.UserControl
         if (index < 0 && filtered.Count > 0) index = 0;
         if (filtered.Count == 0) index = -1;
         selectedIndex = index;
+        bool restoreCarouselFocus = !panelOpen && focusRegion == FocusRegion.Carousel &&
+            (WIn.Keyboard.FocusedElement is null || WIn.Keyboard.FocusedElement is WC.Button { Tag: "ShelfItem" });
         UpdateTabs();
         UpdateCategoryRow();
         UpdateCollectionsLabel();
         BuildShelf();
         ShowSelection(true);
+        if (restoreCarouselFocus) FocusCarouselCenter();
     }
 
     private int IndexOfPath(string path)
@@ -675,6 +725,9 @@ internal partial class GenesisFullscreenView : WC.UserControl
         selectedIndex = next;
         UpdateShelfSelection();
         ShowSelection(true);
+        if (focusRegion == FocusRegion.Carousel || WIn.Keyboard.FocusedElement is null ||
+            WIn.Keyboard.FocusedElement is WC.Button { Tag: "ShelfItem" })
+            FocusCarouselCenter();
     }
 
     private void ShowSelection(bool autoplay)
@@ -952,6 +1005,7 @@ internal partial class GenesisFullscreenView : WC.UserControl
             double left = origin.X, right = left + width;
             double viewLeft = categoryHost.HorizontalOffset;
             double viewWidth = categoryHost.ViewportWidth > 0 ? categoryHost.ViewportWidth : categoryHost.ActualWidth;
+            if (viewWidth <= 0) return;
             double offset = viewLeft;
             if (left < viewLeft) offset = left;
             else if (right > viewLeft + viewWidth) offset = right - viewWidth;
@@ -1040,6 +1094,7 @@ internal partial class GenesisFullscreenView : WC.UserControl
         autoTicket++;
         lifetime.Cancel();
         try { toastTimer.Stop(); searchTimer.Stop(); } catch { }
+        UnhookTrailerAudioRecovery();
         StopShelf();
         StopMomentum();
         StopMovie(false);

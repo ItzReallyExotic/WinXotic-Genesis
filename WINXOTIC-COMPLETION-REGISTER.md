@@ -1,5 +1,33 @@
 # WinXotic completion register
 
+## 2.1.0-alpha.4 · 21 December 2026
+
+Prerelease only. The automated series and its unresolved issues are recorded in the validation report. The prior stable release remains available.
+
+[Release notes](RELEASE-v2.1.0-alpha.4.md) · [Validation](docs/AXIOM-ISOLATED-REGRESSION.md) · [Tracker](TRACKER.md) · [Handoff](HANDOFF.md) · [Changelog](CHANGELOG.md)
+
+## Earlier records
+
+
+## Automated Ally regression · 2026-12-20
+
+PASS for automated interruption, manual trailer restoration, explicit stop, isolated controller navigation and repeated window lifecycle. Physical validation remains distinct. [Evidence](docs/AXIOM-ISOLATED-REGRESSION.md)
+
+PASS for owner-observed wake, pause, immediate speech, follow-up, interruption and indicator timing in the isolated Ally X panel only. [Test record](docs/AXIOM-HANDHELD.md)
+
+## Ally X companion candidate · 2026-12-20
+
+OPEN · Combined trailer focus, sustained battery, spoken interruption, second-device installation and release checks. [Handheld evidence](docs/AXIOM-HANDHELD.md)
+
+## Ally companion evaluation · 2026-12-20
+
+Observed the installed executable and verified 690cd2e, previous package hashes and real handheld inference. Stage 1 trials are separate from production acceptance. [Evidence](docs/AXIOM-COMPETITION.md)
+
+
+## Engineering checkpoint · 2026-12-20
+
+No new full-product acceptance recorded. Hardware and synthetic checks are separated in the investigation report. [Local results and rollback](docs/GENESIS-LOCAL.md) | [Earlier evidence](docs/GENESIS-READINESS.md)
+
 Baseline commit: 30fa309ed0375951bffcfed455cbd8b7c93f4418. Each check begins unverified for this development pass. Existing baseline behavior is documented in the linked feature matrix.
 
 [Baseline feature matrix](WINXOTIC-FEATURE-MATRIX.md)
@@ -541,3 +569,7 @@ UI: Application-wide. Source: app/BackgroundActivity.cs, app/HardwareControl.cs 
 - Development checks passed for native unsigned-installer rejection, RecompLauncher record and existing binary discovery, Epic manifest discovery and launch action construction, shared library state, and Longshot official stable/nightly lookup.
 - Added Smart Library, Recompiled Games and Sync Save destinations to the existing HUD. Visual/controller checks on these destinations and full storefront, Quick Resume and save discovery implementation remain open.
 - Production signing must pass on the enrolled runner before a production package is published or installed. See WINXOTIC-SIGNING.md.
+
+### Ally X supervised pass · 2026-12-20
+
+Recent speaker output confirmed on Ally X. Release acceptance is still open. [Evidence and rollback](docs/GENESIS-SUPERVISED.md)

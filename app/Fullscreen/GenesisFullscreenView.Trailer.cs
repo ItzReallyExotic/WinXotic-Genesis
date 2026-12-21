@@ -60,9 +60,13 @@ internal partial class GenesisFullscreenView
     private Action? releaseFrame;
     private LibraryGame? movieGame;
     private OfflineTrailer currentClip;
+    private (LibraryGame Game, OfflineTrailer Clip, TimeSpan Position)? inactiveClip;
     private LibraryMetadata? currentMeta;
-    private bool trailerPaused, fallbackTried, movieMicro;
+    private bool trailerPaused, fallbackTried;
     private WTh.DispatcherTimer? seekTimer, dwellTimer;
+    private Helpers.AudioEndpointWatcher? trailerAudioWatcher;
+    private Microsoft.Win32.PowerModeChangedEventHandler? trailerPowerHandler;
+    private TimeSpan pendingTrailerSeek;
 
     private Form? boundTop;
     private EventHandler? ownerActivated, ownerDeactivated;
@@ -76,7 +80,10 @@ internal partial class GenesisFullscreenView
         boundTop = next;
         if (boundTop == null) return;
         ownerActivated = (_, _) => SetActive(true);
-        ownerDeactivated = (_, _) => SetActive(false);
+        ownerDeactivated = (_, _) =>
+        {
+            if (boundTop == null || !AtmosphereHub.Owns(boundTop)) SetActive(false);
+        };
         boundTop.Activated += ownerActivated;
         boundTop.Deactivate += ownerDeactivated;
         if (boundTop.ContainsFocus) SetActive(true);
@@ -156,15 +163,14 @@ internal partial class GenesisFullscreenView
         currentClip = clip;
         currentMeta = meta;
         movieGame = game;
-        movieMicro = clip.Micro;
         trailerPaused = false;
+        pendingTrailerSeek = TimeSpan.Zero;
 
-        bool microMuted = AppConfig.IsNotFalse("cosmic_micro_mute");
         var video = new WC.MediaElement
         {
             LoadedBehavior = WC.MediaState.Manual, UnloadedBehavior = WC.MediaState.Manual,
-            Volume = trailerVolume / 100.0,
-            IsMuted = trailerMuted || (clip.Micro && microMuted),
+            Volume = TrailerAudioPolicy.MainVolume(trailerVolume),
+            IsMuted = TrailerAudioPolicy.MainMuted(trailerMuted),
             Stretch = WM.Stretch.Uniform, Opacity = 0
         };
         movie = video;
@@ -188,6 +194,11 @@ internal partial class GenesisFullscreenView
         video.MediaOpened += (_, _) =>
         {
             if (movie != video) return;
+            if (pendingTrailerSeek > TimeSpan.Zero)
+            {
+                try { video.Position = pendingTrailerSeek; } catch (InvalidOperationException) { }
+                pendingTrailerSeek = TimeSpan.Zero;
+            }
             FitActiveVideo();
             var fade = new WMA.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200))
             {
@@ -245,6 +256,7 @@ internal partial class GenesisFullscreenView
         TrackPosition(video, seekSlider!, timeText!);
         video.Source = new Uri(clip.Path);
         video.Play();
+        Logger.WriteLine($"Trailer playback started for {game.Name} ({(clip.Micro ? "micro" : "full")}): {clip.Path}");
         UpdateMovieButtons();
         MotionState();
     }
@@ -303,9 +315,43 @@ internal partial class GenesisFullscreenView
     {
         seekTimer?.Stop();
         var timer = seekTimer = new WTh.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        long? stalledSince = null;
+        bool retried = false, reported = false;
         timer.Tick += (_, _) =>
         {
             if (movie != video || movie == null) { timer.Stop(); return; }
+            // A decoder can stall at zero without raising MediaFailed. Only retry
+            // the current visible player, once. Respect pause, seek, launch and focus.
+            if (reported || closed || !active || launching || trailersPaused || trailerPaused ||
+                !host.Visible || host.WindowState == FormWindowState.Minimized || seek.IsMouseCaptureWithin ||
+                video.Position > TimeSpan.Zero || video.Source == null)
+                stalledSince = null;
+            else
+            {
+                long now = Environment.TickCount64;
+                stalledSince ??= now;
+                if (now - stalledSince.Value >= 4000)
+                {
+                    stalledSince = null;
+                    if (!retried)
+                    {
+                        retried = true;
+                        RecoverMainTrailerAudio("decoder stalled at zero");
+                        if (shelfPlayers.Count > 0 && shelfPlayers.Values.All(p => p.Position == TimeSpan.Zero))
+                        {
+                            StopShelf();
+                            StartShelf();
+                        }
+                    }
+                    else
+                    {
+                        reported = true;
+                        Logger.WriteLine("Trailer decoder still at zero after rebind");
+                        Notify("Trailer did not start. Check the media file or choose another trailer.");
+                    }
+                    return;
+                }
+            }
             if (!video.NaturalDuration.HasTimeSpan) return;
             var duration = video.NaturalDuration.TimeSpan;
             if (!seek.IsMouseCaptureWithin)
@@ -322,16 +368,18 @@ internal partial class GenesisFullscreenView
 
     internal void StopMovie(bool showPoster)
     {
+        inactiveClip = null;
         if (dwellTimer != null) { dwellTimer.Stop(); dwellTimer = null; }
         if (seekTimer != null) { seekTimer.Stop(); seekTimer = null; }
         var old = movie;
+        if (old != null) Logger.WriteLine("Trailer playback stopped" + (movieGame != null ? " for " + movieGame.Name : ""));
         movie = null;
         movieGame = null;
         movieFrame = null;
         movieGlow = null;
         currentClip = default;
         currentMeta = null;
-        movieMicro = false;
+        pendingTrailerSeek = TimeSpan.Zero;
         trailerPaused = false;
         fallbackTried = false;
         try { releaseFrame?.Invoke(); } catch { }
@@ -422,7 +470,7 @@ internal partial class GenesisFullscreenView
         trailerMuted = !trailerMuted;
         AppConfig.Set("cosmic_trailer_mute", trailerMuted ? 1 : 0);
         if (movie != null)
-            movie.IsMuted = trailerMuted || (movieMicro && AppConfig.IsNotFalse("cosmic_micro_mute"));
+            movie.IsMuted = TrailerAudioPolicy.MainMuted(trailerMuted);
         UpdateTabs();
         Notify(trailerMuted ? "Trailer muted" : "Trailer sound on");
     }
@@ -509,7 +557,7 @@ internal partial class GenesisFullscreenView
             int gameIndex = CarouselPhysics.WrapIndex(index, games.Count, offset);
             var item = games[gameIndex];
             int cardOffset = offset;
-            var card = ActionButton("Browse " + item.Name, () => { if (cardOffset == 0) ToggleTrailerPlayback(); else Select(cardOffset); });
+            var card = ActionButton("Browse " + item.Name, () => { if (cardOffset == 0) _ = LaunchSelectedAsync(); else Select(cardOffset); });
             card.HorizontalContentAlignment = W.HorizontalAlignment.Stretch;
             card.VerticalContentAlignment = W.VerticalAlignment.Stretch;
             card.Padding = new W.Thickness(2);
@@ -536,14 +584,6 @@ internal partial class GenesisFullscreenView
             BindShelfCard(source);
             shelfCards.Add(new CarouselItem(card, offset));
             if (offset == 0) shelfCenter = card;
-            card.PreviewKeyDown += (_, e) =>
-            {
-                if (e.Key is WIn.Key.Left or WIn.Key.Right && WIn.Keyboard.FocusedElement is not WC.TextBox)
-                {
-                    e.Handled = true;
-                    Select(e.Key == WIn.Key.Left ? -1 : 1);
-                }
-            };
         }
         viewport.Loaded += (_, _) => { if (ReferenceEquals(shelfViewport, viewport)) ArrangeShelfCards(); };
         viewport.SizeChanged += (_, _) => { if (ReferenceEquals(shelfViewport, viewport)) ArrangeShelfCards(); };
@@ -768,8 +808,8 @@ internal partial class GenesisFullscreenView
 
     private void BindShelfCard(ShelfSource source)
     {
-        source.Card.ContextMenu = CreateTrailerContextMenu();
-        source.Card.PreviewMouseRightButtonDown += (_, _) =>
+        source.Card.ContextMenu = EnsureTrailerContextMenu();
+        source.Card.ContextMenuOpening += (_, _) =>
         {
             if (source.Offset != 0) shelfStep?.Invoke(source.Offset);
         };
@@ -834,7 +874,64 @@ internal partial class GenesisFullscreenView
     {
         // Only the selected game's main trailer may produce audio. Miniature previews stay muted.
         foreach (var player in shelfPlayers.Values) { player.IsMuted = true; player.Volume = 0; }
-        if (movie != null) movie.IsMuted = trailerMuted || (movieMicro && AppConfig.IsNotFalse("cosmic_micro_mute"));
+        if (movie != null) movie.IsMuted = TrailerAudioPolicy.MainMuted(trailerMuted);
+    }
+
+    // Windows can route a playing MediaElement to a stale audio session after the default
+    // output device changes or after sleep. Rebind only the selected main trailer; the muted
+    // background shelf players continue to run without audio.
+    private void HookTrailerAudioRecovery()
+    {
+        try
+        {
+            trailerAudioWatcher = new Helpers.AudioEndpointWatcher(_ =>
+                Dispatcher.BeginInvoke(new Action(() => RecoverMainTrailerAudio("output-device-changed"))));
+        }
+        catch (Exception ex) { Logger.WriteLine("Trailer audio watcher unavailable: " + ex.GetType().Name); }
+        try
+        {
+            trailerPowerHandler = (_, e) =>
+            {
+                if (e.Mode == Microsoft.Win32.PowerModes.Resume)
+                    Dispatcher.BeginInvoke(new Action(() => RecoverMainTrailerAudio("resume")));
+            };
+            Microsoft.Win32.SystemEvents.PowerModeChanged += trailerPowerHandler;
+        }
+        catch (Exception ex) { Logger.WriteLine("Trailer power watcher unavailable: " + ex.GetType().Name); }
+    }
+
+    private void UnhookTrailerAudioRecovery()
+    {
+        try { trailerAudioWatcher?.Dispose(); } catch { }
+        trailerAudioWatcher = null;
+        if (trailerPowerHandler != null)
+        {
+            try { Microsoft.Win32.SystemEvents.PowerModeChanged -= trailerPowerHandler; } catch { }
+            trailerPowerHandler = null;
+        }
+    }
+
+    private void RecoverMainTrailerAudio(string reason)
+    {
+        if (closed || movie == null || movieGame == null || trailerPaused || host.IsDisposed || !host.Visible) return;
+        try
+        {
+            var source = movie.Source;
+            if (source == null) return;
+            var position = movie.Position;
+            movie.Volume = TrailerAudioPolicy.MainVolume(trailerVolume);
+            movie.IsMuted = TrailerAudioPolicy.MainMuted(trailerMuted);
+            if (position > TimeSpan.Zero) pendingTrailerSeek = position;
+            movie.Stop();
+            movie.Source = null;
+            movie.Source = source;
+            movie.Play();
+            Logger.WriteLine($"Trailer audio rebind ({reason}) for {movieGame.Name}: muted={movie.IsMuted} volume={trailerVolume}");
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException or NotSupportedException)
+        {
+            Logger.WriteLine("Trailer audio rebind failed: " + ex.GetType().Name);
+        }
     }
 
     private bool CanLoop() => !closed && shelfLoops && active && !launching &&
@@ -1132,6 +1229,7 @@ internal partial class GenesisFullscreenView
     private void OnPreviewKeyDown(object sender, WIn.KeyEventArgs e)
     {
         if (closed) return;
+        if (contextMenuOpen) return;
         if (panelOpen && e.Key == WIn.Key.Escape)
         {
             DismissPanel();
@@ -1153,33 +1251,15 @@ internal partial class GenesisFullscreenView
             return;
         }
         if (WIn.Keyboard.FocusedElement is WC.TextBox or WC.Slider) return;
-        if (WIn.Keyboard.FocusedElement is WC.Button { Tag: "CategoryChip" })
+        if (panelOpen) return;
+        if (e.Key is WIn.Key.Left or WIn.Key.Right or WIn.Key.Up or WIn.Key.Down)
         {
-            if (e.Key is WIn.Key.Left or WIn.Key.Right)
-            {
-                MoveCategoryFocus(e.Key == WIn.Key.Left ? -1 : 1);
-                e.Handled = true;
-                return;
-            }
-            if (e.Key == WIn.Key.Down)
-            {
-                shelfCenter?.Focus();
-                e.Handled = true;
-                return;
-            }
-        }
-        if (e.Key == WIn.Key.Up && WIn.Keyboard.FocusedElement is WC.Button { Tag: "ShelfItem" })
-        {
-            FocusActiveCategoryChip();
+            int direction = e.Key switch { WIn.Key.Up => 1, WIn.Key.Down => 2, WIn.Key.Left => 4, _ => 8 };
+            RouteDirection(direction);
             e.Handled = true;
             return;
         }
-        if (e.Key is WIn.Key.Left or WIn.Key.Right)
-        {
-            MoveSelection(e.Key == WIn.Key.Left ? -1 : 1);
-            e.Handled = true;
-        }
-        else if (e.Key == WIn.Key.Space && WIn.Keyboard.FocusedElement is not WC.Button)
+        if (e.Key == WIn.Key.Space && WIn.Keyboard.FocusedElement is not WC.Button)
         {
             TogglePausePlay();
             e.Handled = true;
@@ -1188,10 +1268,16 @@ internal partial class GenesisFullscreenView
 
     internal void FocusFirst()
     {
+        focusRegion = FocusRegion.Carousel;
         _ = Dispatcher.InvokeAsync(() =>
         {
-            if (closed) return;
-            if (shelfCenter is { IsLoaded: true }) shelfCenter.Focus();
+            if (closed || panelOpen || contextMenuOpen || focusRegion != FocusRegion.Carousel) return;
+            if (shelfCenter != null)
+            {
+                focusRegion = FocusRegion.Carousel;
+                shelfCenter.Focus();
+                shelfCenter.BringIntoView();
+            }
             else playButton?.Focus();
         }, WTh.DispatcherPriority.Input);
     }

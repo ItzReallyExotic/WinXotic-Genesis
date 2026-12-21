@@ -36,7 +36,15 @@ internal sealed record LibraryCoverageReport(int Total, int Existing, int Recove
     int Missing, int Ambiguous, int Failed, int NoSource, IReadOnlyList<LibraryCoverageEntry> Unresolved);
 
 internal sealed record TrailerBatchProgress(int Total, int Processed, int Imported, int Failed, int Skipped,
-    string GameName, string Message);
+    string GameName, string Message)
+{
+    public int Unavailable { get; init; }
+}
+
+internal sealed record TrailerBulkFailure(string Name, string Reason, bool Unavailable = false);
+
+internal sealed record TrailerBulkReport(string Source, int Total, int Imported, int Failed, int Skipped, bool Canceled,
+    IReadOnlyList<TrailerBulkFailure> Failures, LibraryCoverageReport Coverage, int Unavailable = 0);
 
 internal sealed record YouTubeDiscovery(TrailerImportOutcome Outcome, string Message,
     YouTubeTrailerSearch.Ranked? Best, IReadOnlyList<YouTubeTrailerSearch.Candidate>? Candidates);
@@ -47,6 +55,28 @@ internal static class TrailerImporter
     private const long MinimumFreeBytes = 512L * 1024 * 1024;
     internal static readonly object AssignmentGate = new();
     private static readonly object AttemptsGate = new();
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> InFlightImports =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    private static bool TryEnterImport(string path) => InFlightImports.TryAdd(path, 0);
+    private static void LeaveImport(string path) => InFlightImports.TryRemove(path, out _);
+
+    internal static bool IsTransientFailure(Exception ex)
+    {
+        if (ex is InvalidDataException) return false;
+        if (ex is HttpRequestException or TimeoutException or TaskCanceledException) return true;
+        return ex is IOException;
+    }
+
+    internal static bool IsTransientFailure(string? message)
+    {
+        if (string.IsNullOrWhiteSpace(message)) return false;
+        string text = message.ToLowerInvariant();
+        return new[] { "timed out", "timeout", "connection", "server returned 5", "http error 5", "too many requests",
+            "http error 429", "try again", "temporarily", "reset by peer", "unexpected eof", "premature end",
+            "broken pipe", "network", "error in the pull function", "input/output error" }
+            .Any(token => text.Contains(token, StringComparison.Ordinal));
+    }
 
     internal static async Task EnsureToolsAsync(CancellationToken token)
     {
@@ -155,30 +185,79 @@ internal static class TrailerImporter
     internal static async Task<TrailerImportResult> ImportSteamAsync(GameLibrary library, LibraryGame game, bool replace,
         IProgress<string>? progress, CancellationToken token)
     {
+        if (!TryEnterImport(game.Path))
+            return new(TrailerImportOutcome.AlreadyPresent, "Another trailer import for this game is already running.");
         try
         {
             var metadata = library.Get(game.Path).Metadata;
             if (!replace && OfflineTrailer.Available(metadata?.LocalVideo) && OfflineTrailer.Available(metadata?.LocalMicroVideo))
                 return new(TrailerImportOutcome.AlreadyPresent, "A local trailer already exists. Use Replace Trailer to change it.");
             progress?.Report("Checking Steam for an official trailer…");
-            var choices = await LibraryMetadataProviders.FindSteamTrailersAsync(game, token).ConfigureAwait(false);
-            var usable = choices.Where(item => TrailerDownload.IsSteamVideo(item.Source)).ToArray();
-            if (usable.Length == 0)
+            var lookup = await LibraryMetadataProviders.FindSteamTrailersDetailedAsync(game, token).ConfigureAwait(false);
+            Logger.WriteLine($"Steam trailer lookup for {game.Name}: AppID={(lookup.AppId?.ToString(CultureInfo.InvariantCulture) ?? "none")}, " +
+                $"trailers={lookup.Trailers.Length}, problem={lookup.Problem}");
+            if (lookup.Trailers.Length == 0)
             {
-                const string message = "No Steam release or official Steam trailer was found for this game. Try Import YouTube Trailer.";
+                string message = lookup.Message + " Try Import YouTube Trailer.";
                 RecordAttempt(game.Path, "No suitable source", message);
+                Logger.WriteLine($"Steam trailer unavailable for {game.Name}: {lookup.Problem}: {lookup.Message}");
                 return new(TrailerImportOutcome.NoSteamRelease, message);
             }
-            var chosen = ChooseSteam(usable);
-            progress?.Report("Downloading Steam trailer…");
-            var reporter = new Progress<int>(percent => progress?.Report($"Downloading Steam trailer… {percent}%"));
-            string full = await Task.Run(() => TrailerDownload.CacheAsync(game.Path, chosen.Source, token, reporter, null, false), token)
-                .ConfigureAwait(false);
-            token.ThrowIfCancellationRequested();
-            var result = await CommitAsync(library, game, full, "", chosen.Source, "Steam trailer", replace, progress, token,
-                microSource: null, generateMicro: true).ConfigureAwait(false);
-            if (result.Success) ClearAttempt(game.Path);
-            return result;
+            var ordered = lookup.Trailers.OrderByDescending(RankSteamTrailer).ToArray();
+            Exception? lastError = null;
+            int attempts = 0;
+            foreach (var choice in ordered)
+            {
+                foreach (var source in choice.Sources)
+                {
+                    for (int attempt = 1; attempt <= 3; attempt++)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        attempts++;
+                        try
+                        {
+                            progress?.Report(attempt == 1 ? $"Downloading Steam trailer ({choice.Name})…" :
+                                $"Retrying Steam trailer download (attempt {attempt})…");
+                            var reporter = new Progress<int>(percent => progress?.Report($"Downloading Steam trailer… {percent}%"));
+                            string full = await Task.Run(() => TrailerDownload.CacheAsync(game.Path, source, token, reporter, null, false), token)
+                                .ConfigureAwait(false);
+                            token.ThrowIfCancellationRequested();
+                            var result = await CommitAsync(library, game, full, "", source, "Steam trailer", replace, progress, token,
+                                microSource: null, generateMicro: true).ConfigureAwait(false);
+                            if (result.Success)
+                            {
+                                ClearAttempt(game.Path);
+                                Logger.WriteLine($"Steam trailer imported for {game.Name}: AppID={lookup.AppId}, source={source.Host}{source.AbsolutePath}, " +
+                                    $"bytes={result.Full?.Bytes}, duration={result.Full?.Duration:0.##}s, video={result.Full?.VideoCodec}, " +
+                                    $"audio={(result.Full?.HasAudio == true ? result.Full.AudioCodec : "none")}");
+                                return result;
+                            }
+                            if (!OfflineTrailer.Available(library.Get(game.Path).Metadata?.LocalVideo))
+                                try { File.Delete(full); } catch (Exception deleteError) when (deleteError is IOException or UnauthorizedAccessException) { }
+                            if (result.Outcome is TrailerImportOutcome.Canceled or TrailerImportOutcome.AlreadyPresent) return result;
+                            lastError = new InvalidDataException(result.Message);
+                            Logger.WriteLine($"Steam trailer commit failed for {game.Name}: {result.Outcome}: {result.Message}");
+                            break;
+                        }
+                        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+                        catch (Exception ex) when (ex is IOException or InvalidDataException or HttpRequestException or InvalidOperationException or
+                            UnauthorizedAccessException or System.ComponentModel.Win32Exception or JsonException or TaskCanceledException)
+                        {
+                            lastError = ex;
+                            bool transient = IsTransientFailure(ex);
+                            Logger.WriteLine($"Steam trailer source failed for {game.Name} (attempt {attempt}, {source.Host}{source.AbsolutePath}): " +
+                                $"{ex.GetType().Name}: {ex.Message}{(transient && attempt < 3 ? " [retrying]" : "")}");
+                            if (!transient || attempt >= 3) break;
+                            await Task.Delay(TimeSpan.FromMilliseconds(1200 * attempt), token).ConfigureAwait(false);
+                        }
+                    }
+                }
+            }
+            string failure = "Steam trailer download failed after " + attempts + " attempt(s): " +
+                (lastError?.Message ?? "No source could be downloaded.");
+            RecordAttempt(game.Path, "Failed", failure);
+            Logger.WriteLine($"Steam trailer import failed for {game.Name}: {failure}");
+            return new(TrailerImportOutcome.Failed, failure);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -189,24 +268,22 @@ internal static class TrailerImporter
         {
             string message = "Steam trailer import failed: " + ex.Message;
             RecordAttempt(game.Path, "Failed", message);
+            Logger.WriteLine($"Steam trailer import failed for {game.Name}: {ex.GetType().Name}: {ex.Message}");
             return new(TrailerImportOutcome.Failed, message);
         }
+        finally { LeaveImport(game.Path); }
     }
 
-    private static LibraryMetadataProviders.SteamTrailer ChooseSteam(LibraryMetadataProviders.SteamTrailer[] choices)
+    private static int RankSteamTrailer(LibraryMetadataProviders.SteamTrailer item)
     {
-        static int Rank(LibraryMetadataProviders.SteamTrailer item)
-        {
-            string name = item.Name.ToLowerInvariant();
-            int score = 0;
-            if (name.Contains("official") && name.Contains("trailer")) score += 5;
-            else if (name.Contains("launch trailer") || name.Contains("announcement trailer") || name.Contains("reveal trailer")) score += 4;
-            else if (name.Contains("trailer")) score += 3;
-            if (name.Contains("gameplay")) score -= 1;
-            if (name.Contains("accolades") || name.Contains("dev diary") || name.Contains("behind")) score -= 2;
-            return score;
-        }
-        return choices.OrderByDescending(Rank).First();
+        string name = item.Name.ToLowerInvariant();
+        int score = 0;
+        if (name.Contains("official") && name.Contains("trailer")) score += 5;
+        else if (name.Contains("launch trailer") || name.Contains("announcement trailer") || name.Contains("reveal trailer")) score += 4;
+        else if (name.Contains("trailer")) score += 3;
+        if (name.Contains("gameplay")) score -= 1;
+        if (name.Contains("accolades") || name.Contains("dev diary") || name.Contains("behind")) score -= 2;
+        return score;
     }
 
     internal static async Task<YouTubeDiscovery> DiscoverYouTubeAsync(GameLibrary library, LibraryGame game, bool replace,
@@ -281,6 +358,15 @@ internal static class TrailerImporter
     }
 
     internal static async Task<TrailerImportResult> ImportYouTubeAsync(GameLibrary library, LibraryGame game, bool replace,
+        Func<Uri, Task<bool>>? authorizeDownload, IProgress<string>? progress, CancellationToken token)
+    {
+        if (!TryEnterImport(game.Path))
+            return new(TrailerImportOutcome.AlreadyPresent, "Another trailer import for this game is already running.");
+        try { return await ImportYouTubeCoreAsync(library, game, replace, authorizeDownload, progress, token).ConfigureAwait(false); }
+        finally { LeaveImport(game.Path); }
+    }
+
+    private static async Task<TrailerImportResult> ImportYouTubeCoreAsync(GameLibrary library, LibraryGame game, bool replace,
         Func<Uri, Task<bool>>? authorizeDownload, IProgress<string>? progress, CancellationToken token)
     {
         var discovery = await DiscoverYouTubeAsync(library, game, replace, progress, token).ConfigureAwait(false);
@@ -641,5 +727,125 @@ internal static class TrailerImporter
         }).ToArray();
         await Task.WhenAll(tasks).ConfigureAwait(false);
         return Coverage(library);
+    }
+
+    // Bulk import for one explicit source. It only touches games without a valid local full
+    // trailer, re-checks each game before starting, keeps every existing asset, and returns
+    // the unsuccessful games with their reasons.
+    internal static async Task<TrailerBulkReport> BulkImportMissingAsync(GameLibrary library, string source,
+        Func<Uri, Task<bool>>? authorizeYoutube, IProgress<TrailerBatchProgress>? progress, CancellationToken token,
+        int maxParallel = 3)
+    {
+        bool steam = string.Equals(source, "steam", StringComparison.OrdinalIgnoreCase);
+        string label = steam ? "Steam" : "YouTube";
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var pending = library.Games()
+            .Where(game => !OfflineTrailer.Available(library.Get(game.Path).Metadata?.LocalVideo))
+            .Where(game => seen.Add(game.Path)).ToArray();
+        int total = pending.Length, processed = 0, imported = 0, failed = 0, skipped = 0, unavailable = 0;
+        int canceledFlag = 0;
+        var failures = new List<TrailerBulkFailure>();
+        progress?.Report(new TrailerBatchProgress(total, 0, 0, 0, 0, "", "Starting bulk " + label + " trailer import…")
+            { Unavailable = 0 });
+        try
+        {
+            await Parallel.ForEachAsync(pending, new ParallelOptions
+            {
+                MaxDegreeOfParallelism = Math.Clamp(maxParallel, 1, 4), CancellationToken = token
+            }, async (game, ct) =>
+            {
+                if (Volatile.Read(ref canceledFlag) != 0) return;
+                ct.ThrowIfCancellationRequested();
+                var meta = library.Get(game.Path).Metadata;
+                if (OfflineTrailer.Available(meta?.LocalVideo))
+                {
+                    // Another path finished this game after the snapshot. Keep its asset and skip.
+                    int doneSkip = Interlocked.Increment(ref skipped);
+                    int doneProcessed = Interlocked.Increment(ref processed);
+                    progress?.Report(new TrailerBatchProgress(total, doneProcessed, Volatile.Read(ref imported),
+                        Volatile.Read(ref failed), doneSkip, game.Name, "Already has a trailer; skipped.")
+                        { Unavailable = Volatile.Read(ref unavailable) });
+                    return;
+                }
+                progress?.Report(new TrailerBatchProgress(total, Volatile.Read(ref processed), Volatile.Read(ref imported),
+                    Volatile.Read(ref failed), Volatile.Read(ref skipped), game.Name,
+                    "Checking " + label + " for " + game.Name + "…") { Unavailable = Volatile.Read(ref unavailable) });
+                var reporter = new Progress<string>(message =>
+                {
+                    if (!string.IsNullOrWhiteSpace(message))
+                        progress?.Report(new TrailerBatchProgress(total, Volatile.Read(ref processed),
+                            Volatile.Read(ref imported), Volatile.Read(ref failed), Volatile.Read(ref skipped), game.Name, message)
+                            { Unavailable = Volatile.Read(ref unavailable) });
+                });
+                TrailerImportResult? result = null;
+                for (int attempt = 1; attempt <= 3; attempt++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    try
+                    {
+                        result = steam
+                            ? await ImportSteamAsync(library, game, false, reporter, ct).ConfigureAwait(false)
+                            : await ImportYouTubeAsync(library, game, false, authorizeYoutube, reporter, ct).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                    catch (Exception ex) when (ex is IOException or InvalidDataException or HttpRequestException or InvalidOperationException or
+                        UnauthorizedAccessException or System.ComponentModel.Win32Exception or JsonException or TaskCanceledException)
+                    {
+                        result = new(TrailerImportOutcome.Failed, label + " trailer import failed: " + ex.Message);
+                    }
+                    if (result.Success || result.Outcome is not TrailerImportOutcome.Failed) break;
+                    if (attempt < 3 && IsTransientFailure(result.Message))
+                    {
+                        Logger.WriteLine($"Bulk {label} import retry for {game.Name} (attempt {attempt + 1}): {result.Message}");
+                        progress?.Report(new TrailerBatchProgress(total, Volatile.Read(ref processed),
+                            Volatile.Read(ref imported), Volatile.Read(ref failed), Volatile.Read(ref skipped), game.Name,
+                            $"Retrying {game.Name} (attempt {attempt + 1})…") { Unavailable = Volatile.Read(ref unavailable) });
+                        await Task.Delay(TimeSpan.FromMilliseconds(1000 * attempt), ct).ConfigureAwait(false);
+                        continue;
+                    }
+                    break;
+                }
+                result ??= new(TrailerImportOutcome.Failed, label + " trailer import failed: no result.");
+                int finished = Interlocked.Increment(ref processed);
+                if (result.Success)
+                {
+                    Interlocked.Increment(ref imported);
+                    Logger.WriteLine($"Bulk {label} import imported {game.Name}: {result.Message}");
+                }
+                else if (result.Outcome == TrailerImportOutcome.AlreadyPresent)
+                {
+                    Interlocked.Increment(ref skipped);
+                }
+                else if (result.Outcome == TrailerImportOutcome.Canceled)
+                {
+                    Interlocked.Exchange(ref canceledFlag, 1);
+                }
+                else
+                {
+                    bool isUnavailable = result.Outcome is TrailerImportOutcome.NoSteamRelease or TrailerImportOutcome.NoMatch or TrailerImportOutcome.Ambiguous;
+                    if (isUnavailable) Interlocked.Increment(ref unavailable);
+                    else Interlocked.Increment(ref failed);
+                    lock (failures) failures.Add(new TrailerBulkFailure(game.Name, result.Message, isUnavailable));
+                    Logger.WriteLine($"Bulk {label} import {(isUnavailable ? "unavailable" : "failed")} for {game.Name}: " +
+                        $"{result.Outcome}: {result.Message}");
+                }
+                progress?.Report(new TrailerBatchProgress(total, finished, Volatile.Read(ref imported),
+                    Volatile.Read(ref failed), Volatile.Read(ref skipped), game.Name,
+                    result.Success ? "Imported trailer." : result.Outcome == TrailerImportOutcome.AlreadyPresent
+                        ? "Already has a trailer; skipped." : result.Outcome == TrailerImportOutcome.Canceled
+                            ? "Canceled." : (result.Outcome is TrailerImportOutcome.NoSteamRelease or TrailerImportOutcome.NoMatch or TrailerImportOutcome.Ambiguous
+                                ? "Unavailable: " : "Failed: ") + result.Message)
+                    { Unavailable = Volatile.Read(ref unavailable) });
+            });
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { Interlocked.Exchange(ref canceledFlag, 1); }
+        bool canceled = Volatile.Read(ref canceledFlag) != 0;
+        var report = new TrailerBulkReport(label, total, Volatile.Read(ref imported), Volatile.Read(ref failed),
+            Volatile.Read(ref skipped), canceled, failures, Coverage(library), Volatile.Read(ref unavailable));
+        progress?.Report(new TrailerBatchProgress(total, Volatile.Read(ref processed), Volatile.Read(ref imported),
+            Volatile.Read(ref failed), Volatile.Read(ref skipped), "",
+            canceled ? "Bulk import canceled." : $"Bulk import complete: {imported} imported, {unavailable} unavailable, {failed} failed, {skipped} skipped.")
+            { Unavailable = Volatile.Read(ref unavailable) });
+        return report;
     }
 }

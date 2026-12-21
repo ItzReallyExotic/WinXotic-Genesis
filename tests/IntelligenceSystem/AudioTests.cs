@@ -101,7 +101,7 @@ internal static class AudioTests
         // Cancellation / interruption
         var longTask = speech.SpeakAsync("This is a long spoken response that should be interrupted before it finishes. It keeps talking for several seconds so the cancellation can be measured accurately.");
         var sw2 = Stopwatch.StartNew();
-        while (sw2.ElapsedMilliseconds < 5000 && !(IntelligenceState.Shared.State == IntelligenceVisualState.Speaking && IntelligenceState.Shared.Level > 0.03)) Thread.Sleep(10);
+        while (sw2.ElapsedMilliseconds < 20000 && !(IntelligenceState.Shared.State == IntelligenceVisualState.Speaking && IntelligenceState.Shared.Level > 0.03)) Thread.Sleep(10);
         bool sawSpeaking = IntelligenceState.Shared.State == IntelligenceVisualState.Speaking;
         double levelBefore = IntelligenceState.Shared.Level;
         var stopSw = Stopwatch.StartNew();

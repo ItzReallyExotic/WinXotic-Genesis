@@ -59,45 +59,15 @@ internal static class HiddenScrollbars
                     message.Result = IntPtr.Zero;
                     return;
                 }
-                if (message.WParam != IntPtr.Zero)
-                {
-                    var parameters = Marshal.PtrToStructure<NCCALCSIZE_PARAMS>(message.LParam);
-                    parameters.rgrc0 = parameters.rgrc1;
-                    Marshal.StructureToPtr(parameters, message.LParam, false);
-                }
-                else
-                {
-                    GetWindowRect(Handle, out RECT window);
-                    Marshal.StructureToPtr(window, message.LParam, false);
-                }
+                // WM_NCCALCSIZE already supplies the proposed bounds. Returning
+                // zero unchanged makes the entire new window the client area.
+                // Copying the old rectangle freezes hit testing after resize.
                 message.Result = IntPtr.Zero;
                 return;
             }
             base.WndProc(ref message);
         }
     }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct RECT
-    {
-        public int Left;
-        public int Top;
-        public int Right;
-        public int Bottom;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct NCCALCSIZE_PARAMS
-    {
-        public RECT rgrc0;
-        public RECT rgrc1;
-        public RECT rgrc2;
-        public IntPtr lppos;
-    }
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetWindowRect(nint window, out RECT rectangle);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

@@ -182,6 +182,7 @@ internal static class Program
         Application.DoEvents();
         var grid=Children(view).OfType<FlowLayoutPanel>().Single();
         var first=grid.Controls[0];
+        Check(grid.ClientSize == grid.Size,"hidden scrollbars preserve resized client bounds");
         first.Select();
         Check(view.PanelKey(Keys.Right) && view.ActiveControl==grid.Controls[2],"right skips disabled command");
         Check(view.PanelKey(Keys.Left) && view.ActiveControl==first,"left returns in same row");

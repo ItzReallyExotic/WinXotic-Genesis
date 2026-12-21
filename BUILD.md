@@ -1,5 +1,22 @@
 # WinXotic build instructions
 
+## Automated Ally regression · 2026-12-20
+
+Use a fresh temporary test output for each library fixture. Build the native candidate through Build-Exotic.ps1. Store all logs, personal assets and binaries outside this repository. [Evidence](docs/AXIOM-ISOLATED-REGRESSION.md)
+
+## Ally X companion candidate · 2026-12-20
+
+The handheld candidate is under test. Keep existing package outputs separate from test fixtures. [Handheld evidence](docs/AXIOM-HANDHELD.md)
+
+## Ally companion evaluation · 2026-12-20
+
+The comparison lives under tests/CompanionEvaluation and requires no WinXotic rebuild. Never package its workspace, downloads or transcripts. [Evidence](docs/AXIOM-COMPETITION.md)
+
+
+## Engineering checkpoint · 2026-12-20
+
+Local application checkpoint 44f08b1 used Build-Exotic, existing ADLX sources and cached packages. No installer built. [Local results and rollback](docs/GENESIS-LOCAL.md) | [Earlier evidence](docs/GENESIS-READINESS.md)
+
 ## 2026-12-16 - Genesis fullscreen transplant
 
 `Build-Exotic.ps1 -ManagedValidationOnly` passed on `omega/genesis-fullscreen` with 0 warnings and 0 errors (`app/bin/managed-validation/WinXotic.dll`). Full production native build, packaging and deployment were not run; the native CMake/MSVC/ADLX toolchain and an installed original executable were not confirmed on this machine. No extra build step is required for the WPF presentation beyond the existing project build.
@@ -310,3 +327,7 @@ A clean build needs the five tools above and internet access for the ADLX clone 
 ## What must not be committed
 
 `bin/`, `obj/`, `native/build/`, `third_party/`, packaged output folders and any signing certificate. `.gitignore` already excludes them.
+
+### Ally X supervised pass · 2026-12-20
+
+Supervised builds use Build-Exotic.ps1 and the existing ADLX SDK. Installation is local only. [Evidence and rollback](docs/GENESIS-SUPERVISED.md)

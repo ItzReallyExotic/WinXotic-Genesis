@@ -16,6 +16,57 @@ internal static class Program
         Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); };
         switch (mode)
         {
+            case "live-fixture":
+            {
+                var root = AppContext.BaseDirectory;
+                if (!File.Exists(Path.Combine(root, "config.json")) || AppConfig.Get("genesis_fixture", 0) != 1 ||
+                    AppConfig.GetString("cosmic_trailer_storage") != root || args.Length != 2 ||
+                    args[1] is not ("steam" or "youtube" or "verify" or "preview"))
+                    throw new InvalidOperationException("Requires isolated live fixture config and provider");
+                var games = new[] {
+                    new LibraryGame("steam://rungameid/620", null, "Portal 2", SteamAppId:620),
+                    new LibraryGame("steam://rungameid/105600", null, "Terraria", SteamAppId:105600),
+                    new LibraryGame("steam://rungameid/413150", null, "Stardew Valley", SteamAppId:413150)
+                };
+                cts.CancelAfter(TimeSpan.FromMinutes(6));
+                Task<bool> Consent(Uri u) => Task.FromResult(u.Scheme == "https" &&
+                    u.IdnHost is "www.youtube.com" or "youtube.com" or "youtu.be");
+                bool ok = true;
+                if (args[1] == "preview")
+                {
+                    foreach (var game in games)
+                    {
+                        var metadata = library.Get(game.Path).Metadata ?? throw new InvalidDataException();
+                        string path = await TrailerDownload.CreateMicroTrailerAsync(game.Path, metadata.LocalVideo, true, cts.Token);
+                        Console.WriteLine(Path.GetFileName(path));
+                    }
+                    return 0;
+                }
+                if (args[1] != "verify")
+                {
+                    library.Import(games);
+                    if (library.Games().Count() != 3) throw new InvalidOperationException("Unexpected library");
+                    var single = args[1] == "steam"
+                        ? await TrailerImporter.ImportSteamAsync(library,games[0],false,null,cts.Token)
+                        : await TrailerImporter.ImportYouTubeAsync(library,games[0],false,Consent,null,cts.Token);
+                    Console.WriteLine($"Individual {single.Outcome} {Logger.Redact(single.Message)}");
+                    var first = library.Get(games[0].Path).Metadata?.LocalVideo;
+                    var bulk = await TrailerImporter.BulkImportMissingAsync(library,args[1],Consent,null,cts.Token,1);
+                    Console.WriteLine($"Bulk total={bulk.Total} imported={bulk.Imported} unavailable={bulk.Unavailable} failed={bulk.Failed} canceled={bulk.Canceled}");
+                    foreach (var failure in bulk.Failures) Console.WriteLine(Logger.Redact(failure.Reason));
+                    ok = single.Success && bulk.Total == 2 && bulk.Imported == 2 && !bulk.Canceled &&
+                        first == library.Get(games[0].Path).Metadata?.LocalVideo;
+                    AppConfig.Flush();
+                }
+                foreach (var game in games)
+                {
+                    var m = library.Get(game.Path).Metadata;
+                    bool full = OfflineTrailer.Available(m?.LocalVideo);
+                    Console.WriteLine($"{game.Name} full={full} micro={OfflineTrailer.Available(m?.LocalMicroVideo)}");
+                    ok &= full;
+                }
+                return ok ? 0 : 1;
+            }
             case "scan":
             {
                 var scan = PlayniteRecovery.Scan(cts.Token);

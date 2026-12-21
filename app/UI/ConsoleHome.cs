@@ -448,7 +448,7 @@ internal sealed partial class ConsoleHome : Form, IHomeNavigation, IFullscreenHa
     {
         if (DialogResult != DialogResult.None || IsDisposed || Disposing) return false;
         if (direction is not (1 or 2 or 4 or 8)) return false;
-        var current = start as Tile ?? ActiveControl as Tile;
+        var current = ScreenNavigation.FocusedWithin(this) as Tile ?? start as Tile ?? ActiveControl as Tile;
         var rail = VisibleIn(railTiles);
         var profiles = VisibleIn(profileTiles);
         var tabsVisible = VisibleIn(tabs);
@@ -458,6 +458,10 @@ internal sealed partial class ConsoleHome : Form, IHomeNavigation, IFullscreenHa
         var coverList = VisibleIn(covers);
         if (addGameTile != null && addGameTile.Visible && addGameTile.Enabled) coverList.Add(addGameTile);
         Tile? activeTab = category >= 0 && category < tabs.Count ? tabs[category] : tabsVisible.FirstOrDefault();
+        Tile? LeftColumnExit() => rail.FirstOrDefault() ?? profiles.FirstOrDefault() ?? activeTab;
+        Tile? FromGames() => visibleCards.LastOrDefault(t => cards.IndexOf(t) % 2 == 1)
+            ?? visibleCards.LastOrDefault() ?? activeTab ?? LeftColumnExit();
+        Tile? IntoGames() => prevGameTile ?? play ?? allGamesTile ?? coverList.FirstOrDefault();
         if (current == null || current.IsDisposed || !current.Visible || !current.Enabled)
         {
             if (FocusFirstIn(rail)) return true;
@@ -485,6 +489,8 @@ internal sealed partial class ConsoleHome : Form, IHomeNavigation, IFullscreenHa
             {
                 if (tabs.Count == 0) return true;
                 int index = Math.Max(0, tabs.IndexOf(current));
+                if (direction == 4 && index == 0 && rail.Count > 0) return MoveTo(rail[0]);
+                if (direction == 8 && index == tabs.Count - 1) return MoveTo(IntoGames());
                 int next = (index + (direction == 4 ? -1 : 1) + tabs.Count) % tabs.Count;
                 ShowGroup(next);
                 return MoveTo(tabs[next]);
@@ -503,6 +509,8 @@ internal sealed partial class ConsoleHome : Form, IHomeNavigation, IFullscreenHa
 
         if (current == brightness || current == cycle)
         {
+            if (direction == 4) return MoveTo(LeftColumnExit());
+            if (direction == 8) return MoveTo(IntoGames());
             if (direction == 1) return MoveTo(visibleCards.LastOrDefault() ?? activeTab);
             if (direction == 2) return FocusFirstIn(footer) || FocusFirstIn(spotlight);
             return true;
@@ -514,10 +522,12 @@ internal sealed partial class ConsoleHome : Form, IHomeNavigation, IFullscreenHa
             int row = index / 2, col = index % 2;
             if (direction is 4 or 8)
             {
-                int other = col == 0 ? index + 1 : index - 1;
+                if (direction == 4 && col == 0) return MoveTo(LeftColumnExit());
+                if (direction == 8 && col == 1) return MoveTo(IntoGames());
+                int other = direction == 8 ? index + 1 : index - 1;
                 if (other >= 0 && other < cards.Count && cards[other].Visible && cards[other].Enabled)
                     return MoveTo(cards[other]);
-                return true;
+                return MoveTo(direction == 4 ? LeftColumnExit() : IntoGames());
             }
             if (direction == 1)
             {
@@ -537,7 +547,7 @@ internal sealed partial class ConsoleHome : Form, IHomeNavigation, IFullscreenHa
 
         if (current == play)
         {
-            if (direction == 4) return MoveTo(prevGameTile ?? play);
+            if (direction == 4) return MoveTo(prevGameTile ?? FromGames());
             if (direction == 8) return MoveTo(detailsTile ?? nextGameTile ?? play);
             if (direction == 1) return MoveTo(activeTab);
             return MoveTo(SelectedCover(coverList) ?? coverList.FirstOrDefault());
@@ -546,13 +556,14 @@ internal sealed partial class ConsoleHome : Form, IHomeNavigation, IFullscreenHa
         if (current == detailsTile)
         {
             if (direction == 4) return MoveTo(play);
-            if (direction == 8) return MoveTo(nextGameTile ?? detailsTile);
+            if (direction == 8) return MoveTo(nextGameTile ?? allGamesTile ?? activeTab);
             if (direction == 1) return MoveTo(activeTab);
             return MoveTo(SelectedCover(coverList) ?? coverList.FirstOrDefault());
         }
 
         if (current == prevGameTile)
         {
+            if (direction == 4) return MoveTo(FromGames());
             if (direction == 8) return MoveTo(play);
             if (direction == 1) return MoveTo(activeTab);
             if (direction == 2) return MoveTo(coverList.FirstOrDefault() ?? AllCoverOrFooter(coverList, footer));
@@ -561,6 +572,7 @@ internal sealed partial class ConsoleHome : Form, IHomeNavigation, IFullscreenHa
 
         if (current == nextGameTile)
         {
+            if (direction == 8) return MoveTo(allGamesTile ?? activeTab);
             if (direction == 4) return MoveTo(detailsTile ?? play);
             if (direction == 1) return MoveTo(activeTab);
             if (direction == 2) return MoveTo(SelectedCover(coverList) ?? coverList.FirstOrDefault());
@@ -569,6 +581,8 @@ internal sealed partial class ConsoleHome : Form, IHomeNavigation, IFullscreenHa
 
         if (current == allGamesTile)
         {
+            if (direction == 4) return MoveTo(FromGames());
+            if (direction == 8) return MoveTo(returnHudTile ?? activeTab);
             if (direction == 1) return MoveTo(detailsTile ?? play ?? activeTab);
             if (direction == 2) return MoveTo(coverList.LastOrDefault() ?? footer.FirstOrDefault());
             return true;
@@ -581,7 +595,7 @@ internal sealed partial class ConsoleHome : Form, IHomeNavigation, IFullscreenHa
                 int index = coverList.IndexOf(current);
                 int next = index + (direction == 4 ? -1 : 1);
                 if (next >= 0 && next < coverList.Count) return MoveTo(coverList[next]);
-                return direction == 4 ? MoveTo(prevGameTile ?? play) : MoveTo(nextGameTile ?? detailsTile ?? play);
+                return MoveTo(direction == 4 ? FromGames() : allGamesTile ?? activeTab);
             }
             if (direction == 1)
             {
@@ -593,6 +607,8 @@ internal sealed partial class ConsoleHome : Form, IHomeNavigation, IFullscreenHa
 
         if (footer.Contains(current))
         {
+            if (direction == 4 && current == footer[0]) return MoveTo(LeftColumnExit());
+            if (direction == 8 && current == footer[^1]) return MoveTo(activeTab ?? LeftColumnExit());
             if (direction is 4 or 8) return MoveTo(Step(footer, current, direction == 4 ? -1 : 1));
             if (direction == 1)
             {
@@ -617,8 +633,7 @@ internal sealed partial class ConsoleHome : Form, IHomeNavigation, IFullscreenHa
 
     private bool MoveTo(Tile? tile)
     {
-        FocusTile(tile);
-        return true;
+        return FocusTile(tile);
     }
 
     private bool FocusFirstIn(IEnumerable<Tile> source)
@@ -634,8 +649,7 @@ internal sealed partial class ConsoleHome : Form, IHomeNavigation, IFullscreenHa
         int coverIndex = covers.IndexOf(tile);
         if (coverIndex >= 0 && coverIndex != selected) Pick(coverIndex);
         tile.Select();
-        tile.Focus();
-        return true;
+        return tile.Focus() || tile.Focused || ActiveControl == tile;
     }
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keys)
@@ -825,6 +839,7 @@ internal sealed partial class ConsoleHome : Form, IHomeNavigation, IFullscreenHa
         if(!cacheSurface || (long)Width*Height>2_304_000 || Width>4096)
         {
             PaintContent(e.Graphics,e.ClipRectangle);
+            base.OnPaint(e);
             return;
         }
         const System.Drawing.Imaging.PixelFormat format = System.Drawing.Imaging.PixelFormat.Format32bppRgb;
@@ -870,6 +885,7 @@ internal sealed partial class ConsoleHome : Form, IHomeNavigation, IFullscreenHa
             if(clip.Top<HeaderHeight) e.Graphics.DrawImageUnscaled(header!,Point.Empty);
         }
         finally { e.Graphics.CompositingMode=previous; }
+        base.OnPaint(e);
     }
 
     private void PaintReadings(Graphics g,Bitmap? clean=null)

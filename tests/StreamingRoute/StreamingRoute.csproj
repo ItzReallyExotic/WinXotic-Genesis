@@ -10,4 +10,5 @@
   <ItemGroup>
     <Compile Include="../FullscreenRoute/Adapters.cs;../../app/Streaming/ExoticPlayStationPage.cs;../../app/Helpers/SettingsStore.cs;../Streaming/Adapters.cs;../../app/BackgroundActivity.cs;../../app/UI/ScreenNavigation.cs;../../app/UI/ControllerNavigation.cs;../../app/UI/HudSidebarButton.cs;../../app/UI/Slider.cs;../../app/UI/RComboBox.cs;../../app/UI/ControllerComboBox.cs"/>
   </ItemGroup>
+  <ItemGroup><Compile Include="../../app/UI/HiddenScrollbars.cs"/></ItemGroup>
 </Project>

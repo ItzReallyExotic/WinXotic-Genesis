@@ -1,5 +1,22 @@
 # WinXotic architecture
 
+## Automated Ally regression · 2026-12-20
+
+LocalLlm prepares the decoder under its existing inference semaphore. Neural voice loading uses a separate single-flight gate. The dashboard remembers an inactive clip only while the original game remains selected. [Evidence](docs/AXIOM-ISOLATED-REGRESSION.md)
+
+## Ally X companion candidate · 2026-12-20
+
+The intelligence service owns conversational state. Personality context and model templates are separate from the command router. [Handheld evidence](docs/AXIOM-HANDHELD.md)
+
+## Ally companion evaluation · 2026-12-20
+
+The temporary benchmark process is independent of WinXotic. Its loopback HTTP interface is excluded from the product. Axiom runs locally on the handheld. [Evidence](docs/AXIOM-COMPETITION.md)
+
+
+## Engineering checkpoint · 2026-12-20
+
+The tray owns local HUD and console activation. Axiom remains independent. ADLX transactions run in bounded child processes. [Local results and rollback](docs/GENESIS-LOCAL.md) | [Earlier evidence](docs/GENESIS-READINESS.md)
+
 ## 2026-12-16 - Genesis fullscreen transplant
 
 Fullscreen presentation is now a WPF `UserControl` (`app/Fullscreen/GenesisFullscreenView*.cs/.xaml`) hosted by WinForms `GenesisFullscreenForm` through `ElementHost` inside `ScreenNavigation.OpenFullscreen`. The host preserves the former Form contract used by `SettingsForm` callbacks. All state, filtering, artwork cache, launching, controller input and trailer acquisition/playback come from original WinXotic services (`GameLibrary`, `CosmicArtwork`, `LibraryLauncher`, `LibraryGamepad`, `OfflineTrailer`, `LibraryMediaQueue`, `LibraryTrailer`, `TrailerDownload`, `TrailerMigration`). Genesis contributes XAML resources, `Command.png`, layout styling, shelf/hero presentation and animation code only; no Genesis backend class is referenced. `UseWPF` is enabled in `app/GHelper.csproj` with explicit `System.IO` and `System.Net.Http` implicit usings restored. The old `CosmicLibraryForm` remains compiled as rollback/static artwork helper but is not opened by the active entry.
@@ -286,3 +303,7 @@ The nearest matching collection supplies the profile while the requested folder 
 
 - `ItzReallyExotic/WinXotic` — **private**. Full source, building history, unfinished branches.
 - `ItzReallyExotic/WinXotic-Release` — **public**. Release notes and compiled assets only. It must not hold internal development state.
+
+### Ally X supervised pass · 2026-12-20
+
+Only a changed pointer position takes audio focus from directional navigation. The visible shelf owns and closes its players. [Evidence and rollback](docs/GENESIS-SUPERVISED.md)

@@ -24,6 +24,10 @@ public partial class SettingsForm
 
     [DllImport("user32.dll", EntryPoint = "GetForegroundWindow")] private static extern IntPtr HudGetForegroundWindow();
     [DllImport("user32.dll", EntryPoint = "GetWindowThreadProcessId")] private static extern uint HudGetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+    [DllImport("user32.dll", EntryPoint = "SetForegroundWindow")] private static extern bool HudSetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32.dll", EntryPoint = "BringWindowToTop")] private static extern bool HudBringWindowToTop(IntPtr hwnd);
+    [DllImport("user32.dll", EntryPoint = "AttachThreadInput")] private static extern bool HudAttachThreadInput(uint attach, uint attachTo, bool enable);
+    [DllImport("kernel32.dll", EntryPoint = "GetCurrentThreadId")] private static extern uint HudGetCurrentThreadId();
     [DllImport("user32.dll", EntryPoint = "IsWindow")] private static extern bool HudIsWindow(IntPtr hwnd);
     [DllImport("user32.dll", EntryPoint = "IsWindowVisible")] private static extern bool HudIsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll", EntryPoint = "ShowWindow")] private static extern bool HudShowWindow(IntPtr hwnd, int command);
@@ -118,8 +122,14 @@ public partial class SettingsForm
 
     internal bool ShouldOpenHudPassive()
     {
-        if (IsExternalGameWindow(HudGetForegroundWindow())) return true;
-        return IsLosslessScalingRunning() && IsExternalGameWindow(trackedGameWindow);
+        IntPtr foreground = HudGetForegroundWindow();
+        if (IsExternalGameWindow(foreground)) return true;
+        if (!IsLosslessScalingRunning() || !IsExternalGameWindow(trackedGameWindow)) return false;
+        // Only keep passive mode when one of our own windows holds focus over the tracked game.
+        // If the desktop or shell is foreground, open a normal focusable Side Hub.
+        if (foreground == IntPtr.Zero) return false;
+        HudGetWindowThreadProcessId(foreground, out uint foregroundPid);
+        return foregroundPid == (uint)Environment.ProcessId;
     }
 
     internal bool IsLosslessScalingRunning()
@@ -177,15 +187,57 @@ public partial class SettingsForm
         if (Visible) HudShowWindow(Handle, SwShowNoActivate);
     }
 
+    // Restores reliable OS foreground focus without leaving another window active over the HUD.
+    internal void RestoreHudForeground()
+    {
+        if (passiveOverlay || IsDisposed || Disposing || !IsHandleCreated || !Visible) return;
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        Activate();
+        BringToFront();
+        try
+        {
+            IntPtr foreground = HudGetForegroundWindow();
+            if (foreground == Handle) return;
+            uint ignored;
+            uint foregroundThread = foreground == IntPtr.Zero ? 0 : HudGetWindowThreadProcessId(foreground, out ignored);
+            uint currentThread = HudGetCurrentThreadId();
+            bool attached = false;
+            try
+            {
+                if (foregroundThread != 0 && foregroundThread != currentThread)
+                    attached = HudAttachThreadInput(currentThread, foregroundThread, true);
+                HudBringWindowToTop(Handle);
+                HudSetForegroundWindow(Handle);
+                Focus();
+            }
+            finally
+            {
+                if (attached) HudAttachThreadInput(currentThread, foregroundThread, false);
+            }
+        }
+        catch (Exception ex) { Logger.WriteLine("HUD foreground restore failed: " + ex.GetType().Name + ": " + ex.Message); }
+    }
+
     internal void ResetHudAfterFailure()
     {
         try { Program.hardwareOverlay?.StopOverlay(); }
         catch (Exception ex) { Logger.WriteLine("Overlay reset failed: " + ex.GetType().Name); }
+        try
+        {
+            Interlocked.Increment(ref consoleHomeGeneration);
+            Interlocked.Exchange(ref consoleHomeOpeningGeneration, 0);
+            try { consoleHomeOpenCancel?.Cancel(); } catch { }
+        }
+        catch { }
         try { ScreenNavigation.DismissOwnedRoutes(this); }
         catch (Exception ex) { Logger.WriteLine("Route reset failed: " + ex.GetType().Name); }
+        consoleHome = null;
+        try { hudControllerTimer?.Stop(); } catch { }
         try { ExitPassiveOverlay(); }
         catch { }
         try { if (Visible) Hide(); }
         catch (Exception ex) { Logger.WriteLine("HUD hide failed: " + ex.GetType().Name); }
+        try { Program.SideHubVisibility?.SyncState("ui-failure"); }
+        catch { }
     }
 }

@@ -1,5 +1,22 @@
 # WinXotic security
 
+## Automated Ally regression · 2026-12-20
+
+The automated desktop is created without switching the interactive desktop. It shares the Windows account. Use disposable, microphone-off test data and local weights only. [Evidence](docs/AXIOM-ISOLATED-REGRESSION.md)
+
+## Ally X companion candidate · 2026-12-20
+
+Keep memory backups, local history, speech captures and model evaluation files out of release assets. Verify command confirmations after wake and resume. [Handheld evidence](docs/AXIOM-HANDHELD.md)
+
+## Ally companion evaluation · 2026-12-20
+
+Comparison uses a random loopback key per launch, fictional turns, pinned hashes and offline inference. Downloads use public sources. Production release still requires a separate security review. [Evidence](docs/AXIOM-COMPETITION.md)
+
+
+## Engineering checkpoint · 2026-12-20
+
+Treat old diagnostic logs and temporary speech files as private. New hands-free recognition uses memory. Push-to-talk still uses temporary files. [Local results and rollback](docs/GENESIS-LOCAL.md) | [Earlier evidence](docs/GENESIS-READINESS.md)
+
 ## 2026-12-15 - ROM discovery - Descriptor classification
 
 Existing folder and link checks still apply to descriptor references.
@@ -292,3 +309,7 @@ No `.env`, token, key or certificate file belongs in this repository. The 2026-1
 1. If a token leaks: revoke it at https://github.com/settings/tokens, then run `gh auth login` again.
 2. If a signing key leaks: withdraw the certificate, publish a new release signed with a new key, and state the change in the release note.
 3. If a release asset is replaced: re-download, compare SHA-256 with the published file, and withdraw the release if they differ.
+
+### Ally X supervised pass · 2026-12-20
+
+History and saved facts use Windows user DPAPI. Legacy history backups remain sensitive. Clearing chat and forgetting saved facts are separate actions. [Evidence and rollback](docs/GENESIS-SUPERVISED.md)

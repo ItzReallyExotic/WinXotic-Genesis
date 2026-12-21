@@ -23,7 +23,7 @@
     <OutputPath>bin\x64\$(Configuration)\</OutputPath>
     <IntermediateOutputPath>obj\x64\$(Configuration)\</IntermediateOutputPath>
     <AllowUnsafeBlocks>True</AllowUnsafeBlocks>
-    <Version>2.0.0</Version>
+    <Version>2.1.0-alpha.4</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <NoWarn>$(NoWarn);WFO1000</NoWarn>
   </PropertyGroup>
@@ -49,7 +49,14 @@
 
   <ItemGroup>
     <Content Include="Intelligence/Assets/atomic-core.svg" CopyToOutputDirectory="PreserveNewest" Link="Intelligence/Assets/atomic-core.svg" />
-    <Content Include="Intelligence/Assets/Qwen3-4B-Instruct-2507-Q4_K_M.gguf" CopyToOutputDirectory="PreserveNewest" Link="Intelligence/Assets/Qwen3-4B-Instruct-2507-Q4_K_M.gguf" Condition="'$(IncludeAxiomModel)' != 'false'" />
+    <Content Include="Intelligence/Assets/kws/*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      <Link>Intelligence/Assets/kws/%(Filename)%(Extension)</Link>
+    </Content>
+    <Content Include="Intelligence/Assets/ggml-base.en.bin" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Link="Intelligence/Assets/ggml-base.en.bin" Condition="Exists('Intelligence/Assets/ggml-base.en.bin') And '$(IncludeWhisperModel)' != 'false'" />
+    <Content Include="Intelligence/Assets/ggml-small.en-q5_1.bin" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Link="Intelligence/Assets/ggml-small.en-q5_1.bin" Condition="Exists('Intelligence/Assets/ggml-small.en-q5_1.bin') And '$(IncludeWhisperModel)' != 'false'" />
+    <Content Include="Intelligence/Assets/Qwen3-4B-Instruct-2507-Q4_K_M.gguf" CopyToOutputDirectory="PreserveNewest" Link="Intelligence/Assets/Qwen3-4B-Instruct-2507-Q4_K_M.gguf" Condition="'$(IncludeAxiomModel)' != 'false' And Exists('Intelligence/Assets/Qwen3-4B-Instruct-2507-Q4_K_M.gguf')" />
     <Content Include="Intelligence/Assets/THIRD_PARTY_NOTICES.md" CopyToOutputDirectory="PreserveNewest" Link="Intelligence/Assets/THIRD_PARTY_NOTICES.md" />
     <Content Include="$(PkgKokoroSharp)\content\voices\**\*" Link="voices\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
@@ -73,6 +80,9 @@
     <PackageReference Include="NvAPIWrapper.Net" Version="0.8.1.101" />
     <PackageReference Include="System.Management" Version="10.0.12" />
     <PackageReference Include="TaskScheduler" Version="2.12.2" />
+    <PackageReference Include="org.k2fsa.sherpa.onnx" Version="2.0.4" />
+    <PackageReference Include="Whisper.net" Version="1.9.0" />
+    <PackageReference Include="Whisper.net.Runtime" Version="1.9.0" />
     <PackageReference Include="WinForms.DataVisualization" Version="1.10.2" />
   </ItemGroup>
 

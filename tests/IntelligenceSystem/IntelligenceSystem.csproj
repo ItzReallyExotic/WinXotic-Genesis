@@ -11,6 +11,14 @@
     <AssemblyName>IntelligenceSystem</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <Content Include="..\..\app\Intelligence\Assets\kws\*">
+      <Link>Intelligence\Assets\kws\%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\..\app\GHelper.csproj" />
+    <PackageReference Include="Whisper.net" Version="1.9.0" />
+    <PackageReference Include="Whisper.net.Runtime" Version="1.9.0" />
   </ItemGroup>
 </Project>

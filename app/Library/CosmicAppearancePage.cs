@@ -50,7 +50,7 @@ internal sealed class CosmicAppearancePage : RForm
         {
             Choice("enabled", ["Off", "On"]);
             Choice("preset", CosmicLive.Presets, builtIn: true);
-            Choice("quality", ["15 FPS", "30 FPS", "60 FPS", "Static"]);
+            Choice("quality", ["Eco", "Balanced", "Smooth", "Static"]);
             Choice("motion", ["Off", "On"]);
             Choice("game_accent", ["Off", "On"]);
             foreach (var color in new[] { "primary", "secondary" })

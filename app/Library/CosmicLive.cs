@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
 
 namespace GHelper.Library;
 
@@ -27,6 +29,8 @@ internal sealed class CosmicLive : IDisposable
     private readonly (float X, float Y, float Phase)[] stars = new (float, float, float)[344];
     private long lastTick;
     private Bitmap? buffer;
+    private Bitmap? hazeCache;
+    private string hazeKey = "";
     private bool dirty = true;
     private bool cachedSubdued;
     internal double Phase { get; private set; }
@@ -48,6 +52,8 @@ internal sealed class CosmicLive : IDisposable
     private bool dynamicAccent;
     private int primaryRgb, secondaryRgb, background, particleSpeed, ribbons, ambient, parallax, dimming;
     private double particlePhase;
+    private long perfPaints, perfLastLog, perfLastTicks;
+    private double perfPaintMs, perfHazeMs, perfRibbonMs, perfStarMs;
 
     internal CosmicLive()
     {
@@ -96,7 +102,7 @@ internal sealed class CosmicLive : IDisposable
             frames.Stop();
             return;
         }
-        frames.Interval = quality == 0 || AppConfig.Is("cosmic_console_low_power") ? 67 : quality == 1 ? 33 : 16;
+        frames.Interval = quality == 0 || AppConfig.Is("cosmic_console_low_power") ? 150 : quality == 1 ? 100 : 50;
         if (!frames.Enabled)
         {
             lastTick = Environment.TickCount64;
@@ -106,6 +112,28 @@ internal sealed class CosmicLive : IDisposable
 
     internal void Paint(Graphics graphics, Rectangle bounds, bool subdued)
     {
+        long perfStart = Stopwatch.GetTimestamp();
+        try { PaintCore(graphics, bounds, subdued); }
+        finally
+        {
+            if (Environment.GetEnvironmentVariable("WINXOTIC_PERF_LOG") == "1")
+            {
+                perfPaintMs += Stopwatch.GetElapsedTime(perfStart).TotalMilliseconds;
+                perfPaints++;
+                long now = Environment.TickCount64;
+                if (perfLastLog == 0) { perfLastLog = now; perfLastTicks = now; }
+                else if (now - perfLastLog >= 5000)
+                {
+                    double secs = (now - perfLastLog) / 1000.0;
+                    Logger.WriteLine($"Perf cosmic: fps={perfPaints / secs:0.0} avgPaintMs={perfPaintMs / Math.Max(1, perfPaints):0.00} haze={perfHazeMs / Math.Max(1, perfPaints):0.00} ribbons={perfRibbonMs / Math.Max(1, perfPaints):0.00} stars={perfStarMs / Math.Max(1, perfPaints):0.00} quality={quality} buffer={buffer?.Width}x{buffer?.Height}");
+                    perfPaints = 0; perfPaintMs = perfHazeMs = perfRibbonMs = perfStarMs = 0; perfLastLog = now; perfLastTicks = now;
+                }
+            }
+        }
+    }
+
+    private void PaintCore(Graphics graphics, Rectangle bounds, bool subdued)
+    {
         if (bounds.Width < 2 || bounds.Height < 2) return;
         if (!Enabled)
         {
@@ -113,7 +141,12 @@ internal sealed class CosmicLive : IDisposable
             graphics.FillRectangle(flat, bounds);
             return;
         }
-        int width = Math.Min(bounds.Width, quality == 0 ? 540 : quality == 1 ? 800 : 1120);
+        // The animated scene is blurred glows and gradients, so it is rendered at a lower
+        // internal resolution and bilinearly upscaled. Eco/Balanced update at 10/20 fps;
+        // Immersive updates at 30 fps.
+        double renderScale = quality == 0 ? 0.24 : quality == 1 ? 0.32 : 0.6;
+        int maxWidth = quality == 0 ? 380 : quality == 1 ? 520 : 960;
+        int width = Math.Max(160, Math.Min((int)Math.Round(bounds.Width * renderScale), maxWidth));
         int height = Math.Max(2, (int)Math.Round(bounds.Height * (double)width / bounds.Width));
         if (buffer == null || buffer.Width != width || buffer.Height != height)
         {
@@ -128,13 +161,39 @@ internal sealed class CosmicLive : IDisposable
             cachedSubdued = subdued;
             dirty = false;
         }
-        var state = graphics.Save();
-        graphics.CompositingMode = CompositingMode.SourceCopy;
-        graphics.InterpolationMode = InterpolationMode.Bilinear;
-        graphics.PixelOffsetMode = PixelOffsetMode.Half;
-        graphics.DrawImage(buffer, bounds, 0, 0, width, height, GraphicsUnit.Pixel);
-        graphics.Restore(state);
+        // GDI StretchBlt is several times faster than GDI+ DrawImage scaling on CPU and the
+        // source is already a low-resolution blurred scene, so HALFTONE looks equivalent.
+        try
+        {
+            IntPtr dstHdc = graphics.GetHdc();
+            try
+            {
+                using var src = Graphics.FromImage(buffer);
+                IntPtr srcHdc = src.GetHdc();
+                try
+                {
+                    SetStretchBltMode(dstHdc, 4); // HALFTONE
+                    StretchBlt(dstHdc, bounds.Left, bounds.Top, bounds.Width, bounds.Height, srcHdc, 0, 0, width, height, 0x00CC0020);
+                }
+                finally { src.ReleaseHdc(srcHdc); }
+            }
+            finally { graphics.ReleaseHdc(dstHdc); }
+        }
+        catch
+        {
+            var state = graphics.Save();
+            graphics.CompositingMode = CompositingMode.SourceCopy;
+            graphics.InterpolationMode = InterpolationMode.Bilinear;
+            graphics.PixelOffsetMode = PixelOffsetMode.Half;
+            graphics.DrawImage(buffer, bounds, 0, 0, width, height, GraphicsUnit.Pixel);
+            graphics.Restore(state);
+        }
     }
+
+    [DllImport("gdi32.dll")]
+    private static extern bool StretchBlt(IntPtr hdcDest, int xDest, int yDest, int wDest, int hDest, IntPtr hdcSrc, int xSrc, int ySrc, int wSrc, int hSrc, uint rop);
+    [DllImport("gdi32.dll")]
+    private static extern int SetStretchBltMode(IntPtr hdc, int mode);
 
     private void PaintScene(Graphics graphics, Rectangle bounds, bool subdued)
     {
@@ -149,22 +208,39 @@ internal sealed class CosmicLive : IDisposable
             Mix(palette.Base, Color.FromArgb(17, 27, 63), .53f + (float)Math.Sin(Phase * .42) * .11f), 68f))
             graphics.FillRectangle(backdrop, bounds);
 
+        float strength = palette.Strength * light;
+        long sect = Stopwatch.GetTimestamp();
+        // The soft haze is cached as a small bitmap and re-rendered only when its color or
+        // slowly drifting center moves by ~2 px, instead of rebuilding a path gradient per frame.
+        int hazeAlpha = (int)(210 * strength * ambient / 100f);
+        int hazeCx = (int)((100 + 95 * Math.Sin(Phase * .32) + 360) / 1450f * bounds.Width);
+        int hazeCy = (int)((38 + 50 * Math.Cos(Phase * .29) + 415) / 920f * bounds.Height);
+        string key = $"{first.ToArgb()}|{hazeAlpha}|{bounds.Width}x{bounds.Height}|{hazeCx / 2}|{hazeCy / 2}";
+        if (hazeCache == null || hazeKey != key)
+        {
+            hazeCache?.Dispose();
+            hazeCache = new Bitmap(bounds.Width, bounds.Height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+            using var hg = Graphics.FromImage(hazeCache);
+            hg.SmoothingMode = SmoothingMode.AntiAlias;
+            using var hazeShape = new GraphicsPath();
+            hazeShape.AddEllipse(-bounds.Width * .36f, -bounds.Height * .74f, bounds.Width * 1.45f, bounds.Height * 1.64f);
+            using var haze = new PathGradientBrush(hazeShape)
+            {
+                CenterPoint = new PointF(hazeCx, hazeCy),
+                CenterColor = Color.FromArgb(Math.Clamp(hazeAlpha, 0, 255), first),
+                SurroundColors = [Color.FromArgb(0, first)]
+            };
+            hg.FillPath(haze, hazeShape);
+            hazeKey = key;
+        }
+        graphics.DrawImageUnscaled(hazeCache, bounds.Left, bounds.Top);
+        long nowSect = Stopwatch.GetTimestamp();
+        perfHazeMs += Stopwatch.GetElapsedTime(sect, nowSect).TotalMilliseconds;
+        sect = nowSect;
         var state = graphics.Save();
         graphics.TranslateTransform(bounds.Left, bounds.Top);
         graphics.ScaleTransform(bounds.Width / 1000f, bounds.Height / 560f);
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        float strength = palette.Strength * light;
-        using (var hazeShape = new GraphicsPath())
-        {
-            hazeShape.AddEllipse(-360, -415, 1450, 920);
-            using var haze = new PathGradientBrush(hazeShape)
-            {
-                CenterPoint = new PointF(100 + 95 * (float)Math.Sin(Phase * .32), 38 + 50 * (float)Math.Cos(Phase * .29)),
-                CenterColor = Color.FromArgb((int)(210 * strength * ambient / 100f), first),
-                SurroundColors = [Color.FromArgb(0, first)]
-            };
-            graphics.FillPath(haze, hazeShape);
-        }
         int layers = quality == 0 ? 2 : 3;
         for (int layer = 0; ribbons > 0 && layer < layers; layer++)
         {
@@ -200,6 +276,9 @@ internal sealed class CosmicLive : IDisposable
         }
 
         graphics.Restore(state);
+        nowSect = Stopwatch.GetTimestamp();
+        perfRibbonMs += Stopwatch.GetElapsedTime(sect, nowSect).TotalMilliseconds;
+        sect = nowSect;
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
         using var dust = new SolidBrush(Color.White);
         int count = particles * stars.Length / 100;
@@ -224,6 +303,7 @@ internal sealed class CosmicLive : IDisposable
             dust.Color = Color.FromArgb(intensity, Mix(tint, Color.White, i % 13 == 0 ? .37f : .1f));
             graphics.FillEllipse(dust, x, y, radius, radius);
         }
+        perfStarMs += Stopwatch.GetElapsedTime(sect).TotalMilliseconds;
     }
 
     private static Color Mix(Color first, Color second, float amount) => Color.FromArgb(
@@ -235,5 +315,6 @@ internal sealed class CosmicLive : IDisposable
     {
         frames.Dispose();
         buffer?.Dispose();
+        hazeCache?.Dispose();
     }
 }

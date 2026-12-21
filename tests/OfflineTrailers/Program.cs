@@ -687,11 +687,22 @@ internal static partial class Program
         await VerifyDecoder(0);
         await VerifyDecoder(1);
         int before=WinXoticHealth.Playing;
+        bool handoffObserved = false, continuousRequest = true;
+        void DuringHandoff(object? sender, ControlEventArgs e)
+        {
+            if (e.Control is not AxHost) return;
+            handoffObserved = true;
+            continuousRequest &= playback.HasRequest;
+        }
+        surface.ControlRemoved += DuringHandoff;
         playback.PlaySelected(Select(2,true));
         Check(playback.ManualFor(Data()) && !playback.ManualFor(Data() with {LocalVideo=missing}),
             "pending manual sequence detects replacement of full slot");
         while(playback.HasRequest && WinXoticHealth.Playing<before+2) await Task.Delay(30,token);
-        Check(WinXoticHealth.Playing==before+2 && surface.Controls.Count==2,"one active decoder after micro-to-full transition");
+        Check(WinXoticHealth.Playing==before+2 && surface.Controls.Count==2,
+            $"one active decoder after micro-to-full transition (starts={WinXoticHealth.Playing-before}, controls={surface.Controls.Count}, requested={playback.HasRequest})");
+        surface.ControlRemoved -= DuringHandoff;
+        Check(handoffObserved && continuousRequest,"request remains owned during ActiveX teardown");
         Check(actionStates.Last(),"stop action remains active after micro-to-full handoff");
         Check(playback.ManualFor(Data()),"manual playback survives decoder handoff");
         surface.Hide();

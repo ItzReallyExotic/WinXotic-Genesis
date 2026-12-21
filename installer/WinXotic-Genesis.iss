@@ -43,7 +43,7 @@ SignedUninstallerDir={#SignedUninstallerOutput}
 
 [Tasks]
 Name: desktopicon; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"
-Name: startup; Description: "Start WinXotic Genesis when I sign in (enables controller-to-mouse control before the HUD opens)"; GroupDescription: "Startup:"
+Name: startup; Description: "Start WinXotic Genesis and the Axiom background assistant when I sign in (local wake-word voice, controller-to-mouse control before the HUD opens)"; GroupDescription: "Startup:"
 Name: playstation; Description: "Set up Exotic PlayStation (official Chiaki-ng download, about 119 MB if needed)"; GroupDescription: "Optional streaming components:"
 
 [Files]
@@ -161,7 +161,7 @@ end;
 
 procedure VerifyIntelligencePayload;
 var
-  Model, Svg, Notices, Llama, Vulkan, Kokoro, Misaki, Onnx, Voice: String;
+  Model, Svg, Notices, Llama, Vulkan, Kokoro, Misaki, Onnx, Voice, WhisperBase, WhisperSmall, WhisperRuntime, KwsEncoder, KwsTokens, Sherpa: String;
 begin
   // Inno Setup Pascal strings use backslash escapes; doubled backslashes are required here.
   // This check runs at ssPostInstall, after [Files] has copied the payload into {app}.
@@ -174,6 +174,12 @@ begin
   Misaki := ExpandConstant('{app}\\MisakiSharp.dll');
   Onnx := ExpandConstant('{app}\\onnxruntime.dll');
   Voice := ExpandConstant('{app}\\voices\\af_heart.npy');
+  WhisperBase := ExpandConstant('{app}\\Intelligence\\Assets\\ggml-base.en.bin');
+  WhisperSmall := ExpandConstant('{app}\\Intelligence\\Assets\\ggml-small.en-q5_1.bin');
+  WhisperRuntime := ExpandConstant('{app}\\runtimes\\win-x64\\whisper.dll');
+  KwsEncoder := ExpandConstant('{app}\\Intelligence\\Assets\\kws\\encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx');
+  KwsTokens := ExpandConstant('{app}\\Intelligence\\Assets\\kws\\tokens.txt');
+  Sherpa := ExpandConstant('{app}\\sherpa-onnx.dll');
 #ifdef RequireModel
   if not FileExists(Model) then
     RaiseException('Axiom Intelligence model is missing from the installer payload.');
@@ -194,6 +200,18 @@ begin
     RaiseException('Axiom ONNX runtime is missing from the installer payload.');
   if not FileExists(Voice) then
     RaiseException('Axiom neural voice files are missing from the installer payload.');
+  if not FileExists(WhisperBase) then
+    RaiseException('Axiom speech recognition base model is missing from the installer payload.');
+  if not FileExists(WhisperSmall) then
+    RaiseException('Axiom speech recognition accuracy model is missing from the installer payload.');
+  if not FileExists(WhisperRuntime) then
+    RaiseException('Axiom speech recognition runtime is missing from the installer payload.');
+  if not FileExists(KwsEncoder) then
+    RaiseException('Axiom local wake-word model is missing from the installer payload.');
+  if not FileExists(KwsTokens) then
+    RaiseException('Axiom wake-word vocabulary is missing from the installer payload.');
+  if not FileExists(Sherpa) then
+    RaiseException('Axiom wake-word runtime is missing from the installer payload.');
 end;
 
 procedure RunHelper(const Parameters: String);
@@ -218,7 +236,7 @@ begin
 
   if MouseControlRequested and not StartupDisabledInConfig then
   begin
-    WizardForm.StatusLabel.Caption := 'Registering WinXotic Genesis startup and mouse control for this account...';
+    WizardForm.StatusLabel.Caption := 'Registering WinXotic Genesis startup, Axiom background assistant and mouse control for this account...';
     RunHelper('schedule-startup');
   end
   else

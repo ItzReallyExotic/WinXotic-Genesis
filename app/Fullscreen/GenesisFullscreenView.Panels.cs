@@ -29,6 +29,10 @@ internal partial class GenesisFullscreenView
     private string? pendingTrailerPlay;
     private bool savingMicroTrailer;
     private CancellationTokenSource? migration;
+    private WC.ContextMenu? trailerContextMenu;
+    private bool contextMenuOpen;
+    private bool bulkTrailerImportRunning;
+    internal bool ContextMenuOpen => contextMenuOpen;
 
     private bool PanelOpen => panelOpen;
     private sealed record PanelItem(string Label, string Hint, Action Run);
@@ -168,6 +172,15 @@ internal partial class GenesisFullscreenView
         }
     }
 
+    internal void CloseIntelligencePanel()
+    {
+        if (intelligenceOverlay == null) return;
+        var overlay = intelligenceOverlay;
+        intelligenceOverlay = null;
+        Stage?.Children.Remove(overlay);
+        _ = Dispatcher.InvokeAsync(() => { if (!closed) FocusFirst(); }, WTh.DispatcherPriority.Input);
+    }
+
     internal void OpenTrailerActionsFromHost() => OpenTrailerActionsPanel();
 
     private void CloseNativePanel()
@@ -175,7 +188,7 @@ internal partial class GenesisFullscreenView
         if (panelOverlay != null) panelOverlay.Visibility = W.Visibility.Collapsed;
         panelOpen = false;
         panelEscape = null;
-        panelStatus!.Text = "";
+        if (panelStatus != null) panelStatus.Text = "";
         panelBody?.Children.Clear();
     }
 
@@ -196,7 +209,12 @@ internal partial class GenesisFullscreenView
         _ = Dispatcher.InvokeAsync(() =>
         {
             if (closed || panelOpen) return;
-            if (shelfCenter is { IsLoaded: true }) shelfCenter.Focus();
+            if (shelfCenter != null)
+            {
+                focusRegion = FocusRegion.Carousel;
+                shelfCenter.Focus();
+                shelfCenter.BringIntoView();
+            }
             else playButton?.Focus();
         }, WTh.DispatcherPriority.Input);
     }
@@ -248,6 +266,9 @@ internal partial class GenesisFullscreenView
             Margin = new W.Thickness(0, 4, 0, 4), MinHeight = 48, FontSize = 19, Cursor = WIn.Cursors.Hand,
             IsEnabled = enabled, Focusable = true, IsTabStop = true
         };
+        System.Windows.Automation.AutomationProperties.SetName(button, label);
+        if (!string.IsNullOrWhiteSpace(hint))
+            System.Windows.Automation.AutomationProperties.SetHelpText(button, hint);
         button.Click += (_, _) => run();
         LiveButton(button);
         return button;
@@ -359,7 +380,7 @@ internal partial class GenesisFullscreenView
             Background = ColorOf("#0B1730"), BorderBrush = ColorOf("#66C8F7"), BorderThickness = new W.Thickness(1),
             Foreground = ColorOf("#F3FAFF"), Padding = new W.Thickness(4)
         };
-        WC.MenuItem Item(string header, Action run)
+        WC.MenuItem Item(string header, Action run, bool needsGame = true)
         {
             var item = new WC.MenuItem
             {
@@ -368,7 +389,9 @@ internal partial class GenesisFullscreenView
             };
             item.Click += (_, _) =>
             {
-                if (Current is { } game) { CloseNativePanel(); run(); }
+                if (needsGame && Current is not { }) return;
+                CloseNativePanel();
+                run();
             };
             menu.Items.Add(item);
             return item;
@@ -378,13 +401,78 @@ internal partial class GenesisFullscreenView
         Item("Import Local Trailer", () => { if (Current is { } g) _ = RunLocalTrailerAsync(g, false); });
         Item("Find Trailer Automatically", () => { if (Current is { } g) _ = RunTrailerImportAsync(g, "auto", false); });
         menu.Items.Add(new WC.Separator { Background = ColorOf("#3E77A8") });
+        Item("Bulk Import Missing YouTube Trailers", () => _ = RunBulkMissingTrailersAsync("youtube"), needsGame: false);
+        Item("Bulk Import Missing Steam Trailers", () => _ = RunBulkMissingTrailersAsync("steam"), needsGame: false);
+        menu.Items.Add(new WC.Separator { Background = ColorOf("#3E77A8") });
         Item("Preview Trailer", PlayPreview);
         Item("Replace Trailer…", () => { if (Current is { } g) OpenReplacePanel(g); });
         Item("Remove Trailer…", () => { if (Current is { } g) _ = RemoveTrailerAsync(g); });
         menu.Items.Add(new WC.Separator { Background = ColorOf("#3E77A8") });
         Item("Trailer Settings…", OpenTrailerSettings);
         Item("Game Options…", OpenGameOptions);
+        menu.Opened += (_, _) =>
+        {
+            contextMenuOpen = true;
+            Logger.WriteLine("Fullscreen context menu opened");
+        };
+        menu.Closed += (_, _) =>
+        {
+            contextMenuOpen = false;
+            Logger.WriteLine("Fullscreen context menu closed");
+            RestoreFocusAfterContextMenu();
+        };
         return menu;
+    }
+
+    private WC.ContextMenu EnsureTrailerContextMenu() => trailerContextMenu ??= CreateTrailerContextMenu();
+
+    private void AttachTrailerContextMenu()
+    {
+        if (heroStage != null) heroStage.ContextMenu = EnsureTrailerContextMenu();
+    }
+
+    private void RestoreFocusAfterContextMenu()
+    {
+        _ = Dispatcher.InvokeAsync(() =>
+        {
+            if (closed || panelOpen || contextMenuOpen || IsKeyboardFocusWithin) return;
+            FocusFirst();
+        }, WTh.DispatcherPriority.Input);
+    }
+
+    internal void CloseContextMenu()
+    {
+        if (trailerContextMenu?.IsOpen == true) trailerContextMenu.IsOpen = false;
+    }
+
+    // Controller input while the context menu is open belongs to the menu: directions move
+    // between items, A activates and B closes. It must never reach the carousel behind it.
+    internal void HandleContextMenuGamepad(int pressed)
+    {
+        if (!contextMenuOpen || trailerContextMenu == null || pressed == 0) return;
+        var items = trailerContextMenu.Items.OfType<WC.MenuItem>()
+            .Where(item => item.IsEnabled && item.Visibility == W.Visibility.Visible).ToList();
+        if (items.Count == 0) return;
+        if ((pressed & 0x1000) != 0)
+        {
+            var target = WIn.Keyboard.FocusedElement as WC.MenuItem;
+            if (target == null || !items.Contains(target)) target = items[0];
+            ActivateContextMenuItem(target);
+            return;
+        }
+        int step = (pressed & 1) != 0 ? -1 : (pressed & 2) != 0 ? 1 : 0;
+        if (step == 0) return;
+        int current = items.IndexOf(WIn.Keyboard.FocusedElement as WC.MenuItem ?? items[0]);
+        if (current < 0) current = 0;
+        int next = (current + step + items.Count) % items.Count;
+        items[next].Focus();
+        WIn.Keyboard.Focus(items[next]);
+    }
+
+    private void ActivateContextMenuItem(WC.MenuItem item)
+    {
+        if (trailerContextMenu?.IsOpen == true) trailerContextMenu.IsOpen = false;
+        item.RaiseEvent(new W.RoutedEventArgs(WC.MenuItem.ClickEvent));
     }
 
     // ---------- Trailer management ----------
@@ -691,18 +779,18 @@ internal partial class GenesisFullscreenView
         OpenNativePanel("Trailer settings", "Playback, downloads, tools and library maintenance. Changes save immediately.", body =>
         {
             AddPanelGroup(body, "Playback");
-            AddToggle(body, "Play trailers automatically in the library", "cosmic_trailer_enabled", true,
+            AddToggle(body, "Play trailers automatically in the library", "genesis_trailer_autoplay", true,
                 "When off, only artwork is shown until you press Preview.");
             AddToggle(body, "Trailer sound", "cosmic_trailer_mute", false, "Mute or unmute the selected spotlight trailer.", invert: true);
-            AddNumber(body, "Trailer volume (0 to 100)", "cosmic_trailer_volume", 75, 0, 100);
+            AddNumber(body, "Trailer volume (0 to 100)", "cosmic_trailer_volume", 20, 0, 100);
             AddCycle(body, "Background media",
                 new[] { "Full trailers", "Micro trailers", "Micro then full", "Static artwork" },
-                "cosmic_trailer_style", 0, "Presentation used behind the carousel shelf.");
+                "cosmic_trailer_presentation", 0, "Presentation used behind the carousel shelf.");
             AddNumber(body, "Microtrailer length in seconds (5 to 10)", "cosmic_micro_seconds", 6, 5, 10, clampMin: 5);
             AddToggle(body, "Mute miniature trailers", "cosmic_micro_mute", true, "Cover trailers stay silent; only the selected trailer has audio.");
-            AddToggle(body, "Loop selected trailer", "cosmic_loop", true, "");
-            AddToggle(body, "Stop trailers when the window loses focus", "cosmic_pause_focus", true, "");
-            AddNumber(body, "Selection delay in milliseconds (0 to 5000)", "cosmic_select_delay", 250, 0, 5000);
+            AddToggle(body, "Loop selected trailer", "cosmic_trailer_loop", true, "");
+            AddToggle(body, "Stop trailers when the window loses focus", "cosmic_trailer_stop_inactive", true, "");
+            AddNumber(body, "Selection delay in milliseconds (0 to 5000)", "cosmic_trailer_delay_ms", 0, 0, 5000);
 
             AddPanelGroup(body, "Automatic downloads");
             AddToggle(body, "Automatically cache matched trailers", "cosmic_trailer_auto_download", true, "Find trailer runs in the background for new games.");
@@ -760,14 +848,14 @@ internal partial class GenesisFullscreenView
     {
         var check = new WC.CheckBox
         {
-            Content = label, IsChecked = invert ? !AppConfig.IsNotFalse(key) : AppConfig.IsNotFalse(key),
+            Content = label, IsChecked = invert ? TrailerAudioPolicy.SoundEnabled(AppConfig.Exists(key) ? AppConfig.Get(key) : null) : AppConfig.IsNotFalse(key),
             Foreground = ColorOf("#F3FAFF"), FontSize = 18,
             Margin = new W.Thickness(0, 6, 0, 0), ToolTip = hint, VerticalContentAlignment = W.VerticalAlignment.Center
         };
         check.Click += (_, _) =>
         {
             bool on = check.IsChecked == true;
-            AppConfig.Set(key, (invert ? !on : on) ? 1 : 0);
+            AppConfig.Set(key, invert ? TrailerAudioPolicy.MuteValue(on) : on ? 1 : 0);
             ApplySettingsLive();
         };
         body.Children.Add(check);
@@ -836,6 +924,11 @@ internal partial class GenesisFullscreenView
         if (closed) return;
         LoadPrefs();
         trailerMuted = AppConfig.Is("cosmic_trailer_mute");
+        if (movie != null)
+        {
+            movie.Volume = TrailerAudioPolicy.MainVolume(trailerVolume);
+            movie.IsMuted = TrailerAudioPolicy.MainMuted(trailerMuted);
+        }
         UpdateTabs();
     }
 
@@ -935,6 +1028,95 @@ internal partial class GenesisFullscreenView
         RefreshList(Current?.Path);
         if (error != null) { ShowInfoPanel("Complete library", "Automatic completion failed: " + error); return; }
         if (report != null) ShowCoveragePanel(report, "Automatic completion finished");
+    }
+
+    private async Task RunBulkMissingTrailersAsync(string source)
+    {
+        if (closed || launching) return;
+        string label = source == "steam" ? "Steam" : "YouTube";
+        if (bulkTrailerImportRunning)
+        {
+            ShowInfoPanel("Bulk import " + label, "A bulk trailer import is already running.");
+            return;
+        }
+        if (media.Busy)
+        {
+            ShowInfoPanel("Bulk import " + label, "Wait for the current media queue to finish, then try again.");
+            return;
+        }
+        var games = library.Games();
+        int missingCount = games.Count(game => !OfflineTrailer.Available(library.Get(game.Path).Metadata?.LocalVideo));
+        if (missingCount == 0)
+        {
+            ShowInfoPanel("Bulk import " + label, "Every game in the library already has a valid local trailer.");
+            return;
+        }
+        string message = $"{missingCount} of {games.Count} games have no valid local trailer. WinXotic will try to import a {label} trailer for each one that is missing a trailer. Existing trailers and media files are kept. Games that gain a trailer before their turn are skipped.\n\n" +
+            (source == "steam"
+                ? "Games without a Steam release or official trailer are counted as unavailable. Download errors are counted as failed. Up to 3 downloads run at once, with automatic retry for transient network errors."
+                : "For YouTube downloads, confirm you have permission from the platform and the holders of the media rights.");
+        if (!await ConfirmAsync("Bulk import missing " + label + " trailers", message, "Start bulk import", "Cancel")) return;
+        if (closed) return;
+        bulkTrailerImportRunning = true;
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        var detail = new WC.TextBlock { FontSize = 16, Foreground = ColorOf("#A9CCEA"), TextWrapping = W.TextWrapping.Wrap };
+        ShowProgressPanel("Bulk import " + label + " trailers", "Processing games that are missing a valid trailer",
+            "Starting bulk import…", cts,
+            PanelText("Only games without a valid local trailer are processed. Up to 3 downloads run at once, with automatic retry for transient failures. Press Cancel or Back to stop after the current downloads."),
+            detail);
+        var progress = new Progress<TrailerBatchProgress>(p =>
+        {
+            detail.Text = $"{p.Processed}/{p.Total} · {p.GameName} · imported {p.Imported} · unavailable {p.Unavailable} · failed {p.Failed} · skipped {p.Skipped}\n{p.Message}";
+            UpdatePanelStatus(p.Message);
+        });
+        TrailerBulkReport? report = null;
+        string? error = null;
+        try
+        {
+            report = await Task.Run(() => TrailerImporter.BulkImportMissingAsync(library, source,
+                _ => Task.FromResult(true), progress, cts.Token), cts.Token);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { error = ex.Message; }
+        finally { bulkTrailerImportRunning = false; }
+        if (closed) return;
+        RefreshList(Current?.Path);
+        if (error != null)
+        {
+            ShowInfoPanel("Bulk import " + label, "Bulk " + label + " import failed: " + error);
+            return;
+        }
+        if (report == null) { CloseNativePanel(); Notify("Bulk " + label + " import canceled."); return; }
+        ShowBulkTrailerReport(report);
+    }
+
+    private void ShowBulkTrailerReport(TrailerBulkReport report)
+    {
+        var text = new StringBuilder();
+        text.AppendLine(report.Canceled ? "Bulk import was canceled." : "Bulk import finished.");
+        text.AppendLine($"Source: {report.Source} · Games missing a valid trailer at start: {report.Total}");
+        text.AppendLine($"Imported: {report.Imported} · Unavailable: {report.Unavailable} · Failed: {report.Failed} · Skipped: {report.Skipped}");
+        if (report.Unavailable > 0)
+            text.AppendLine("Unavailable means the game has no Steam release or official Steam trailer. Failed means a real download or validation error.");
+        if (report.Failures.Count > 0)
+        {
+            text.AppendLine();
+            text.AppendLine($"Unsuccessful imports ({report.Failures.Count}):");
+            foreach (var failure in report.Failures.Take(120))
+                text.AppendLine($"• [{(failure.Unavailable ? "Unavailable" : "Failed")}] {failure.Name} — {failure.Reason}");
+            if (report.Failures.Count > 120) text.AppendLine($"… and {report.Failures.Count - 120} more.");
+        }
+        int remaining = library.Games().Count(game => !OfflineTrailer.Available(library.Get(game.Path).Metadata?.LocalVideo));
+        text.AppendLine();
+        text.AppendLine($"Games still without a valid local trailer: {remaining}");
+        Notify($"Bulk {report.Source} import {(report.Canceled ? "canceled" : "finished")}: {report.Imported} imported, {report.Unavailable} unavailable, {report.Failed} failed.");
+        OpenNativePanel("Bulk " + report.Source + " import results",
+            report.Failed > 0 || report.Canceled ? "Review the successful and unsuccessful imports." : "All processed games now have a trailer or a confirmed unavailable result.",
+            body =>
+            {
+                body.Children.Add(PanelText(text.ToString().Trim(), 15));
+                body.Children.Add(PanelButton("Close", "", CloseAndResume));
+            }, $"{report.Imported} imported · {report.Unavailable} unavailable · {report.Failed} failed · {report.Skipped} skipped", CloseAndResume);
     }
 
     private async Task ShowCoverageAsync()
@@ -1720,15 +1902,16 @@ internal partial class GenesisFullscreenView
         if (closed || launching) return;
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         ShowProgressPanel("Search Steam trailers", "Checking for an official Steam match for " + game.Name, "Searching Steam…", cts);
-        LibraryMetadataProviders.SteamTrailer[] choices;
-        try { choices = await LibraryMetadataProviders.FindSteamTrailersAsync(game, cts.Token); }
+        LibraryMetadataProviders.SteamTrailerLookup lookup;
+        try { lookup = await LibraryMetadataProviders.FindSteamTrailersDetailedAsync(game, cts.Token); }
         catch (OperationCanceledException) { if (!closed) CloseNativePanel(); return; }
         catch (Exception ex) { if (!closed) ShowInfoPanel("Search Steam trailers", ex.Message); return; }
         if (closed) return;
         CloseNativePanel();
+        var choices = lookup.Trailers;
         if (choices.Length == 0)
         {
-            bool askYt = await ConfirmAsync("Steam trailer search", "No exact Steam match with trailers was found for " + game.Name + ". Try automatic YouTube import instead?", "Import YouTube trailer", "Close");
+            bool askYt = await ConfirmAsync("Steam trailer search", lookup.Message + " Try automatic YouTube import instead?", "Import YouTube trailer", "Close");
             if (askYt && !closed) _ = RunYouTubeTrailerAsync(game, false);
             return;
         }

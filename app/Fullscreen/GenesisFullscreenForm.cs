@@ -11,7 +11,9 @@ internal sealed class GenesisFullscreenForm : Form
     private readonly LibraryMediaQueue media;
     private readonly LibraryMediaQueue? ownedMedia;
     private readonly Action returnToHud;
+    private readonly ElementHost elementHost;
     private readonly System.Windows.Forms.Timer gamepad = new() { Interval = 65 };
+    internal Func<ushort> ReadPad { get; init; } = LibraryGamepad.Read;
     private ushort previousInput;
     private int heldDirection;
     private long nextRepeat;
@@ -21,8 +23,10 @@ internal sealed class GenesisFullscreenForm : Form
     internal string? InitialGamePath { get; set; }
     internal bool LaunchInitialGame { get; set; }
     internal bool WantsCosmicLive => false;
+    internal void ClimateFocus(bool active) { if (!closing && Visible) view?.SetActive(active); }
     internal string? SelectedGameName => view?.Current?.Name;
     internal void OpenIntelligence() => view?.OpenIntelligencePanel();
+    internal void CloseIntelligence() => view?.CloseIntelligencePanel();
     internal void OpenTrailerActions() => view?.OpenTrailerActionsFromHost();
 
     internal GenesisFullscreenForm(GameLibrary library, Rectangle bounds, Func<int, IDisposable?> applyProfile,
@@ -44,13 +48,16 @@ internal sealed class GenesisFullscreenForm : Form
         ShowInTaskbar = false;
         KeyPreview = true;
 
-        var elementHost = new ElementHost
+        var started = Environment.TickCount64;
+        elementHost = new ElementHost
         {
             Dock = DockStyle.Fill, BackColor = Color.FromArgb(3, 7, 19)
         };
         Controls.Add(elementHost);
         view = new GenesisFullscreenView(library, media, this, applyProfile);
+        long constructed = Environment.TickCount64;
         elementHost.Child = view;
+        Logger.WriteLine($"Genesis host and view {constructed - started} ms, attach {Environment.TickCount64 - constructed} ms");
 
         Load += (_, _) =>
         {
@@ -60,12 +67,21 @@ internal sealed class GenesisFullscreenForm : Form
             elementHost.Focus();
         };
         Shown += (_, _) => { if (!closing) view?.SetActive(true); };
-        Activated += (_, _) => { if (!closing) view?.SetActive(true); };
-        Deactivate += (_, _) => { if (!closing) view?.SetActive(false); };
+        Activated += (_, _) =>
+        {
+            if (closing) return;
+            previousInput = ReadPad();
+            heldDirection = 0;
+            view?.SetActive(true);
+        };
+        Deactivate += (_, _) =>
+        {
+            if (!closing && !AtmosphereHub.Owns(this)) view?.SetActive(false);
+        };
         VisibleChanged += (_, _) =>
         {
             if (closing) return;
-            previousInput = LibraryGamepad.Read();
+            previousInput = ReadPad();
             heldDirection = 0;
             gamepad.Enabled = Visible;
             if (view == null) return;
@@ -73,6 +89,7 @@ internal sealed class GenesisFullscreenForm : Form
             if (Visible)
             {
                 view.SetActive(true);
+                elementHost.Focus();
                 view.FocusFirst();
             }
             else view.SetActive(false);
@@ -85,7 +102,7 @@ internal sealed class GenesisFullscreenForm : Form
             closing = true;
             gamepad.Stop();
             gamepad.Dispose();
-            try { GHelper.Intelligence.IntelligenceService.Shared.Stop(); } catch { }
+            try { GHelper.Intelligence.IntelligenceService.Shared.OnInterfaceClosed(); } catch { }
             view?.Shutdown();
             try { elementHost.Dispose(); } catch { }
             ownedMedia?.Dispose();
@@ -119,8 +136,37 @@ internal sealed class GenesisFullscreenForm : Form
     private void ReadController()
     {
         if (closing || IsDisposed || !Visible || view == null) return;
-        if (ScreenNavigation.HasChildRoute(this)) return;
-        ushort now = LibraryGamepad.Read();
+        if (AtmosphereHub.Showing || ScreenNavigation.HasChildRoute(this)) return;
+        if (ActiveForm != this && !ContainsFocus && !view.IsKeyboardFocusWithin && !view.ContextMenuOpen)
+        {
+            heldDirection = 0;
+            return;
+        }
+        // A WPF context menu lives in its own popup window, so keyboard focus is outside the
+        // view while it is open. Refocusing the view here dismissed the menu on every tick.
+        // Route the controller to the menu instead of stealing focus back to the shelf.
+        if (view.ContextMenuOpen)
+        {
+            ushort menuNow = ReadPad();
+            int menuPressed = menuNow & ~previousInput;
+            previousInput = menuNow;
+            heldDirection = 0;
+            if (menuPressed == 0) return;
+            if ((menuPressed & LibraryGamepad.Back) != 0 && LibraryGamepad.TryBack(menuNow))
+            {
+                view.CloseContextMenu();
+                return;
+            }
+            view.HandleContextMenuGamepad(menuPressed & ~LibraryGamepad.Back);
+            return;
+        }
+        if (!view.IsKeyboardFocusWithin && !closing)
+        {
+            // Controller input must work without a mouse or touch click first.
+            elementHost.Focus();
+            view.FocusFirst();
+        }
+        ushort now = ReadPad();
         int pressed = now & ~previousInput;
         previousInput = now;
 
@@ -134,7 +180,7 @@ internal sealed class GenesisFullscreenForm : Form
         {
             heldDirection = 0;
             view.HandleGamepad(pressed & ~15);
-            if ((pressed & 15) == 0) return;
+            return;
         }
         int direction = now & 15;
         if (direction == 0)

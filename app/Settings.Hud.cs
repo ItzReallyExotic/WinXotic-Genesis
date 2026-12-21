@@ -153,6 +153,12 @@ namespace GHelper
             rail.Controls.Add(railLinks);
             rail.Controls.Add(crown);
             rail.Controls.Add(atomicCore);
+            var weather = ConfigureHudLink(new HudSidebarButton(), "", "Atmosphere Hub", HudGlyph.Sun);
+            weather.Dock = DockStyle.Top;
+            weather.Height = HudPixels(40);
+            weather.Click += (_, _) => AtmosphereHub.Open(this);
+            toolTip.SetToolTip(weather, "Atmosphere Hub");
+            rail.Controls.Add(weather);
 
             var main = new Panel
             {
@@ -230,6 +236,8 @@ namespace GHelper
 
             var viewport = new HudViewport { Dock = DockStyle.Fill, AutoScroll = true, TabStop = false };
             hudViewport = viewport;
+            Atmosphere.Attach(viewport, true);
+            Atmosphere.Attach(railLinks, true);
             viewport.Resize += (_, _) => QueueHudLayout();
             viewport.VisibleChanged += (_, _) => QueueHudLayout();
             InitializeHudPager(viewport);

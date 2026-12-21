@@ -15,6 +15,7 @@ internal sealed partial class LibraryTrailer : IDisposable
     private PlayerHost? host;
     private Form? window;
     private bool disposed;
+    private int requestGeneration;
     private string? pending;
     private string? playingPath;
     private string? followup;
@@ -166,9 +167,8 @@ internal sealed partial class LibraryTrailer : IDisposable
         if (alternate.Path is not { } path) return false;
         var failed = new OfflineTrailer(playingPath, microPreview);
         var retry = alternate;
-        Reset(false);
+        if (!Reset(false, path, retry.Micro)) return true;
         recoveredFrom = failed;
-        microPreview = retry.Micro;
         Play(path);
         return true;
     }
@@ -181,7 +181,7 @@ internal sealed partial class LibraryTrailer : IDisposable
     {
         if (followup is not { } next) return false;
         var start = sequenceStart;
-        Reset(false);
+        if (!Reset(false, next)) return true;
         sequenceStart = start;
         Play(next);
         return true;
@@ -244,7 +244,8 @@ internal sealed partial class LibraryTrailer : IDisposable
             if (!surface.Visible || window?.WindowState == FormWindowState.Minimized || !RecoverPlayback()) Stop();
             return;
         }
-        var candidate = new PlayerHost(microPreview, followup != null) { Dock = DockStyle.Fill, TabStop = false, Enabled = false };
+        int generation = requestGeneration;
+        var candidate = new PlayerHost(followup != null) { Dock = DockStyle.Fill, TabStop = false, Enabled = false };
         try
         {
             surface.Controls.Add(candidate);
@@ -252,7 +253,7 @@ internal sealed partial class LibraryTrailer : IDisposable
             fallback.BringToFront();
             candidate.Open(path);
             // Opening the ActiveX control can dispatch a hide or replacement synchronously.
-            if (disposed || !surface.Visible || playingPath != path || window?.WindowState == FormWindowState.Minimized)
+            if (generation != requestGeneration || disposed || !surface.Visible || playingPath != path || window?.WindowState == FormWindowState.Minimized)
             {
                 candidate.StopPlayback();
                 candidate.Dispose();
@@ -268,7 +269,7 @@ internal sealed partial class LibraryTrailer : IDisposable
             Logger.WriteLine("Library trailer player unavailable: " + ex.GetType().Name);
             candidate.StopPlayback();
             candidate.Dispose();
-            if (!disposed && playingPath == path && !RecoverPlayback()) Stop();
+            if (generation == requestGeneration && !disposed && playingPath == path && !RecoverPlayback()) Stop();
         }
     }
 
@@ -297,19 +298,22 @@ internal sealed partial class LibraryTrailer : IDisposable
         if (!disposed) Reset(true);
     }
 
-    private void Reset(bool notify)
+    private bool Reset(bool notify, string? replacement = null, bool replacementMicro = false)
     {
+        // ActiveX shutdown pumps messages. Expose the next request throughout
+        // teardown, and yield to any newer stop, disposal or selection.
+        int generation = ++requestGeneration;
         if (window != null) window.Resize -= WindowResized;
         window = null;
         delay.Stop();
         health.Stop();
         transition.Stop();
-        pending = null;
+        pending = replacement;
         playingPath = null;
         alternate = recoveredFrom = default;
         sequenceStart = null;
         followup = null;
-        microPreview = false;
+        microPreview = replacementMicro;
         var retired = host;
         host = null;
         if (retired != null)
@@ -317,12 +321,14 @@ internal sealed partial class LibraryTrailer : IDisposable
             try { retired.StopPlayback(); }
             finally { retired.Dispose(); }
         }
+        if (generation != requestGeneration) return false;
         if (!fallback.IsDisposed && !surface.IsDisposed)
         {
             ScreenNavigation.SetSurfaceOpacity(fallback, 255);
             fallback.Visible = true;
         }
         if (notify) { manualRequest = false; StateChanged?.Invoke(); }
+        return generation == requestGeneration && !disposed;
     }
 
     public void Dispose()
@@ -338,7 +344,7 @@ internal sealed partial class LibraryTrailer : IDisposable
         transition.Dispose();
     }
 
-    private sealed class PlayerHost(bool micro, bool hasFollowup) : AxHost("6BF52A52-394A-11D3-B153-00C04F79FAA6")
+    private sealed class PlayerHost(bool hasFollowup) : AxHost("6BF52A52-394A-11D3-B153-00C04F79FAA6")
     {
         internal int PlaybackState => (int)((dynamic)GetOcx()!).playState;
         internal bool HasError => (int)((dynamic)GetOcx()!).Error.errorCount > 0;
@@ -357,7 +363,9 @@ internal sealed partial class LibraryTrailer : IDisposable
         internal void ApplyPreferences()
         {
             dynamic player = GetOcx() ?? throw new InvalidOperationException("Windows Media Player is unavailable.");
-            player.settings.mute = AppConfig.Is("cosmic_trailer_mute") || (micro && AppConfig.IsNotFalse("cosmic_micro_mute"));
+            // This player only shows the selected main trailer. A micro clip shown as the
+            // selected trailer must stay audible; "Mute micro trailers" is for miniature covers.
+            player.settings.mute = TrailerAudioPolicy.MainMuted(AppConfig.Is("cosmic_trailer_mute"));
             player.settings.volume = Math.Clamp(AppConfig.Get("cosmic_trailer_volume", 20), 0, 100);
             player.settings.setMode("loop", !hasFollowup && AppConfig.IsNotFalse("cosmic_trailer_loop"));
             try { player.videoSettings.brightness = -Math.Clamp(AppConfig.Get("cosmic_trailer_dim", 20) + CosmicAppearance.Value("dimming"), 0, 70); }

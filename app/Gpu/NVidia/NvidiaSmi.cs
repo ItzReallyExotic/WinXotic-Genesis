@@ -29,22 +29,9 @@ public static class NvidiaSmi
 
     private static string RunNvidiaSmiCommand(string arguments = "-i 0 -q")
     {
-        ProcessStartInfo startInfo = new ProcessStartInfo
-        {
-            FileName = "nvidia-smi",
-            Arguments = arguments,
-            RedirectStandardOutput = true,
-            UseShellExecute = false,
-            CreateNoWindow = true
-        };
-
         try
         {
-            using var process = new Process { StartInfo = startInfo };
-            process.Start();
-            string output = process.StandardOutput.ReadToEnd();
-            process.WaitForExit();
-            return output;
+            return GHelper.Helpers.ProcessHelper.RunCMD("nvidia-smi", arguments, timeoutMs: 5000);
         }
         catch (Exception ex)
         {

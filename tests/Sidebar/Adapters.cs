@@ -10,7 +10,7 @@ namespace GHelper.UI
         internal Appearance HudAppearance=new(HudGlyph.Home);
     }
     class RComboBox : ComboBox { }
-    public class RForm : Form { protected override bool ShowWithoutActivation => true; }
+    public class RForm : Form { internal static readonly Color chartGrid = Color.Gray, foreMain = Color.White; protected override bool ShowWithoutActivation => true; }
     static class ScreenNavigation
     {
         internal static int Messages;

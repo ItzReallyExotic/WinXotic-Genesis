@@ -6,7 +6,7 @@ namespace GHelper.Intelligence;
 public enum IntentKind
 {
     None, Navigate, LaunchGame, SetTdp, SetProfile, SetBrightness, SetControllerMode,
-    ImportTrailer, Diagnostics, Optimize, Undo, Remember, Atmosphere, Help, Greeting
+    SetRefreshRate, Telemetry, ImportTrailer, Diagnostics, Optimize, Undo, Remember, Atmosphere, Help, Greeting, LocalTime, Clarify
 }
 
 public sealed record Intent(IntentKind Kind, string Text, string? Game = null, string? Destination = null,
@@ -21,8 +21,34 @@ public static class IntentRouter
 
     public static Intent Parse(string raw, string? selectedGame, string hub)
     {
-        string text = Regex.Replace((raw ?? "").Trim().ToLowerInvariant(), @"\s+", " ");
+        var intent = ParseCore(raw, selectedGame, hub);
+        string normalized = GameMatcher.StripFiller(raw ?? "").Trim().Replace('’', '\'').ToLowerInvariant();
+        if (IsNegated(normalized))
+            return new Intent(IntentKind.Clarify, raw ?? "");
+        if (intent.Kind is IntentKind.LaunchGame or IntentKind.SetTdp or IntentKind.SetProfile
+            or IntentKind.SetBrightness or IntentKind.SetControllerMode or IntentKind.SetRefreshRate
+            or IntentKind.ImportTrailer or IntentKind.Undo or IntentKind.Remember)
+        {
+            if (Regex.IsMatch(normalized, @"^(what|what's|why|how|when|where|who|which|should|would i|can i|could i|is|are|does|do i|explain|tell me about|show me how)\b"))
+                return new Intent(IntentKind.Help, raw!, Destination: GuessDestination(normalized), Topic: normalized);
+            if (Regex.IsMatch(normalized, @"\b(or|and then|instead of)\b.*\b(launch|start|play|run|set|switch|change|import|download)\b"))
+                return new Intent(IntentKind.Clarify, raw!);
+        }
+        return intent;
+    }
+
+    internal static bool IsNegated(string text) =>
+        Regex.IsMatch(text, @"\b(do not|don['’]?t|never|not going to|stop trying to|without)\s+(?:please\s+)?(?:launch|play|open|start|run|switch|enable|disable|change|set|turn|import|download|delete|undo|save|apply|lower|raise|limit|load)\w*\b",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static Intent ParseCore(string raw, string? selectedGame, string hub)
+    {
+        // Conversational filler such as "All right," or "hey" must not stop a clear command.
+        string text = Regex.Replace(GameMatcher.StripFiller((raw ?? "").Trim()).ToLowerInvariant(), @"\s+", " ");
         if (text.Length == 0) return new Intent(IntentKind.None, raw ?? "");
+        // A time question must never enter fuzzy library matching or a second ASR pass.
+        if (Regex.IsMatch(text.TrimEnd('.', '?', '!'), @"^(?:(?:can|could) you (?:tell me )?)?(?:what time (?:is it|it is)|what is the time|what's the time)(?: again| right now| please)?$"))
+            return new Intent(IntentKind.LocalTime, raw!);
         string game = string.IsNullOrWhiteSpace(selectedGame) ? "this game" : selectedGame!.Trim();
 
         if (HasAny(text, "undo", "revert", "roll back", "rollback", "restore previous", "restore my previous", "cancel the last change", "undo everything"))
@@ -31,7 +57,7 @@ public static class IntentRouter
         if (HasAny(text, "remember these settings", "remember this", "remember the settings", "remember my settings", "save this profile", "save these settings", "save this configuration", "save configuration", "save current settings", "keep these settings for next time"))
             return new Intent(IntentKind.Remember, raw!);
 
-        if (HasAny(text, "atmosphere", "make it rain", "make it snow", "weather effects", "environmental audio", "turn off atmosphere", "enable snow", "reduce visual effects"))
+        if (HasAny(text, "give me a thunderstorm", "make the rain heavier", "turn down the thunder", "make it nighttime", "switch to rainy night", "switch back to live weather", "weather outside", "atmosphere", "make it rain", "make it snow", "weather effects", "environmental audio", "turn off atmosphere", "enable snow", "reduce visual effects"))
             return new Intent(IntentKind.Atmosphere, raw!, Topic: text);
 
         if (IsOptimize(text))
@@ -56,6 +82,12 @@ public static class IntentRouter
 
         if (TryProfile(text, out string? profile))
             return new Intent(IntentKind.SetProfile, raw!, Mode: profile);
+
+        if (TryRefreshRate(text, out int hz))
+            return new Intent(IntentKind.SetRefreshRate, raw!, Number: hz);
+
+        if (IsTelemetryQuery(text))
+            return new Intent(IntentKind.Telemetry, raw!, Topic: text);
 
         if (TryNavigate(text, out string? destination, out bool explainOnly))
         {
@@ -180,6 +212,25 @@ public static class IntentRouter
         return false;
     }
 
+    private static bool TryRefreshRate(string text, out int hz)
+    {
+        hz = 0;
+        if (!HasAny(text, "refresh rate", "refresh", "hz", "hertz")) return false;
+        if (HasAny(text, "where do i", "where is", "how do i", "how to", "what is the refresh rate")) return false;
+        var m = Regex.Match(text, @"(\d{2,3})\s*(?:hz|hertz)\b");
+        if (!m.Success) m = Regex.Match(text, @"refresh(?:\s+rate)?\s*(?:to|at|=)\s*(\d{2,3})\b");
+        return m.Success && int.TryParse(m.Groups[1].Value, out hz) && hz is >= 30 and <= 360;
+    }
+
+    private static bool IsTelemetryQuery(string text)
+    {
+        if (HasAny(text, "how does the battery work", "where do i", "where is", "set my tdp", "set tdp", "change tdp", "change my tdp", "limit power")) return false;
+        if (HasAny(text, "battery percentage", "battery percent", "battery level", "battery status", "current battery", "battery reading", "check battery", "check the battery", "report battery", "what is my battery", "what's my battery", "how much battery", "battery left", "show battery", "show my battery")) return true;
+        if (HasAny(text, "performance telemetry", "power telemetry", "current telemetry", "report telemetry", "show telemetry", "system telemetry", "telemetry")) return true;
+        if (HasAny(text, "current tdp", "current power limit", "what is my tdp", "what's my tdp", "what is the tdp", "what's the tdp", "check tdp", "check the tdp", "report tdp", "show tdp", "show my tdp", "tdp status", "how many watts am i using", "what wattage", "power usage")) return true;
+        return false;
+    }
+
     private static bool TryNavigate(string text, out string? destination, out bool explainOnly)
     {
         destination = null; explainOnly = false;
@@ -199,13 +250,14 @@ public static class IntentRouter
         if (HasAny(text, "trailer", "trailers", "youtube", "playnite")) return "trailer_actions";
         if (HasAny(text, "tdp", "performance", "power limit", "fan", "profile", "scaling", "lossless", "fsr", "afmf", "rsr", "frame generation")) return "performance";
         if (HasAny(text, "fullscreen home", "full-screen home", "console home", "home screen", "home")) return "home";
+        if (HasAny(text, "fullscreen", "full-screen", "library", "my games", "game list", "browse games")) return "library";
         if (HasAny(text, "brightness", "refresh", "display", "resolution", "hdr", "vrr", "screen")) return "display";
         if (HasAny(text, "controller", "gamepad", "mouse mode", "wasd", "stick")) return "controller";
         if (HasAny(text, "streaming", "stream", "playstation", "ps5", "ps4", "remote play", "chiaki", "console")) return "streaming";
         if (HasAny(text, "diagnostic", "diagnostics", "logs", "health")) return "diagnostics";
         if (HasAny(text, "startup", "hotkey", "priority", "settings")) return "settings";
-        if (HasAny(text, "library", "my games", "games", "game list", "browse games")) return "library";
-        if (HasAny(text, "side hub", "hud", "sidebar")) return "side_hub";
+        if (HasAny(text, "games", "my games")) return "library";
+        if (HasAny(text, "side hub", "side hud", "hud", "sidebar")) return "side_hub";
         if (HasAny(text, "intelligence", "atomic core", "assistant")) return "intelligence";
         if (HasAny(text, "atmosphere", "rain", "snow", "weather")) return "atmosphere";
         return null;
@@ -214,7 +266,7 @@ public static class IntentRouter
     private static bool TryLaunch(string text, out string? game)
     {
         game = null;
-        var m = Regex.Match(text, @"^(?:launch|start|play|run|open)\s+(?:the\s+game\s+|game\s+|app\s+)?(.+)$");
+        var m = Regex.Match(text, @"^(?:please\s+)?(?:launch|start|play|run|open|boot up|boot|fire up|load up|put on|let'?s play|let'?s launch|i want to play|i wanna play|i'd like to play|can you launch|can you start|can you open)\s+(?:the\s+game\s+|game\s+|app\s+)?(.+)$");
         if (!m.Success) return false;
         string candidate = CleanGame(m.Groups[1].Value);
         if (candidate.Length == 0 || IsGeneric(candidate)) return false;

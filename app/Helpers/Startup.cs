@@ -11,9 +11,12 @@ public class Startup
     static string taskName = "GHelper";
     static string chargeTaskName = taskName + "Charge";
     static string runKeyName = "WinXoticGenesis";
+    static string agentRunKeyName = "WinXoticAxiomAgent";
+    static string agentArgument = "axiom-agent";
     static string runKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
     static string strExeFilePath = Application.ExecutablePath.Trim();
     static string userTaskName = taskName + "_" + WindowsIdentity.GetCurrent().User.Value;
+    static string userAgentTaskName = taskName + "Agent_" + WindowsIdentity.GetCurrent().User.Value;
 
     static Microsoft.Win32.TaskScheduler.Task? GetUserTask(TaskService taskService)
     {
@@ -60,12 +63,51 @@ public class Startup
         }
     }
 
+    // The independent Axiom agent runs as its own scheduled task. Task Scheduler runs actions
+    // in sequence, so it cannot share the long-running WinXotic tray task.
+    static bool IsAgentTask(Microsoft.Win32.TaskScheduler.Task? task) =>
+        task != null && task.Definition.Actions.OfType<ExecAction>().Any(a =>
+            strExeFilePath.Equals((a.Path ?? "").Trim(), StringComparison.OrdinalIgnoreCase)
+            && (a.Arguments ?? "").Contains(agentArgument, StringComparison.OrdinalIgnoreCase));
+
+    static bool HasUserAgentTask(TaskService taskService)
+    {
+        try { return IsAgentTask(taskService.GetTask(userAgentTaskName)); }
+        catch { return false; }
+    }
+
+    static bool TryRegisterAgentTask()
+    {
+        try
+        {
+            using TaskDefinition td = TaskService.Instance.NewTask();
+            td.RegistrationInfo.Description = "WinXotic Genesis Axiom Independent Background Assistant";
+            td.Triggers.Add(new LogonTrigger { UserId = WindowsIdentity.GetCurrent().Name });
+            td.Triggers.Add(new SessionStateChangeTrigger { StateChange = TaskSessionStateChangeType.ConsoleConnect, UserId = WindowsIdentity.GetCurrent().Name, Delay = TimeSpan.FromSeconds(1) });
+            td.Actions.Add(strExeFilePath, agentArgument, Path.GetDirectoryName(strExeFilePath));
+            td.Principal.LogonType = TaskLogonType.InteractiveToken;
+            td.Settings.StopIfGoingOnBatteries = false;
+            td.Settings.DisallowStartIfOnBatteries = false;
+            td.Settings.ExecutionTimeLimit = TimeSpan.Zero;
+            td.Settings.MultipleInstances = TaskInstancesPolicy.IgnoreNew;
+            TaskService.Instance.RootFolder.RegisterTaskDefinition(userAgentTaskName, td);
+            Logger.WriteLine("Axiom agent task scheduled: " + strExeFilePath);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Logger.WriteLine("Can't create Axiom agent task: " + ex.Message);
+            return false;
+        }
+    }
+
     static bool ScheduleRunKey()
     {
         try
         {
             using var key = Registry.CurrentUser.CreateSubKey(runKeyPath);
             key?.SetValue(runKeyName, "\"" + strExeFilePath + "\" startup");
+            key?.SetValue(agentRunKeyName, "\"" + strExeFilePath + "\" " + agentArgument);
             return true;
         }
         catch (Exception e)
@@ -81,6 +123,7 @@ public class Startup
         {
             using var key = Registry.CurrentUser.OpenSubKey(runKeyPath, true);
             key?.DeleteValue(runKeyName, false);
+            key?.DeleteValue(agentRunKeyName, false);
         }
         catch (Exception e)
         {
@@ -107,7 +150,8 @@ public class Startup
                 try
                 {
                     string action = (task.Definition.Actions.FirstOrDefault() as ExecAction)?.Path.Trim() ?? "";
-                    bool needsReschedule = false;
+                    bool needsReschedule = !HasUserAgentTask(taskService);
+                    if (needsReschedule) Logger.WriteLine("Independent Axiom agent task is not registered");
 
                     if (!strExeFilePath.Equals(action, StringComparison.OrdinalIgnoreCase))
                     {
@@ -221,7 +265,7 @@ public class Startup
         using (TaskDefinition td = TaskService.Instance.NewTask())
         {
 
-            td.RegistrationInfo.Description = "WinXotic Genesis Background Startup";
+            td.RegistrationInfo.Description = "WinXotic Genesis Background Startup and Axiom Assistant";
             td.Triggers.Add(new LogonTrigger { UserId = WindowsIdentity.GetCurrent().Name });
             // ConsoleConnect = fast user switch back; no SessionUnlock, it fires on every unlock
             td.Triggers.Add(new SessionStateChangeTrigger { StateChange = TaskSessionStateChangeType.ConsoleConnect, UserId = WindowsIdentity.GetCurrent().Name, Delay = TimeSpan.FromSeconds(1) });
@@ -238,6 +282,7 @@ public class Startup
             try
             {
                 TaskService.Instance.RootFolder.RegisterTaskDefinition(userTaskName, td);
+                TryRegisterAgentTask();
                 AppConfig.Set("startup_mouse_control", 1);
                 AppConfig.Flush();
                 Logger.WriteLine("Startup task scheduled: " + strExeFilePath);
@@ -253,7 +298,7 @@ public class Startup
                     using var taskService = new TaskService();
                     var existing = GetUserTask(taskService);
                     var existingPath = (existing?.Definition.Actions.FirstOrDefault() as ExecAction)?.Path?.Trim() ?? "";
-                    if (existing != null && strExeFilePath.Equals(existingPath, StringComparison.OrdinalIgnoreCase))
+                    if (existing != null && strExeFilePath.Equals(existingPath, StringComparison.OrdinalIgnoreCase) && (HasUserAgentTask(taskService) || TryRegisterAgentTask()))
                     {
                         AppConfig.Set("startup_mouse_control", 1);
                         AppConfig.Flush();
@@ -295,6 +340,7 @@ public class Startup
             try
             {
                 taskService.RootFolder.DeleteTask(userTaskName, false);
+                taskService.RootFolder.DeleteTask(userAgentTaskName, false);
                 if (GetUserTask(taskService) != null) taskService.RootFolder.DeleteTask(taskName);
             }
             catch (Exception ex)

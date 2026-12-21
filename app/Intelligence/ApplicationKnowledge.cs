@@ -43,8 +43,8 @@ public static class ApplicationKnowledge
             "Scaling controls include Lossless Scaling, FSR, RSR and AFMF where the hardware supports them.",
             "performance", ["Open Performance or Scaling.", "Select the supported scaling option."]),
         new("atmosphere", "Atmosphere Engine", ["atmosphere", "rain", "snow", "weather", "environmental audio", "visual effects"],
-            "The Atmosphere Engine is a separate planned WinXotic feature. The Intelligence action interface is ready, but the engine is not installed in this build.",
-            "atmosphere", ["No action is available until the Atmosphere Engine is installed."]),
+            "Atmosphere Hub previews local weather, manual scenes and custom presets. Only live mode uses a saved location.",
+            "atmosphere", ["Open Atmosphere Hub, select a scene and choose Apply atmosphere."]),
         new("intelligence", "Axiom Intelligence", ["intelligence", "atomic core", "assistant", "voice", "microphone", "speak", "talk"],
             "Axiom Intelligence is the local assistant. Atomic Core is its icon and shows idle, listening, thinking, speaking, executing, success and attention states.",
             "intelligence", ["Click Atomic Core in any hub.", "Type a request or use push-to-talk.", "Use Stop to cancel speech or inference."])

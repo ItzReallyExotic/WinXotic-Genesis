@@ -1,5 +1,22 @@
 # WinXotic testing
 
+## Automated Ally regression · 2026-12-20
+
+Added isolated genesis-playback and genesis-windows, reply-latency and silent-output. Input masks pass through the host controller handler. Automated controller coverage does not establish physical hardware acceptance. [Evidence](docs/AXIOM-ISOLATED-REGRESSION.md)
+
+## Ally X companion candidate · 2026-12-20
+
+Added hub-probe, voice-probe, owner-initiated hands-on and combined playback measurements. Physical acceptance remains separate. [Handheld evidence](docs/AXIOM-HANDHELD.md)
+
+## Ally companion evaluation · 2026-12-20
+
+Replay protocol and constraints are recorded under tests/CompanionEvaluation. Text trials do not validate speech, physical input, battery life or device transfer. [Evidence](docs/AXIOM-COMPETITION.md)
+
+
+## Engineering checkpoint · 2026-12-20
+
+Managed baseline, extended navigation, real media, synthetic voice and isolated AMD reads passed. Physical acceptance remains open. [Local results and rollback](docs/GENESIS-LOCAL.md) | [Earlier evidence](docs/GENESIS-READINESS.md)
+
 ## 2026-12-16 - Genesis fullscreen transplant
 
 `Build-Exotic.ps1 -ManagedValidationOnly` passed with 0 warnings and 0 errors. Isolated synthetic probe (disposable `config.json`, synthetic game entries/artwork/MP4 clips, no installed profile or network) loaded `app/bin/managed-validation/WinXotic.dll` and captured 1600×900 renders of `GenesisFullscreenForm`: verified Genesis stage/branding, shelf covers and two animated micro previews, full trailer playback and progress, static fallback for missing content, corrupt-video failure message + poster fallback, search filter, favorite/mute toggles, Side→Wheel layout, return-to-HUD callback, and four repeated open/close cycles in one message loop (0 open forms; post-GC handles 2105–2294, private memory 429–525 MiB). Not executed: physical controller/touch, embedded HUD route, dialogs/importer, launch pipeline, network trailer search/acquisition, dependency updates, hardware/TDP/telemetry, HUD duplicate/Lossless Scaling, sleep/wake, baseline resource comparison, extended soak or Ally X acceptance tests 1–26. Manual device steps are in `docs/GENESIS-FULLSCREEN-TRANSPLANT.md`.
@@ -304,3 +321,7 @@ Expected: one Setup EXE and one portable ZIP, both named with the executable's P
 3. Validation report states what was executed and what was not.
 4. No secret in the tree.
 5. Release published as a pre-release until the device audit is complete.
+
+### Ally X supervised pass · 2026-12-20
+
+The live speaker result, session meter and isolated playback are separate checks. The focus test verifies 24 WPF transitions. [Evidence and rollback](docs/GENESIS-SUPERVISED.md)

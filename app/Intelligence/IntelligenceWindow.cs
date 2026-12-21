@@ -30,7 +30,7 @@ internal sealed class IntelligenceWindow : Form
         {
             UnhookOwner();
             if (ReferenceEquals(current, this)) current = null;
-            try { IntelligenceService.Shared.Stop(); } catch { }
+            try { IntelligenceService.Shared.OnInterfaceClosed(); } catch { }
         };
     }
 

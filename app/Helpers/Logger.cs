@@ -27,8 +27,14 @@ public static partial class Logger
     [GeneratedRegex(@"(?i)\bhttps?://[^\s""']+")]
     private static partial Regex Urls();
 
+    // Legacy application logs may contain multi-line replies. Strip the entire
+    // event up to the next timestamp before displaying or exporting old files.
+    [GeneratedRegex(@"(?ms)^(\d{4}-\d\d-\d\dT\S+ )(?:Voice transcript in |Voice reply:|Voice second pass |Voice: ignored own playback echo |Wake command:|Standby utterance discarded:|Wake word matched by keyword spotter;|Wake word confirmed in transcript:|Launch match (?:uncertain|resolved) for |Game suggestion for |Launch ').*?(?=^\d{4}-\d\d-\d\dT\S+ |\z)")]
+    private static partial Regex LegacyVoiceEvents();
+
     internal static string Redact(string value)
     {
+        value = LegacyVoiceEvents().Replace(value, "$1[private event removed]\n");
         value = Secrets().Replace(value, "$1[redacted]");
         value = Urls().Replace(value, match => Uri.TryCreate(match.Value, UriKind.Absolute, out var uri)
             ? uri.Scheme + "://" + uri.IdnHost + "/[redacted]" : "[url redacted]");
@@ -43,8 +49,40 @@ public static partial class Logger
         _ = pump.Value;
     }
 
+    // Only fixed event names and form type names. Never enqueue raw log lines.
+    private static readonly Queue<string> recent = new(16);
+
+    private static void Remember(string action)
+    {
+        lock (recent)
+        {
+            if (recent.Count == 16) recent.Dequeue();
+            recent.Enqueue($"{DateTimeOffset.Now:O} {action}");
+        }
+    }
+
+    private static string RecentEvents()
+    {
+        lock (recent) return string.Join(Environment.NewLine, recent);
+    }
+
+    private static string ExceptionFrames(Exception error)
+    {
+        // Messages and Data may contain user speech, tokens or file contents.
+        var frames = new System.Text.StringBuilder();
+        Exception? current = error;
+        for (int i = 0; i < 5 && current != null; i++, current = current.InnerException)
+        {
+            frames.AppendLine($"{current.GetType().FullName} 0x{current.HResult:X8}");
+            string stack = current.StackTrace ?? "";
+            frames.AppendLine(stack[..Math.Min(stack.Length, 8192)]);
+        }
+        return frames.ToString();
+    }
+
     internal static void Navigation(string screen)
     {
+        Remember(screen);
         Volatile.Write(ref module, screen);
         if (AppConfig.Is("cosmic_diagnostics_verbose")) WriteLine("Navigation: " + screen);
     }
@@ -62,7 +100,8 @@ public static partial class Logger
             using var process = Process.GetCurrentProcess();
             string details = Redact($"{DateTimeOffset.Now:O}\nWinXotic {GHelper.WinXoticVersion.Display}\n" +
                 $"{origin} · {Volatile.Read(ref module)}\nOS {Environment.OSVersion} · {process.WorkingSet64} working-set bytes · GDI {GetGuiResources(process.Handle, 0)} · display {System.Windows.Forms.Screen.PrimaryScreen?.Bounds.Size} · {GetDpiForSystem()} system DPI\n" +
-                $"{exception}");
+                $"Build {typeof(Logger).Module.ModuleVersionId} PID {process.Id}\n" +
+                $"{ExceptionFrames(exception)}Recent navigation:\n{RecentEvents()}");
             lock (files)
             {
                 Directory.CreateDirectory(CrashDirectory);

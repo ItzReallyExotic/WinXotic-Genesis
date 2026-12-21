@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 
@@ -14,15 +15,44 @@ internal sealed record LibraryAction(string Name, LibraryActionKind Kind, string
 
 internal static class LibraryLauncher
 {
-    internal static IReadOnlyList<LibraryAction> Actions(LibraryGame game) =>
-        game.Actions is { } configured ? configured :
-        Path.GetExtension(game.Path).Equals(".exe", StringComparison.OrdinalIgnoreCase)
-            ? [new LibraryAction("Play", LibraryActionKind.Executable, game.Path)] : [];
+    // Shared, thread-safe launch claims prevent duplicate requests from the Side Hub and fullscreen UI.
+    private static readonly ConcurrentDictionary<string, byte> launchClaims = new(StringComparer.OrdinalIgnoreCase);
 
-    internal static Process? Start(LibraryAction action)
+    internal static bool TryClaimLaunch(string key) => launchClaims.TryAdd(key, 0);
+    internal static void ReleaseLaunch(string key) => launchClaims.TryRemove(key, out _);
+    internal static bool IsLaunching(string key) => launchClaims.ContainsKey(key);
+
+    internal static IReadOnlyList<LibraryAction> Actions(LibraryGame game)
+    {
+        if (game.Actions is { Length: > 0 } configured) return configured;
+        string path = game.Path ?? "";
+        if (IsStorefrontUri(path))
+            return [new LibraryAction(StorefrontName(path), LibraryActionKind.Storefront, path)];
+        if (!string.IsNullOrWhiteSpace(game.StoreIdentity) && IsStorefrontUri(game.StoreIdentity))
+            return [new LibraryAction(StorefrontName(game.StoreIdentity), LibraryActionKind.Storefront, game.StoreIdentity)];
+        string extension = Path.GetExtension(path);
+        if (extension.Equals(".exe", StringComparison.OrdinalIgnoreCase))
+            return [new LibraryAction("Play", LibraryActionKind.Executable, path)];
+        if (extension.Equals(".lnk", StringComparison.OrdinalIgnoreCase))
+            return [new LibraryAction("Play", LibraryActionKind.Shortcut, path)];
+        return [];
+    }
+
+    private static bool IsStorefrontUri(string value) =>
+        Uri.TryCreate(value, UriKind.Absolute, out var uri) && !uri.IsFile &&
+        uri.Scheme is "steam" or "com.epicgames.launcher" or "goggalaxy" or "ms-xbox";
+
+    private static string StorefrontName(string value) =>
+        Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.Scheme == "steam" ? "Steam" : "Storefront";
+
+    internal static Process? Start(LibraryAction action, bool fromAxiom = false)
     {
         var info = Build(action);
-        return Process.Start(info);
+        var process = Process.Start(info);
+        if (Intelligence.AxiomBridge.RemoteActive)
+            _ = Task.Run(() => Intelligence.AxiomBridge.Send("game_start", timeoutMs: 900));
+        else Intelligence.IntelligenceService.Shared.EndForGame(fromAxiom);
+        return process;
     }
 
     internal static HashSet<int> ExistingProcessIds(string executable)
@@ -82,10 +112,12 @@ internal static class LibraryLauncher
         {
             if (!Uri.TryCreate(action.Target, UriKind.Absolute, out var uri) ||
                 uri.Scheme is not ("steam" or "com.epicgames.launcher" or "goggalaxy" or "ms-xbox"))
-                throw new InvalidOperationException("Use a supported storefront URI.");
+                throw new InvalidOperationException($"The storefront link is not supported: {action.Target}. Use a Steam, Epic, GOG or Xbox link in Launch actions.");
             return new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true };
         }
 
+        if (string.IsNullOrWhiteSpace(action.Target))
+            throw new InvalidOperationException("This launch action has no target file. Edit Launch actions for this game.");
         string target = Path.GetFullPath(action.Target);
         string extension = Path.GetExtension(target);
         string expected = action.Kind switch
@@ -95,9 +127,20 @@ internal static class LibraryLauncher
             _ => ".exe"
         };
         if (!extension.Equals(expected, StringComparison.OrdinalIgnoreCase) || !File.Exists(target))
-            throw new FileNotFoundException($"Select an existing {expected} file.", target);
+        {
+            string label = action.Kind switch
+            {
+                LibraryActionKind.Shortcut => "shortcut (.lnk)",
+                LibraryActionKind.TrustedScript => "script (.ps1)",
+                LibraryActionKind.Emulator => "emulator (.exe)",
+                _ => "executable (.exe)"
+            };
+            throw new FileNotFoundException($"The launch {label} could not be found: {target}. Edit Launch actions for this game.", target);
+        }
 
         string working = string.IsNullOrWhiteSpace(action.WorkingDirectory) ? Path.GetDirectoryName(target)! : Path.GetFullPath(action.WorkingDirectory);
+        if (!Directory.Exists(working))
+            throw new DirectoryNotFoundException($"The working directory does not exist: {working}. Edit Launch actions for this game.");
         string executable = action.Kind == LibraryActionKind.TrustedScript
             ? Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe") : target;
         var info = new ProcessStartInfo(executable)
@@ -113,7 +156,8 @@ internal static class LibraryLauncher
         }
         if (action.Kind == LibraryActionKind.Emulator)
         {
-            if (!File.Exists(action.Rom)) throw new FileNotFoundException("The ROM file could not be found.", action.Rom);
+            if (string.IsNullOrWhiteSpace(action.Rom) || !File.Exists(action.Rom))
+                throw new FileNotFoundException($"The ROM file could not be found: {action.Rom}. Edit Launch actions for this game.", action.Rom);
             string rom = Path.GetFullPath(action.Rom);
             var args = SplitArguments(action.Arguments);
             foreach (var value in args)

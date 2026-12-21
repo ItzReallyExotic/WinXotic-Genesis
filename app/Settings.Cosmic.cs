@@ -17,6 +17,7 @@ public partial class SettingsForm
     private GenesisFullscreenForm? fullscreenLibrary;
     private Action? returnToPerformance;
     private Action? refreshHomeGames;
+    private RecentTrailerShelf? recentShelf;
 
     internal void RefreshCosmicFrameSync()
     {
@@ -228,6 +229,11 @@ public partial class SettingsForm
         var viewport = hudViewport!;
         (LibraryGame Game, DateTimeOffset Played, bool InLibrary)[] recent = [];
         var checkedCovers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var clips = new Dictionary<string, (string Path, string? Full)>(StringComparer.OrdinalIgnoreCase);
+        var previews = recompiled ? null : new RecentTrailerShelf(viewport, () =>
+            section.Visible && hudPage == page && !ScreenNavigation.HasChildRoute(this)
+            && WindowState != FormWindowState.Minimized && AppConfig.IsNotFalse("genesis_shelf_loops"));
+        if (previews != null) recentShelf = previews;
         var coverTiles = new Dictionary<string, PictureBox>(StringComparer.OrdinalIgnoreCase);
         var artworkLookup = new SemaphoreSlim(1);
         CancellationTokenSource? artwork = null;
@@ -255,8 +261,8 @@ public partial class SettingsForm
                         AccessibleName = game.Name + " cover", Cursor = Cursors.Hand };
                     void OpenGame()
                     {
-                        if (item.InLibrary) OpenFullscreenLibrary(selectedGame: game.Path, launchSelectedGame: true);
-                        else OpenCosmicTarget(game.Path);
+                        if (IsDisposed || Disposing) return;
+                        _ = LaunchLibraryGameFromSideHubAsync(game);
                     }
                     image.Paint += (_, args) =>
                     {
@@ -274,6 +280,7 @@ public partial class SettingsForm
                     tile.Controls.Add(button);
                     image.Disposed += (_, _) => image.Image?.Dispose();
                     covers.Controls.Add(tile);
+                    Action? editCover = null;
                     if (item.InLibrary)
                     {
                         void ManageCover(object? sender, MouseEventArgs args)
@@ -284,8 +291,14 @@ public partial class SettingsForm
                                 new GameLibrary().UpdateTitle(game.Path, editor.GameTitle);
                             refreshHomeGames?.Invoke();
                         }
+                        editCover = () => ManageCover(image, new MouseEventArgs(MouseButtons.Right, 1, 0, 0, 0));
                         image.MouseUp += ManageCover;
                         button.MouseUp += ManageCover;
+                    }
+                    if (previews != null && clips.TryGetValue(game.Path, out var clip))
+                    {
+                        previews.Add(image, clip.Path, OpenGame, editCover, clip.Full);
+                        button.Leave += (_, _) => previews.Leave(image);
                     }
                     coverTiles[game.Path] = image;
                     _ = LoadRecentCoverAsync(game, image, checkedCovers, artworkLookup, token, fetch: !recompiled);
@@ -303,6 +316,7 @@ public partial class SettingsForm
             artwork = new CancellationTokenSource();
             var token = artwork.Token;
             var library = new GameLibrary();
+            var resolved = new Dictionary<string, (string Path, string? Full)>(StringComparer.OrdinalIgnoreCase);
             var artworkSources = new Dictionary<string, ImportedGame>(StringComparer.OrdinalIgnoreCase);
             Dictionary<string, (LibraryGame Game, DateTimeOffset Played, bool InLibrary)> played;
             try
@@ -352,6 +366,17 @@ public partial class SettingsForm
                             map[key] = (game ?? item.Game, stamp, inLibrary);
                         }
                     }
+                    if (previews != null)
+                        foreach (var row in map.Values)
+                        {
+                            token.ThrowIfCancellationRequested();
+                            if (states.TryGetValue(row.Game.Path, out var stored) &&
+                                OfflineTrailer.Resolve(stored.Metadata, 1).Path is { } path)
+                            {
+                                var full = stored.Metadata?.LocalVideo;
+                                resolved[row.Game.Path] = (path, full != path && OfflineTrailer.Available(full) ? full : null);
+                            }
+                        }
                     return map;
                 }, token);
             }
@@ -373,6 +398,7 @@ public partial class SettingsForm
                         .ThenBy(item => item.Game.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
                     foreach (Control tile in covers.Controls.Cast<Control>().ToArray()) tile.Dispose();
                     coverTiles.Clear();
+                    clips = resolved;
                     covers.RowStyles.Clear();
                     covers.Visible = recent.Length > 0;
                     if (recompiled) empty.Text = "No installed recompilations found. Import an existing folder above.";
@@ -403,6 +429,7 @@ public partial class SettingsForm
                 artwork?.Cancel();
                 artwork?.Dispose();
                 artwork = null;
+                previews?.Stop();
             }
         };
         void LoadNearEnd()
@@ -430,9 +457,9 @@ public partial class SettingsForm
             viewport.ScrollControlIntoView(destination);
             return true;
         };
-        viewport.Scroll += (_, _) => LoadNearEnd();
+        viewport.Scroll += (_, _) => { previews?.Queue(); LoadNearEnd(); };
         viewport.MouseWheel += (_, _) => viewport.BeginInvoke(LoadNearEnd);
-        section.Disposed += (_, _) => { artwork?.Cancel(); artwork?.Dispose(); };
+        section.Disposed += (_, _) => { previews?.Dispose(); artwork?.Cancel(); artwork?.Dispose(); };
         AddHudSection(section, page, HudGlyph.Controller, recompiled ? "Installed recompilations" : "Recently played", fullWidth: true);
     }
 
@@ -835,31 +862,9 @@ public partial class SettingsForm
             if (launching || list.SelectedItem is not CosmicShortcut shortcut) return;
             launching = true;
             launch.Enabled = false;
-
             try
             {
-                await Task.Run(() =>
-                {
-                    if (!File.Exists(shortcut.Path)) throw new FileNotFoundException("The selected executable is missing.");
-                    using var process = Process.Start(new ProcessStartInfo(shortcut.Path)
-                    {
-                        UseShellExecute = true,
-                        WorkingDirectory = Path.GetDirectoryName(shortcut.Path) ?? ""
-                    });
-                });
-                if (IsDisposed) return;
-                if (games)
-                {
-                    new GameLibrary().MarkPlayed(shortcut.Path, TimeSpan.Zero);
-                    refreshHomeGames?.Invoke();
-                }
-                if (games && shortcut.Profile is int mode && Modes.GetDictonary().ContainsKey(mode))
-                    Program.modeControl.SetPerformanceMode(mode);
-                HideAll();
-            }
-            catch (Exception ex)
-            {
-                if (!IsDisposed) ShowMessage(ex.Message, title);
+                await LaunchSideHubShortcutAsync(shortcut.Path, shortcut.Profile, title, games);
             }
             finally
             {

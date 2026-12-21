@@ -15,6 +15,32 @@ $setup = Join-Path $output "WinXotic-Genesis-Setup-v$version.exe"
 $portable = Join-Path $output "WinXotic-Genesis-Portable-v$version.zip"
 if ((Test-Path $setup) -or (Test-Path $portable)) { throw 'Choose an output directory without previous packages for this version.' }
 
+# Reject local profiles, recordings, machine settings and generated caches before packaging.
+if ($output.StartsWith($payload.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase) -or $output -eq $payload) { throw 'Output must be outside the payload.' }
+$items = @(Get-ChildItem -LiteralPath $payload -Recurse -Force)
+foreach ($item in $items) {
+    if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        $item.Name -match '^(config\.json.*|profiles\.json|history\..*|memory\..*|routines\.json|\.env.*|Trailers|VoiceCache|\.git|log\.txt.*)$|\.(wav|mp4|webm|axmem|axiom|log|dmp|pfx|pem|key|part|bak)$') {
+        throw "Private or unapproved file in payload: $($item.Name)"
+    }
+}
+$assets=Join-Path $payload 'Intelligence\Assets'
+$pins=@{
+    'ggml-base.en.bin'='a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002'
+    'ggml-small.en-q5_1.bin'='bfdff4894dcb76bbf647d56263ea2a96645423f1669176f4844a1bf8e478ad30'
+    'kws\tokens.txt'='fd2ded4050a55d2b1578870ba8697d02371980217806b7558bd0a5cc60f3ba53'
+    'kws\decoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx'='e40ff43297abe815e8898494c17e71bba2152d9d40fa3eb803f75d0f7533329a'
+    'kws\encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx'='1e721676515bcd42a186979733981213c66c80db680e1cc582dfedf3be76e678'
+    'kws\joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx'='eae9da0c7e1e6c6a3f4cc42d167899c388f6c6701b94cb96320e4f55df79624c'
+}
+if(Test-Path "$assets\kokoro-fp16.onnx"){$pins['kokoro-fp16.onnx']='027a25b14aef7d3ae57fd09301ebefbec868e79d55213d07e4f3af442f5ba352'}
+if(Test-Path "$assets\Qwen3-4B-Instruct-2507-Q4_K_M.gguf"){$pins['Qwen3-4B-Instruct-2507-Q4_K_M.gguf']='3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597'}
+foreach($name in $pins.Keys){
+    if((Get-FileHash -LiteralPath (Join-Path $assets $name)).Hash -ne $pins[$name]){throw "Model mismatch: $name"}
+}
+foreach($name in 'voices\af_heart.npy','WinXoticGenesis.dll','ExoticAdlxBridge.dll','coreclr.dll','Intelligence\Assets\THIRD_PARTY_NOTICES.md'){
+    if(!(Test-Path -LiteralPath (Join-Path $payload $name) -PathType Leaf)){throw "Missing component: $name"}
+}
 $options = @('/Q', "/DPayload=$payload", "/DOutput=$output")
 if ($Production) {
     $sign = Join-Path $PSScriptRoot 'Sign-WinXotic.ps1'

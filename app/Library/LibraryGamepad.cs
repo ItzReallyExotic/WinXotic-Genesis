@@ -26,6 +26,8 @@ internal static class LibraryGamepad
         int vertical = Math.Abs((int)y);
         // A direct quarter-turn need not cross the radial dead zone.
         if ((axis == 1 && horizontal < release) || (axis == 2 && vertical < release)) axis = 0;
+        if (vertical >= enter && vertical - horizontal >= 6500) axis = 2;
+        else if (horizontal >= enter && horizontal - vertical >= 6500) axis = 1;
         if (axis == 0 && Math.Max(horizontal, vertical) >= enter)
             axis = horizontal >= vertical ? 1 : 2;
         return axis switch
@@ -51,6 +53,7 @@ internal static class LibraryGamepad
         private readonly int[] axis = new int[Count];
         private readonly bool[] neutralRequired = new bool[Count];
         private readonly long[] retry = new long[Count];
+        private readonly int[] contacts = new int[Count];
         private readonly ushort[] previous = new ushort[Count];
         private int active = -1;
         private bool backConsumed;
@@ -81,7 +84,18 @@ internal static class LibraryGamepad
                 }
                 ushort buttons = sample.Buttons;
                 ushort analog = StickDirection(sample.X, sample.Y, ref axis[i]);
-                if ((buttons & 15) == 0) buttons |= analog;
+                int pad = buttons & 15;
+                if (pad == 0) buttons |= analog;
+                else if ((pad & (pad - 1)) != 0)
+                {
+                    // Resolve overlapping D-pad contacts to one edge, preserving the last held direction.
+                    int fresh = pad & ~contacts[i];
+                    int chosen = (pad & 3) == 3 || (pad & 12) == 12 ? 0 :
+                        fresh is 1 or 2 or 4 or 8 ? fresh :
+                        (previous[i] & pad) != 0 ? previous[i] & pad : pad & 12;
+                    buttons = (ushort)((buttons & ~15) | chosen);
+                }
+                contacts[i] = pad;
                 if (neutralRequired[i])
                 {
                     neutralRequired[i] = buttons != 0;

@@ -179,6 +179,11 @@ internal static class TrailerDownload
                 double clipLength = selection?.Duration ?? Math.Min(seconds, sourceDuration) / clips;
                 static string Time(double value) => value.ToString("0.######", CultureInfo.InvariantCulture);
                 var arguments = new List<string> { "-nostdin", "-v", "error", "-n", "-filter_complex_threads", "2" };
+                // A generated preview can also be the selected main trailer.
+                // Muting belongs to the miniature player, not to the stored asset.
+                string audioStream = await RunToolAsync(tools[1], ["-v", "error", "-protocol_whitelist", localProtocols,
+                    "-select_streams", "a:0", "-show_entries", "stream=index", "-of", "csv=p=0", path], token).ConfigureAwait(false);
+                bool withAudio = !string.IsNullOrWhiteSpace(audioStream);
                 var filters = new List<string>();
                 string scale = $@"scale=-2:trunc(min(ih\,{height})/2)*2,fps=30,format=yuv420p,setsar=1";
                 for (int index = 0; index < clips; index++)
@@ -188,10 +193,15 @@ internal static class TrailerDownload
                     arguments.AddRange(["-protocol_whitelist", localProtocols, "-threads", "2", "-ss", Time(start),
                         "-t", Time(clipLength), "-i", path]);
                     filters.Add($"[{index}:v:0]{scale},setpts=PTS-STARTPTS[v{index}]");
+                    if (withAudio)
+                        filters.Add($"[{index}:a:0]asetpts=PTS-STARTPTS,apad,atrim=duration={Time(clipLength)}[a{index}]");
                 }
-                filters.Add(string.Concat(Enumerable.Range(0, clips).Select(index => $"[v{index}]")) +
-                    $"concat=n={clips}:v=1:a=0[out]");
-                arguments.AddRange(["-filter_complex", string.Join(";", filters), "-map", "[out]", "-an", "-sn", "-dn",
+                string inputs = string.Concat(Enumerable.Range(0, clips)
+                    .Select(index => withAudio ? $"[v{index}][a{index}]" : $"[v{index}]"));
+                filters.Add(inputs + $"concat=n={clips}:v=1:" + (withAudio ? "a=1[out][sound]" : "a=0[out]"));
+                arguments.AddRange(["-filter_complex", string.Join(";", filters), "-map", "[out]"]);
+                if (withAudio) arguments.AddRange(["-map", "[sound]", "-c:a", "aac", "-b:a", "128k"]);
+                arguments.AddRange(["-sn", "-dn",
                     "-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-movflags", "+faststart", stage]);
                 await RunToolAsync(tools[0], arguments, token).ConfigureAwait(false);
                 string probe = await RunToolAsync(tools[1], ["-v", "error", "-protocol_whitelist", localProtocols,

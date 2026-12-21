@@ -1,5 +1,22 @@
 # WinXotic dependencies
 
+## Automated Ally regression · 2026-12-20
+
+Standby initialization uses the existing LLamaSharp, KokoroSharp and NAudio versions. No new runtime dependency or paid service was added. [Evidence](docs/AXIOM-ISOLATED-REGRESSION.md)
+
+## Ally X companion candidate · 2026-12-20
+
+Gemma 4 E4B IT Q4_K_M is under local evaluation. Redistribution and offline provisioning remain open. [Handheld evidence](docs/AXIOM-HANDHELD.md)
+
+## Ally companion evaluation · 2026-12-20
+
+Benchmark-only llama.cpp b13559 and pinned GGUF revisions are listed in tests/CompanionEvaluation/catalog.json. The product dependency baseline remains LLamaSharp 0.30.0. [Evidence](docs/AXIOM-COMPETITION.md)
+
+
+## Engineering checkpoint · 2026-12-20
+
+No dependency versions changed. Existing local Sherpa, Whisper, LLamaSharp, Kokoro, FFmpeg and AMD bridge dependencies remain in scope. [Local results and rollback](docs/GENESIS-LOCAL.md) | [Earlier evidence](docs/GENESIS-READINESS.md)
+
 ## 2026-12-17 - WinXotic Genesis v1.0.1
 
 No new managed NuGet package or paid service was added. Runtime media tools verified on the Ally X: FFmpeg/FFprobe 9.1, yt-dlp 2026.12.06 and Deno 2.9.9 under `%LOCALAPPDATA%\WinXotic\MediaTools` (official sources, verified downloads, rollback retained). Playnite's `LiteDB.dll` (4.1.4) is loaded by reflection at runtime from an installed Playnite copy to read `library/games.db`; it is not redistributed. Trailer storage default raised to 64 GB. All packages remain unsigned.
@@ -280,7 +297,7 @@ The linked .NET 10 Windows test harness uses the existing FFmpeg and FFprobe exe
 | System.Speech (Windows SAPI) | 11.0.1 | Microsoft | Windows / .NET package terms |
 | FftSharp | 2.2.0 | https://github.com/swharden/FftSharp | MIT |
 
-The model and native runtimes are included in the publish payload under `Intelligence/Assets/` and `runtimes/`. Third-party notices are in `app/Intelligence/Assets/THIRD_PARTY_NOTICES.md`. Offline speech recognition and synthesis use the Windows SAPI engines and voices installed with Windows; no whisper.cpp binary or model is bundled in this build.
+The LLM model, speech recognition models and native runtimes are included in the publish payload under `Intelligence/Assets/` and `runtimes/`. Third-party notices are in `app/Intelligence/Assets/THIRD_PARTY_NOTICES.md`. Offline speech recognition uses whisper.cpp through Whisper.net 1.9.0 (CPU runtime, Windows x64) with `ggml-base.en.bin` and `ggml-small.en-q5_1.bin`; Windows SAPI remains a fallback for synthesis and for recognition when the Whisper model is missing and cannot be downloaded.
 
 ## Build and runtime requirements
 
@@ -321,3 +338,7 @@ Moonlight and Sunshine for Exotic Remote, Chiaki-ng for Exotic PlayStation, Loss
 
 - Releases carry `WinXotic-v<version>-SHA256.txt`; the in-app updater verifies the GitHub SHA-256 before it installs.
 - No dependency is vendored in the repository; every one is fetched from its official source.
+
+### Ally X supervised pass · 2026-12-20
+
+No new runtime packages. The optional output test reads only the specified process through existing NAudio. [Evidence and rollback](docs/GENESIS-SUPERVISED.md)

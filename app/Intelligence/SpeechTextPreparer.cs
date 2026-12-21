@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace GHelper.Intelligence;
@@ -33,10 +35,20 @@ public static class SpeechTextPreparer
         (@"\bCyberpunk\b", "Cyberpunk")
     ];
 
+    private static readonly Regex RomanToken = new(@"\b[IVXLCDM]{2,}\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex SingleRomanTitleToken = new(@"\b[VX]\b", RegexOptions.Compiled);
+    private static readonly HashSet<string> EnglishRomanWords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "mix", "civil", "vivid", "mild", "mill", "lid", "dim", "mid", "did", "ill", "civic", "livid", "mimic", "mini"
+    };
+
     public static string Prepare(string text)
     {
         if (string.IsNullOrWhiteSpace(text)) return "";
         string result = text;
+
+        // Game titles often contain trademark marks; they are not spoken.
+        result = result.Replace("\u2122", "").Replace("\u00AE", "").Replace("\u00A9", "");
 
         // Remove code blocks and inline code markers.
         result = Regex.Replace(result, @"```[\s\S]*?```", " ");
@@ -54,6 +66,12 @@ public static class SpeechTextPreparer
         result = Regex.Replace(result, @"(?m)^\s{0,3}>\s?", "");
         result = Regex.Replace(result, @"(?m)^\s{0,3}[-*+]\s+", "");
         result = Regex.Replace(result, @"(?m)^\s{0,3}\d+[.)]\s+", "");
+
+        // Speak Roman numerals in game titles as numbers ("DARK SOULS III" -> "three",
+        // "Final Fantasy VII" -> "seven"). Only standalone valid numerals are changed;
+        // letters inside unrelated words and the pronoun "I" are left untouched.
+        result = RomanToken.Replace(result, m => TrySpokenRoman(m.Value, out string spoken) ? spoken : m.Value);
+        result = SingleRomanTitleToken.Replace(result, m => m.Value == "V" ? "five" : m.Value == "X" ? "ten" : m.Value);
 
         // Expand common WinXotic terms and acronyms.
         foreach (var (pattern, replacement) in Pronunciation)
@@ -75,5 +93,52 @@ public static class SpeechTextPreparer
         result = Regex.Replace(result, @"\.{2,}", ".");
         result = Regex.Replace(result, @"\s+([,.!?;:])", "$1");
         return result.Trim();
+    }
+
+    private static bool TrySpokenRoman(string token, out string spoken)
+    {
+        spoken = "";
+        if (EnglishRomanWords.Contains(token)) return false;
+        string upper = token.ToUpperInvariant();
+        if (!Regex.IsMatch(upper, @"^M{0,4}(CM|CD|D?C{0,3})(XC|XL|L?X{0,3})(IX|IV|V?I{0,3})$")) return false;
+        int total = 0;
+        for (int i = 0; i < upper.Length; i++)
+        {
+            int current = Value(upper[i]);
+            int next = i + 1 < upper.Length ? Value(upper[i + 1]) : 0;
+            total += current < next ? -current : current;
+        }
+        if (total < 1 || total > 3999 || ToRoman(total) != upper) return false;
+        spoken = NumberToWords(total);
+        return spoken.Length > 0;
+    }
+
+    private static int Value(char c) => c switch
+    {
+        'I' => 1, 'V' => 5, 'X' => 10, 'L' => 50, 'C' => 100, 'D' => 500, 'M' => 1000, _ => 0
+    };
+
+    private static string ToRoman(int value)
+    {
+        if (value < 1 || value > 3999) return "";
+        var sb = new StringBuilder();
+        foreach (var (number, text) in new[] { (1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "XC"), (50, "L"), (40, "XL"), (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I") })
+        {
+            while (value >= number) { sb.Append(text); value -= number; }
+        }
+        return sb.ToString();
+    }
+
+    private static string NumberToWords(int value)
+    {
+        if (value < 1 || value > 3999) return "";
+        string[] ones = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"];
+        string[] tens = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"];
+        var parts = new List<string>();
+        if (value >= 1000) { parts.Add(ones[value / 1000] + " thousand"); value %= 1000; }
+        if (value >= 100) { parts.Add(ones[value / 100] + " hundred"); value %= 100; }
+        if (value >= 20) { string part = tens[value / 10]; if (value % 10 > 0) part += " " + ones[value % 10]; parts.Add(part); }
+        else if (value > 0) parts.Add(ones[value]);
+        return string.Join(" ", parts);
     }
 }

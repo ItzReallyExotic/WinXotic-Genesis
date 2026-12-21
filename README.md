@@ -4,35 +4,21 @@
 
 # WinXotic Genesis
 
-**Version 2.0.0 Stable (release 2026-12-18)** · Windows handheld gaming shell for ASUS ROG Ally and compatible x64 Windows devices.
+Windows x64 gaming shell for ASUS ROG Ally and Ally X. This prerelease includes local Axiom voice and chat, customizable atmosphere effects, simultaneous trailers and controller navigation.
 
-> **Stable release branch:** The current stable source, installer and full handoff/tracker notes are on branch [`releases/v2.0.0-stable-20261218`](https://github.com/ItzReallyExotic/WinXotic-Genesis/tree/releases/v2.0.0-stable-20261218) and release [`v2.0.0-stable-20261218`](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/tag/v2.0.0-stable-20261218). This `main` branch keeps the previous v1.0.1 baseline; use the stable branch for current work.
+## Download
 
-WinXotic Genesis combines the proven WinXotic RC6 backend with the fullscreen Genesis interface. It is an independent product built on the GPL-3.0 WinXotic/G-Helper foundation. Existing `%APPDATA%\GHelper` settings and `%LOCALAPPDATA%\WinXotic` data remain compatible.
+**[2.1.0-alpha.4 prerelease](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/tag/v2.1.0-alpha.4)** · 21 December 2026 · Unsigned
 
-## Download and install
+[Installer](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.1.0-alpha.4/WinXotic-Genesis-Setup-v2.1.0-alpha.4.exe) · [Portable ZIP](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.1.0-alpha.4/WinXotic-Genesis-Portable-v2.1.0-alpha.4.zip) · [Checksums](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.1.0-alpha.4/SHA256SUMS.txt) · [Previous stable release](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/tag/v2.0.0-stable-20261218)
 
-Latest stable release: **https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/tag/v2.0.0-stable-20261218** (branch `releases/v2.0.0-stable-20261218`)
+[Release notes](RELEASE-v2.1.0-alpha.4.md) · [Validation](docs/AXIOM-ISOLATED-REGRESSION.md) · [Tracker](TRACKER.md) · [Handoff](HANDOFF.md) · [Changelog](CHANGELOG.md)
 
-- `WinXotic-Genesis-Setup-v2.0.0.exe` — per-user Windows x64 installer wizard (recommended). SHA-256 `f29910860d6fea041f1d9100dc86d7a4d11a5e0a9bb917d57c2b1209f1286930`.
-- `SHA256SUMS.txt` — SHA-256 hash for the installer.
-- Older `v1.0.1` stable release: **https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/tag/v1.0.1** (`WinXotic-Genesis-Setup-v1.0.1.exe` and `WinXotic-Genesis-Portable-v1.0.1.zip`).
+Back up your user folders before upgrading. Select a local chat model in Axiom → Runtime. Missing chat weights require an initial download. Cold replies and frame pacing under load remain open issues. See the release notes for installation and rollback.
 
-The installer and binaries are **unsigned**. Windows SmartScreen can show a warning; verify the SHA-256 checksum before you run a package. No paid signing service is used.
+## Earlier feature documentation
 
-### Supported devices and operating systems
-
-- Windows 10 version 2004 (build 19041) or later, Windows 11, x64.
-- ASUS ROG Ally X / ROG Ally (hardware features use the ASUS driver and ACPI interface).
-- Other x64 Windows handhelds and desktops can use the library, launcher, trailers and fullscreen interface; hardware controls that depend on ASUS services are unavailable there.
-
-### First launch
-
-1. Run the installer and select an install folder (default `%LOCALAPPDATA%\Programs\WinXotic Genesis`).
-2. Keep **Start WinXotic Genesis when I sign in (enables controller-to-mouse control before the HUD opens)** enabled — it is selected by default. Silent/automated installs can pass `/ENABLEMOUSECONTROL=1`; WinXotic records `startup_mouse_control=1` in `%APPDATA%\GHelper\config.json`. If you explicitly disable it, later upgrades keep it disabled.
-3. Optional: enable the desktop shortcut and the Exotic PlayStation component.
-4. Finish the wizard and leave **Launch WinXotic Genesis** selected.
-5. If a previous WinXotic installation exists, the installer backs up `config.json` to `%APPDATA%\GHelper\config.pre-genesis-<timestamp>.json`, installs Genesis in its own folder, and removes the previous WinXotic program installation without touching user settings or media data.
+Version-specific notes below describe earlier builds. Use the release links above for current packages.
 
 ## Side Hub direct launch and Command Center lifecycle repair (2026-12-18)
 
@@ -114,9 +100,11 @@ Visible game covers in the fullscreen shelf play muted preview trailers at the s
 Select a game in Genesis and use **Trailer actions** (left rail, the game context menu or Game options). Every action stays inside the futuristic Genesis interface:
 
 - **Import YouTube Trailer** — builds the search, ranks candidates deterministically by title, platform, release year and publisher, rejects unrelated or misleading results, downloads the real media, merges/converts to MP4, validates with FFprobe, generates a microtrailer, stores it locally and refreshes playback. No URL, ID or search terms are required. If matching is genuinely ambiguous, Genesis shows the ranked candidates for one-tap selection. A URL or embedded player is never treated as a finished import.
-- **Import Steam Trailer** — resolves the Steam App ID (including confidently matched non-Steam entries), supports current HLS/DASH/MP4 delivery, downloads, validates, generates a microtrailer and associates it. If no Steam trailer exists, Genesis offers YouTube import.
+- **Import Steam Trailer** — resolves the Steam App ID from known Steam identities, installed Steam manifests and a single exact store title match; supports current HLS/DASH/MP4 delivery with automatic fallback sources, retries transient download failures, preserves audio, validates with FFprobe/FFmpeg, generates a microtrailer and associates it. If no Steam trailer exists, Genesis states whether the game has no Steam App ID, no store details or no listed trailer, and offers YouTube import.
 - **Import Local Trailer** — attaches a video you already own.
 - **Find Trailer Automatically** — tries Steam first, then YouTube.
+- **Bulk Import Missing YouTube Trailers** — processes only games without a valid local trailer with bounded concurrent downloads and transient retries, shows progress, can be canceled, keeps all existing assets, skips games that gain a trailer before their turn, and lists every unsuccessful game with its reason.
+- **Bulk Import Missing Steam Trailers** — the separate bulk flow for official Steam trailers with up to 3 concurrent downloads, transient retries, in-flight duplicate protection, and separate counters for imported, unavailable (no Steam release or trailer), failed (download/validation error) and skipped games; every unsuccessful game is listed with its reason.
 - **Preview Trailer**, **Replace Trailer** and **Remove Trailer** — one click each; the previous trailer is kept for undo when possible.
 
 Manual search, URL entry and advanced settings remain available as optional fallbacks in Game options. YouTube downloads require your confirmation that you have permission from the platform and rights holder.
@@ -258,3 +246,7 @@ GNU General Public License v3.0. See [LICENSE](LICENSE). WinXotic Genesis is dis
 - **Installed runtime acceptance (final build `0241e75c…`, Ally X):** `dist/accept_library_repair.ps1` / `dist/accept-library-repair-final.log` 0 failures (fullscreen routing, offscreen filters, PC Bloodborne and emulated 007 launches, restored focus/navigation); `dist/accept_axiom_ui.ps1` / `dist/accept-axiom-ui-final.log` 0 failures (Axiom overlay opens, returns live battery/TDP telemetry, one background conversation pipeline, panel close does not stop listening); `dist/accept_axiom_mic.ps1` / `dist/accept-axiom-mic-final.log` 0 failures (mute shows Microphone off, stops session, unmute restores standby with exactly one new session). Startup with no WinXotic windows logged `Axiom background host: Starting` then `Conversation: standby listening for wake word started`.
 - **Measurements:** installed pre-change `4ebe075` startup idle: 145.5 MB working set, 91.3 MB private, 0.00% one core over 10 s (0 CPU-ms), GPU 0%; installed final `0241e75c…` background standby: 148.2 MB working set, 91.3 MB private, 0.31% one core (31 CPU-ms/10 s; 0.02% all 16 logical cores), threads 29, handles 698, GPU 0%. These are short single-session samples, not long-duration averages.
 - **Limits / pending physical validation:** real microphone wake word, follow-up conversation, barge-in/echo in gameplay, physical controller/touch/mouse, tray-menu clicks (including Exit Axiom), Windows reboot/startup, gameplay FPS/frame time/long stability, and human voice quality were not physically performed by the agent. Speaker-played synthetic speech was not picked up by the microphone in this session, so installed-runtime idle unload was not observed live; the idle-unload path passed in the local recognizer harness. The background host is the existing single WinXotic tray process running headless (no duplicate AI runtime/process). `checkpoint-before-axiom-system-pass-20261217` is at `4ebe075`; final changes are committed locally on `public-main` after that checkpoint and not pushed or published.
+
+### Ally X supervised pass · 2026-12-20
+
+See the supervised Ally X results and remaining release gates. [Evidence and rollback](docs/GENESIS-SUPERVISED.md)

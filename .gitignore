@@ -380,3 +380,5 @@ app/Intelligence/Assets/*.gguf
 
 # Local build and release staging
 dist/
+
+app/Intelligence/Assets/ggml-*.bin

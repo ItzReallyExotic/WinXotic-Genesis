@@ -1,5 +1,22 @@
 # WinXotic roadmap
 
+## Automated Ally regression · 2026-12-20
+
+Reduce latency before standby finishes. Compare isolated mixed rendering with a matched isolated baseline and validate provisioning separately. [Evidence](docs/AXIOM-ISOLATED-REGRESSION.md)
+
+## Ally X companion candidate · 2026-12-20
+
+Resolve mixed playback stability, test physical conversation, then verify clean-device provisioning and rollback. [Handheld evidence](docs/AXIOM-HANDHELD.md)
+
+## Ally companion evaluation · 2026-12-20
+
+Handheld-only Axiom supersedes desktop model plans. Continue independent local operation with existing streaming integrations preserved. [Evidence](docs/AXIOM-COMPETITION.md)
+
+
+## Engineering checkpoint · 2026-12-20
+
+Controlled local installation performed. Keep Atmosphere, packaging and distribution blocked until stability and integration acceptance. [Local results and rollback](docs/GENESIS-LOCAL.md) | [Earlier evidence](docs/GENESIS-READINESS.md)
+
 ## 2026-12-16 - Genesis fullscreen transplant
 
 Stage 6 device validation and Stage 7 deployment remain open. Required next work: production native build, Ally X acceptance tests 1–26 (manual steps in `docs/GENESIS-FULLSCREEN-TRANSPLANT.md`), performance/resource comparison against the pre-transplant baseline, rollback-safe deployment preserving settings/library/trailer cache, and visual side-by-side confirmation against a running Genesis reference.
@@ -286,3 +303,7 @@ Only items already recorded in the repository appear here. Nothing on this page 
 - `main` is behind the 3.1.1 line; merging needs a review.
 - The completion register is long and partly unexecuted; it is the single source of truth and must be kept current.
 - Upstream review is manual. `scripts/Review-Upstream.ps1` helps but does not replace the review.
+
+### Ally X supervised pass · 2026-12-20
+
+Atmosphere and release packaging remain gated on core acceptance. [Evidence and rollback](docs/GENESIS-SUPERVISED.md)

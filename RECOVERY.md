@@ -1,5 +1,22 @@
 # WinXotic recovery
 
+## Automated Ally regression · 2026-12-20
+
+The baseline checkpoint e6f7ca7 predates the latency and controller work. These tests require no installed rollback. Disable standby preparation under Runtime if additional memory pressure occurs. [Evidence](docs/AXIOM-ISOLATED-REGRESSION.md)
+
+## Ally X companion candidate · 2026-12-20
+
+The candidate has no installed migration. Preserve the installed build and use source checkpoint `690cd2e` for comparison. [Handheld evidence](docs/AXIOM-HANDHELD.md)
+
+## Ally companion evaluation · 2026-12-20
+
+Verified the full private alpha.3 source bundle at 690cd2e and checkpoint/axiom-690cd2e. No rollback of the installed app was attempted. [Evidence](docs/AXIOM-COMPETITION.md)
+
+
+## Engineering checkpoint · 2026-12-20
+
+Original source at safety/genesis-20261220. Local backup in %LOCALAPPDATA%\GenesisRollback-2cd80d1. See verified original hashes and binary rollback instructions. [Local results and rollback](docs/GENESIS-LOCAL.md) | [Earlier evidence](docs/GENESIS-READINESS.md)
+
 ## 2026-12-16 - Genesis fullscreen transplant
 
 To roll back the fullscreen presentation, check out `checkpoint/pre-genesis-fullscreen-e7f5b44` (or the working baseline in `omega/offline-trailers` at `e7f5b44`) and rebuild. Recoverable pre-transplant backup (kept outside the repository): `WinXotic-pre-transplant.bundle` and `WinXotic-source-pre-transplant.tar.gz`. No installed WinXotic settings/profile directory was found to alter; no deployment or user-data change was made. Do not delete the independent Genesis donor repository; it remains the reference for the original transplant.
@@ -304,3 +321,7 @@ Install the previous release from the public repository over the current one. Th
 ## Known limit
 
 The Ally-only HUD rows cannot be verified on other hardware. The check reports unsupported, not a pass.
+
+### Ally X supervised pass · 2026-12-20
+
+Preserve encrypted history and memory separately before reverting to older builds. Follow the supervised rollback notes. [Evidence and rollback](docs/GENESIS-SUPERVISED.md)

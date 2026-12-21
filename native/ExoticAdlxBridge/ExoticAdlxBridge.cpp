@@ -43,7 +43,7 @@ namespace
         return nullptr;
     }
 
-    int ReadFeatureState(int feature, int* supported, int* enabled)
+    int ReadFeatureState(ADLXHelper& helper, int feature, int* supported, int* enabled)
     {
         if (supported == nullptr || enabled == nullptr ||
             (feature != FEATURE_AFMF && feature != FEATURE_RSR && feature != FEATURE_RIS))
@@ -51,10 +51,6 @@ namespace
 
         *supported = 0;
         *enabled = 0;
-
-        ADLXHelper helper;
-        if (!ADLX_SUCCEEDED(helper.Initialize()))
-            return BRIDGE_INITIALIZE_FAILED;
 
         int result = 0;
         {
@@ -141,18 +137,13 @@ namespace
             }
         } // Release every ADLX interface before terminating ADLX.
 
-        helper.Terminate();
         return result;
     }
 
-    int WriteFeatureState(int feature, int enabled)
+    int WriteFeatureState(ADLXHelper& helper, int feature, int enabled)
     {
         if (feature != FEATURE_AFMF && feature != FEATURE_RSR && feature != FEATURE_RIS)
             return BRIDGE_INVALID_FEATURE;
-
-        ADLXHelper helper;
-        if (!ADLX_SUCCEEDED(helper.Initialize()))
-            return BRIDGE_INITIALIZE_FAILED;
 
         int result = 0;
         {
@@ -221,17 +212,48 @@ namespace
             }
         } // Release every ADLX interface before terminating ADLX.
 
-        helper.Terminate();
         return result;
     }
 }
 
 extern "C" __declspec(dllexport) int __cdecl ExoticAdlxGetFeatureState(int feature, int* supported, int* enabled)
 {
-    return ReadFeatureState(feature, supported, enabled);
+    ADLXHelper helper;
+    if (!ADLX_SUCCEEDED(helper.Initialize())) return BRIDGE_INITIALIZE_FAILED;
+    return ReadFeatureState(helper, feature, supported, enabled);
 }
 
 extern "C" __declspec(dllexport) int __cdecl ExoticAdlxSetFeatureState(int feature, int enabled)
 {
-    return WriteFeatureState(feature, enabled);
+    ADLXHelper helper;
+    if (!ADLX_SUCCEEDED(helper.Initialize())) return BRIDGE_INITIALIZE_FAILED;
+    return WriteFeatureState(helper, feature, enabled);
+}
+
+// One initialization and one RAII termination per worker. All smart pointers
+// are released inside the read/write helpers before the SDK is unloaded.
+// feature 0 snapshots all controls. Other requests change one and read it back.
+extern "C" __declspec(dllexport) int __cdecl ExoticAdlxTransaction(int feature, int target)
+{
+    if (feature < 0 || feature > FEATURE_RIS || target < 0 || target > 2) return 2;
+    ADLXHelper helper;
+    if (!ADLX_SUCCEEDED(helper.Initialize())) return 6;
+    int result = 0x5200;
+    for (int id = FEATURE_AFMF; id <= FEATURE_RIS; ++id)
+    {
+        if (feature && feature != id) continue;
+        int supported = 0, enabled = 0;
+        int status = ReadFeatureState(helper, id, &supported, &enabled);
+        if (feature)
+        {
+            if (status != 0 || !supported) return 3;
+            int desired = target == 2 ? !enabled : target;
+            if (desired != enabled && WriteFeatureState(helper, id, desired) != 0) return 4;
+            if (ReadFeatureState(helper, id, &supported, &enabled) != 0 || !supported || enabled != desired) return 5;
+        }
+        int state = status == BRIDGE_FEATURE_INTERFACE_FAILED ? 1 :
+            status != 0 ? 0 : !supported ? 1 : enabled ? 3 : 2;
+        result |= state << ((id - 1) * 2);
+    }
+    return result;
 }

@@ -9,10 +9,16 @@ namespace GHelper.Library;
 
 internal static class LibraryMetadataProviders
 {
-    internal sealed record SteamTrailer(string Name, Uri Source, int AppId)
+    internal enum SteamTrailerProblem { None, NoAppId, AppDetailsUnavailable, NoTrailers, NoSupportedUrl }
+
+    internal sealed record SteamTrailerLookup(SteamTrailer[] Trailers, int? AppId, SteamTrailerProblem Problem, string Message);
+
+    internal sealed record SteamTrailer(string Name, Uri Source, int AppId, Uri[]? Alternatives = null)
     {
         public override string ToString() => Name;
+        internal Uri[] Sources => Alternatives is { Length: > 0 } ? [Source, .. Alternatives] : [Source];
     }
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> SteamSearchCache = new(StringComparer.Ordinal);
     private static readonly HttpClient Client = new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(14) };
     private static readonly SemaphoreSlim IgdbAuthGate = new(1, 1);
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTimeOffset Until, string Reason)> ProviderCooldown = new();
@@ -111,20 +117,87 @@ internal static class LibraryMetadataProviders
     {
         if (game.SteamIdentity == null && LibraryLauncher.Actions(game).Any(action => action.Kind == LibraryActionKind.Emulator))
             return (0, default);
-        int? id = await CosmicArtwork.IdentifySteamAppAsync(game.MetadataIdentity, title, token).ConfigureAwait(false);
+        int? id = await ResolveSteamAppIdAsync(game, title, token).ConfigureAwait(false);
         if (id == null) return (0, default);
-        using var response = await Client.GetAsync($"https://store.steampowered.com/api/appdetails?appids={id}&l=english", token).ConfigureAwait(false);
+        var (found, data) = await FetchSteamDetailsAsync(id.Value, token).ConfigureAwait(false);
+        return found ? (id.Value, data) : (0, default);
+    }
+
+    // Prefer a known Steam AppID (Playnite/metadata or a steam:// path), then an exact match
+    // against installed Steam manifests, then an exact normalized title match on the Steam store.
+    private static async Task<int?> ResolveSteamAppIdAsync(LibraryGame game, string title, CancellationToken token)
+    {
+        if (game.SteamIdentity is int known) return known;
+        if (await CosmicArtwork.IdentifySteamAppAsync(game.MetadataIdentity, title, token).ConfigureAwait(false) is int installed)
+            return installed;
+        return await SearchSteamStoreAppIdAsync(title, token).ConfigureAwait(false);
+    }
+
+    private static async Task<int?> SearchSteamStoreAppIdAsync(string title, CancellationToken token)
+    {
+        string key = CosmicArtwork.Normalize(title);
+        if (key.Length < 2) return null;
+        if (SteamSearchCache.TryGetValue(key, out string? cached))
+            return int.TryParse(cached, NumberStyles.None, CultureInfo.InvariantCulture, out int known) ? known : null;
+        using var response = await Client.GetAsync("https://store.steampowered.com/api/storesearch/?term=" +
+            Uri.EscapeDataString(title) + "&l=english&cc=US", token).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         using var body = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(token).ConfigureAwait(false));
-        if (!body.RootElement.TryGetProperty(id.Value.ToString(CultureInfo.InvariantCulture), out var app) ||
-            !app.TryGetProperty("data", out var data)) return (0, default);
-        return (id.Value, data.Clone());
+        var matches = new List<int>();
+        if (body.RootElement.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in items.EnumerateArray())
+            {
+                if (Text(item, "type") != "app") continue;
+                if (CosmicArtwork.Normalize(Text(item, "name")) != key) continue;
+                if (item.TryGetProperty("id", out var idElement) && idElement.TryGetInt32(out int id) && id > 0 && !matches.Contains(id))
+                    matches.Add(id);
+            }
+        }
+        // Only a single exact title match is accepted; ambiguous or partial matches are rejected.
+        int? resolved = matches.Count == 1 ? matches[0] : null;
+        SteamSearchCache[key] = resolved?.ToString(CultureInfo.InvariantCulture) ?? "";
+        return resolved;
+    }
+
+    private static async Task<(bool Found, JsonElement Data)> FetchSteamDetailsAsync(int id, CancellationToken token)
+    {
+        using var response = await Client.GetAsync($"https://store.steampowered.com/api/appdetails?appids={id}&l=english&cc=US", token).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        using var body = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(token).ConfigureAwait(false));
+        if (!body.RootElement.TryGetProperty(id.ToString(CultureInfo.InvariantCulture), out var app)) return (false, default);
+        if (app.TryGetProperty("success", out var success) && success.ValueKind == JsonValueKind.False) return (false, default);
+        if (!app.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object) return (false, default);
+        return (true, data.Clone());
     }
 
     internal static async Task<SteamTrailer[]> FindSteamTrailersAsync(LibraryGame game, CancellationToken token)
     {
-        var (id, data) = await SteamDetailsAsync(game, game.Name, token).ConfigureAwait(false);
-        return SteamTrailers(data, id).ToArray();
+        var lookup = await FindSteamTrailersDetailedAsync(game, token).ConfigureAwait(false);
+        return lookup.Trailers;
+    }
+
+    internal static async Task<SteamTrailerLookup> FindSteamTrailersDetailedAsync(LibraryGame game, CancellationToken token)
+    {
+        if (game.SteamIdentity == null && LibraryLauncher.Actions(game).Any(action => action.Kind == LibraryActionKind.Emulator))
+            return new([], null, SteamTrailerProblem.NoAppId,
+                "This game is launched through an emulator, so it has no Steam App ID.");
+        int? id = await ResolveSteamAppIdAsync(game, game.Name, token).ConfigureAwait(false);
+        if (id == null)
+            return new([], null, SteamTrailerProblem.NoAppId,
+                "No Steam App ID was found for this game. It is not installed through Steam and no exact Steam store match exists.");
+        var (found, data) = await FetchSteamDetailsAsync(id.Value, token).ConfigureAwait(false);
+        if (!found)
+            return new([], id, SteamTrailerProblem.AppDetailsUnavailable,
+                $"Steam has no store details for AppID {id} (the app may be delisted, region blocked or a non-game tool).");
+        bool listed = data.TryGetProperty("movies", out var movies) && movies.ValueKind == JsonValueKind.Array &&
+            movies.GetArrayLength() > 0;
+        var trailers = SteamTrailers(data, id.Value).ToArray();
+        if (trailers.Length == 0)
+            return new([], id, listed ? SteamTrailerProblem.NoSupportedUrl : SteamTrailerProblem.NoTrailers,
+                listed ? $"Steam listed trailers for AppID {id}, but none had a supported video URL."
+                    : $"Steam has no official trailers listed for this game (AppID {id}).");
+        return new(trailers, id, SteamTrailerProblem.None, "");
     }
 
     private static IEnumerable<SteamTrailer> SteamTrailers(JsonElement data, int appId)
@@ -135,20 +208,27 @@ internal static class LibraryMetadataProviders
         foreach (var movie in movies.EnumerateArray())
         {
             number++;
-            string direct = "";
+            var candidates = new List<Uri>();
+            void Add(string candidate)
+            {
+                if (Uri.TryCreate(candidate, UriKind.Absolute, out var source) && TrailerDownload.IsSteamVideo(source) &&
+                    !candidates.Contains(source)) candidates.Add(source);
+            }
             if (movie.TryGetProperty("mp4", out var mp4))
             {
-                direct = Text(mp4, AppConfig.Get("cosmic_trailer_quality", 720) == 1080 ? "max" : "480");
-                if (string.IsNullOrWhiteSpace(direct)) direct = Text(mp4, "max");
+                Add(Text(mp4, AppConfig.Get("cosmic_trailer_quality", 720) == 1080 ? "max" : "480"));
+                Add(Text(mp4, "max"));
+                Add(Text(mp4, "480"));
             }
-            // Prefer modern adaptive delivery first; fall back to direct MP4 for older app records.
-            foreach (string candidate in new[] { Text(movie, "hls_h264"), Text(movie, "dash_h264"), direct, Text(movie, "hls") })
-            {
-                if (!Uri.TryCreate(candidate, UriKind.Absolute, out var source) || !TrailerDownload.IsSteamVideo(source)) continue;
-                string name = Text(movie, "name");
-                yield return new SteamTrailer(string.IsNullOrWhiteSpace(name) ? $"Steam trailer {number}" : name, source, appId);
-                break;
-            }
+            // Modern app records publish HLS/DASH only; older records also publish direct MP4.
+            Add(Text(movie, "hls_h264"));
+            Add(Text(movie, "dash_h264"));
+            Add(Text(movie, "hls"));
+            Add(Text(movie, "dash"));
+            if (candidates.Count == 0) continue;
+            string name = Text(movie, "name");
+            yield return new SteamTrailer(string.IsNullOrWhiteSpace(name) ? $"Steam trailer {number}" : name,
+                candidates[0], appId, candidates.Skip(1).ToArray());
         }
     }
 

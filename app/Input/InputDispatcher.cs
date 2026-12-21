@@ -44,6 +44,7 @@ namespace GHelper.Input
 
         KeyboardListener listener;
         KeyboardHook hook = new KeyboardHook();
+        readonly object keyRegistrationGate = new();
 
         public InputDispatcher()
         {
@@ -147,6 +148,9 @@ namespace GHelper.Input
 
         public void RegisterKeys()
         {
+            // Serialize hotkey re-registration; repeated calls cannot overlap or duplicate shortcuts.
+            lock (keyRegistrationGate)
+            {
             hook.UnregisterAll();
 
             string actionM1 = AppConfig.GetString("m1");
@@ -225,7 +229,7 @@ namespace GHelper.Input
             for (int slot = 0; slot < AsusKeyboard.LaunchSlots; slot++)
                 if (AsusKeyboard.LaunchCommand(slot).Length > 0)
                     hook.RegisterHotKey(ModifierKeys.Control | ModifierKeys.Shift | ModifierKeys.Alt, Keys.F1 + slot);
-
+            }
         }
 
         private static IEnumerable<ushort> GetActiveMouseComboCarriers()
@@ -675,10 +679,8 @@ namespace GHelper.Input
                 case "ghelper":
                     try
                     {
-                        Program.settingsForm.BeginInvoke(delegate
-                        {
-                            Program.SettingsToggle();
-                        });
+                        // The visibility controller marshals and debounces on its own.
+                        Program.SettingsToggle();
                     }
                     catch (Exception ex)
                     {
@@ -743,15 +745,30 @@ namespace GHelper.Input
             if (AppConfig.IsDUO()) AsusHid.WriteInput([AsusHid.INPUT_ID, 0xD0, 0x7C, muted ? (byte)0x01 : (byte)0x00], "USB MicmuteLed");
         }
 
-        static void ToggleTouchScreen()
+        private static int touchChangePending;
+
+        static async void ToggleTouchScreen()
         {
-            var status = !TouchscreenHelper.GetStatus();
-            Logger.WriteLine("Touchscreen status: " + status);
-            if (status is not null)
+            if (Interlocked.Exchange(ref touchChangePending, 1) != 0) return;
+            try
             {
-                Program.toast.RunToast(Properties.Strings.Touchscreen + " " + ((bool)status ? Properties.Strings.On : Properties.Strings.Off), ToastIcon.Touchpad);
-                TouchscreenHelper.ToggleTouchscreen((bool)status);
+                if (!GHelper.Helpers.ProcessHelper.IsUserAdministrator())
+                {
+                    GHelper.Helpers.ProcessHelper.RunAsAdmin();
+                    return;
+                }
+                bool? verified = await Task.Run(() =>
+                {
+                    bool? target = !TouchscreenHelper.GetStatus();
+                    if (target is not bool requested) return (bool?)null;
+                    TouchscreenHelper.ToggleTouchscreen(requested);
+                    return TouchscreenHelper.GetStatus() == requested ? target : null;
+                });
+                string result = verified switch { true => Properties.Strings.On, false => Properties.Strings.Off, _ => "state unverified" };
+                Program.toast.RunToast(Properties.Strings.Touchscreen + " " + result, ToastIcon.Touchpad);
             }
+            catch (Exception ex) { Logger.Capture("Touchscreen toggle", ex); }
+            finally { Interlocked.Exchange(ref touchChangePending, 0); }
         }
 
         static void ToggleMic()

@@ -119,11 +119,17 @@ internal static partial class Program
             var snapshot = reloaded.Get(game.Path);
             reloaded.Save(game.Path,snapshot with { Metadata=null });
             player.RefreshTrailerAssignment(game.Path);
-            Check(player.ActionButton.Enabled,"manual stop remains reachable when assignments disappear");
+            // RefreshAssignment retires removed slots immediately, even during manual playback.
+            Check(!player.ActionButton.Enabled && player.ActionButton.Text != "Stop trailer",
+                "removed assignment stops playback immediately");
             player.ActionButton.PerformClick();
             Check(!player.ActionButton.Enabled,"removed assignment cannot replay");
             reloaded.Save(game.Path,snapshot);
             player.RefreshTrailerAssignment(game.Path);
+            Check(player.ActionButton.Enabled && player.ActionButton.Text=="Play trailer","restored clip is playable");
+            player.ActionButton.PerformClick();
+            Check(player.ActionButton.Text=="Stop trailer","manual stop remains reachable after restore");
+            player.ActionButton.PerformClick();
             Check(player.ActionButton.Text=="Resume trailers","fullscreen button stops playback");
             AppConfig.Set("cosmic_trailer_enabled",1);
             var started = WinXoticHealth.Playing;

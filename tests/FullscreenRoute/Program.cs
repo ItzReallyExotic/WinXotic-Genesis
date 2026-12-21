@@ -18,6 +18,20 @@ internal static class Program
         }
     }
     private const int ClipChildren = 0x02000000;
+    [DllImport("user32.dll")]
+    private static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+    private sealed class HandoffScreen : Form, IFullscreenHandoff
+    {
+        public bool KeepFullscreenOnHandoff => true;
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        public Action? Handoff { get; set; }
+        Action? IFullscreenHandoff.FullscreenHandoffAction => Handoff;
+    }
+    private static void Pump(int ms)
+    {
+        var until = Environment.TickCount64 + ms;
+        do { Application.DoEvents(); Thread.Sleep(10); } while (Environment.TickCount64 < until);
+    }
 
     [STAThread]
     static int Main(string[] args)
@@ -71,6 +85,55 @@ internal static class Program
             Application.DoEvents();
             Check((GetWindowLong(clipOwner.Handle, -16) & ClipChildren) == 0,
                 "close restores RForm-style owner clipping");
+        }
+        {   // ZR-07: Full-screen Home hands off to Genesis fullscreen while the Side Hub is disabled.
+            // The replacing route must restore the pre-fullscreen Side Hub state so its controls stay usable.
+            using var host = new SettingsForm { Opacity = 0, ShowInTaskbar = false, StartPosition = FormStartPosition.Manual,
+                Bounds = new Rectangle(40, 70, 400, 500), FormBorderStyle = FormBorderStyle.None };
+            var hubButton = new Button { Text = "Full-screen Home", Bounds = new Rectangle(20, 30, 220, 50) };
+            host.Controls.Add(hubButton);
+            var originalHostBounds = host.Bounds;
+            int hubClicks = 0;
+            hubButton.Click += (_, _) => hubClicks++;
+            using var genesis = new GHelper.Library.CosmicLibraryForm();
+            using var handoffHome = new HandoffScreen { Handoff = () => ScreenNavigation.OpenFullscreen(host, genesis) };
+            ScreenNavigation.OpenFullscreen(host, handoffHome);
+            Pump(150);
+            Check(handoffHome.Visible && !hubButton.Enabled && host.Bounds != originalHostBounds,
+                "nested fullscreen handoff starts with the Side Hub controls blocked");
+            handoffHome.DialogResult = DialogResult.OK;
+            Pump(600);
+            Check(genesis.Visible && ScreenNavigation.HasChildRoute(host) && !hubButton.Enabled,
+                "Full-screen Home hands off to a live Genesis fullscreen route");
+            genesis.Close();
+            Pump(300);
+            Check(!ScreenNavigation.HasChildRoute(host) && host.Bounds == originalHostBounds && hubButton.Enabled && hubButton.Visible,
+                "leaving nested fullscreen restores Side Hub bounds, visibility and enabled controls");
+            Check(ControllerNavigation.Activate(hubButton) && hubClicks == 1,
+                "Side Hub control accepts controller activation immediately after fullscreen exit");
+            hubButton.Focus();
+            Application.DoEvents();
+            Check(hubButton.Focused && hubButton.Enabled && hubButton.Visible,
+                "Side Hub control accepts keyboard focus immediately after fullscreen exit");
+            hubButton.PerformClick();
+            Check(hubClicks == 2, "Side Hub control click handler runs immediately after fullscreen exit");
+
+            // Dismissing the fullscreen route from the Side Hub (HideAll path) must restore the same state.
+            using var genesis2 = new GHelper.Library.CosmicLibraryForm();
+            using var handoffHome2 = new HandoffScreen { Handoff = () => ScreenNavigation.OpenFullscreen(host, genesis2) };
+            ScreenNavigation.OpenFullscreen(host, handoffHome2);
+            Pump(150);
+            handoffHome2.DialogResult = DialogResult.OK;
+            Pump(600);
+            Check(genesis2.Visible && !hubButton.Enabled, "second nested handoff opens Genesis fullscreen");
+            ScreenNavigation.DismissOwnedRoutes(host);
+            Pump(250);
+            Check(!ScreenNavigation.HasChildRoute(host) && host.Bounds == originalHostBounds && hubButton.Enabled && hubButton.Visible,
+                "dismissing nested fullscreen from the Side Hub restores enabled, interactive controls");
+            int beforeDismissClick = hubClicks;
+            hubButton.PerformClick();
+            Check(hubClicks == beforeDismissClick + 1, "dismissed fullscreen leaves the Side Hub control clickable");
+            host.Hide();
         }
         var viewport = new Panel { AutoScroll=true, Bounds=new Rectangle(0,50,360,132) };
         owner.Controls.Add(viewport);

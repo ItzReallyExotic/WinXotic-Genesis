@@ -21,6 +21,7 @@ public partial class SettingsForm : IIntelligenceHost
     {
         try
         {
+            IntelligenceService.Shared.ResumeBackgroundHost();
             AttachIntelligence();
             if (fullscreenLibrary is { IsDisposed: false } library)
             {
@@ -41,13 +42,53 @@ public partial class SettingsForm : IIntelligenceHost
             Logger.Capture("Axiom Intelligence open failed", ex);
             WinXoticHealth.Report("Axiom Intelligence", "Degraded", WinXoticHealth.Cause(ex));
             try { IntelligenceWindow.CloseCurrent(); } catch { }
-            try
-            {
-                if (!IsDisposed && !Disposing)
-                    ShowMessage("Axiom Intelligence could not open. WinXotic controls are still available. Details were written to diagnostics.", "Axiom Intelligence");
-            }
-            catch { }
+            // Never show a modal dialog on failure: the side hub must stay usable even when Axiom cannot open.
+            try { Program.toast?.RunToast("Axiom Intelligence could not open. WinXotic controls remain available."); } catch { }
         }
+    }
+
+    private void RunOnUi(Action action)
+    {
+        if (IsDisposed || Disposing) return;
+        if (InvokeRequired)
+        {
+            try { Invoke(action); } catch { }
+        }
+        else action();
+    }
+
+    private async Task RunOnUiAsync(Func<Task> action)
+    {
+        if (IsDisposed || Disposing) return;
+        if (!InvokeRequired) { await action(); return; }
+        var completion = new TaskCompletionSource<bool>();
+        try
+        {
+            BeginInvoke(new Action(async () =>
+            {
+                try { await action(); completion.TrySetResult(true); }
+                catch (Exception ex) { completion.TrySetException(ex); }
+            }));
+        }
+        catch (Exception ex) { completion.TrySetException(ex); }
+        await completion.Task;
+    }
+
+    private Task<T> RunOnUiAsync<T>(Func<Task<T>> action)
+    {
+        if (IsDisposed || Disposing) return Task.FromResult(default(T)!);
+        if (!InvokeRequired) return action();
+        var completion = new TaskCompletionSource<T>();
+        try
+        {
+            BeginInvoke(new Action(async () =>
+            {
+                try { completion.TrySetResult(await action()); }
+                catch (Exception ex) { completion.TrySetException(ex); }
+            }));
+        }
+        catch (Exception ex) { completion.TrySetException(ex); }
+        return completion.Task;
     }
 
     private void AttachIntelligence()
@@ -65,6 +106,125 @@ public partial class SettingsForm : IIntelligenceHost
         }
     }
 
+    internal void StartBackgroundAxiom()
+    {
+        AttachIntelligence();
+        try
+        {
+            // The independent background agent owns the microphone and wake-word engine.
+            // AxiomBridge starts it when needed and falls back to the in-process host only
+            // when the agent process cannot be started at all.
+            AxiomBridge.Start(this);
+            Logger.WriteLine("Axiom background engine: starting independent agent");
+        }
+        catch (Exception ex)
+        {
+            Logger.Capture("Axiom background host start failed", ex);
+        }
+        SetContextMenu();
+    }
+
+    private static string AxiomTrayStatus()
+    {
+        var service = IntelligenceService.Shared;
+        if (!IntelligenceSettings.Enabled) return "Disabled";
+        if (service.BackgroundHostSuppressed) return "Exited";
+        if (!IntelligenceSettings.MicrophoneEnabled) return "Microphone muted";
+        if (!IntelligenceSettings.VoiceCommands) return "Voice commands off";
+        if (!service.IsConversationActive)
+            return IntelligenceSettings.BackgroundHost ? "Starting" : (service.IsListening ? "Listening" : "On demand");
+        return service.Conversation switch
+        {
+            ConversationState.Standby => service.ConversationStatus == IntelligenceService.SilentInput ? IntelligenceService.SilentInput : "Listening for wake word",
+            ConversationState.Listening => "Listening",
+            ConversationState.SpeechDetected => "Hearing speech",
+            ConversationState.Transcribing => "Transcribing",
+            ConversationState.Thinking => "Thinking",
+            ConversationState.Speaking => "Speaking",
+            ConversationState.Initializing => "Starting",
+            ConversationState.Error => "Microphone error",
+            ConversationState.Disabled => "Disabled",
+            _ => service.ConversationStatus
+        };
+    }
+
+    private void AddAxiomTrayItems(ToolStripItemCollection items)
+    {
+        var service = IntelligenceService.Shared;
+        items.Add("-");
+        var status = new ToolStripMenuItem("Axiom: " + AxiomTrayStatus()) { Enabled = false };
+        items.Add(status);
+
+        var mic = new ToolStripMenuItem(IntelligenceSettings.MicrophoneEnabled ? "Microphone: On (mute)" : "Microphone: Muted (unmute)");
+        mic.Click += (_, _) =>
+        {
+            bool enable = !IntelligenceSettings.MicrophoneEnabled;
+            if (enable && service.BackgroundHostSuppressed) service.ResumeBackgroundHost();
+            service.SetMicrophoneEnabled(enable);
+            SetContextMenu();
+        };
+        items.Add(mic);
+
+        var wake = new ToolStripMenuItem("Wake word listening: " + (IntelligenceSettings.WakeWord ? "On (disable)" : "Off (enable)"));
+        wake.Click += (_, _) =>
+        {
+            bool enable = !IntelligenceSettings.WakeWord;
+            IntelligenceSettings.WakeWord = enable;
+            IntelligenceSettings.ApplyToState();
+            if (enable && service.BackgroundHostSuppressed) service.ResumeBackgroundHost();
+            service.RestartConversation();
+            SetContextMenu();
+        };
+        items.Add(wake);
+
+        var background = new ToolStripMenuItem("Background host: " + (IntelligenceSettings.BackgroundHost ? "On (disable)" : "Off (enable)"));
+        background.Click += (_, _) =>
+        {
+            IntelligenceSettings.BackgroundHost = !IntelligenceSettings.BackgroundHost;
+            if (IntelligenceSettings.BackgroundHost && service.BackgroundHostSuppressed) service.ResumeBackgroundHost();
+            service.ApplyBackgroundSetting();
+            SetContextMenu();
+        };
+        items.Add(background);
+
+        bool scheduled = Startup.IsScheduled();
+        var startup = new ToolStripMenuItem("Start with Windows: " + (scheduled ? "On (disable)" : "Off (enable)"));
+        startup.Click += (_, _) =>
+        {
+            bool enable = !Startup.IsScheduled();
+            if (enable) { Startup.Schedule(); AppConfig.Set("startup_mouse_control", 1); }
+            else { Startup.UnSchedule(); AppConfig.Set("startup_mouse_control", 0); }
+            AppConfig.Flush();
+            SetContextMenu();
+        };
+        items.Add(startup);
+
+        var open = new ToolStripMenuItem("Open Axiom");
+        open.Click += (_, _) =>
+        {
+            if (!Visible) { Show(); ShowAll(); }
+            OpenIntelligence();
+        };
+        items.Add(open);
+
+        var exit = new ToolStripMenuItem(service.BackgroundHostSuppressed ? "Start Axiom" : "Exit Axiom");
+        exit.Click += (_, _) =>
+        {
+            if (service.BackgroundHostSuppressed)
+            {
+                service.ResumeBackgroundHost();
+            }
+            else
+            {
+                service.ExitBackgroundHost();
+                try { IntelligenceWindow.CloseCurrent(); } catch { }
+                try { fullscreenLibrary?.CloseIntelligence(); } catch { }
+            }
+            SetContextMenu();
+        };
+        items.Add(exit);
+    }
+
     public string TelemetrySummary()
     {
         var tdp = TdpTelemetry.Read();
@@ -77,11 +237,16 @@ public partial class SettingsForm : IIntelligenceHost
     public async Task<ActionResult> NavigateAsync(string destination, CancellationToken token)
     {
         string dest = (destination ?? "").ToLowerInvariant();
-        if (dest == "atmosphere")
-            return new ActionResult(false, "The Atmosphere Engine is not installed in this build.", false);
+        if (dest == "atmosphere" || dest.StartsWith("atmosphere/", StringComparison.Ordinal))
+            return await RunOnUiAsync(() =>
+            {
+                token.ThrowIfCancellationRequested();
+                Form owner = (Form?)fullscreenLibrary ?? (Form?)consoleHome ?? this;
+                return Task.FromResult(AtmosphereHub.Command(owner, dest.Length > 11 ? dest[11..] : ""));
+            });
         if (dest == "intelligence")
         {
-            OpenIntelligence();
+            RunOnUi(OpenIntelligence);
             return new ActionResult(true, "Opened Axiom Intelligence.", true);
         }
         if (dest == "current")
@@ -89,24 +254,31 @@ public partial class SettingsForm : IIntelligenceHost
         if (dest == "library" || dest == "trailer_actions")
         {
             bool already = fullscreenLibrary is { IsDisposed: false };
-            OpenFullscreenLibrary();
+            RunOnUi(() => OpenFullscreenLibrary());
             if (dest == "trailer_actions")
             {
-                if (!already) await Task.Delay(350, token).ConfigureAwait(false);
-                if (fullscreenLibrary is { IsDisposed: false } library)
+                if (!already) await Task.Delay(350, token);
+                return await RunOnUiAsync(() =>
                 {
-                    library.OpenTrailerActions();
-                    return new ActionResult(true, "Opened Genesis trailer actions.", true);
-                }
-                return new ActionResult(false, "Genesis opened, but trailer actions could not be shown yet.", false);
+                    if (fullscreenLibrary is { IsDisposed: false } library)
+                    {
+                        library.OpenTrailerActions();
+                        return Task.FromResult(new ActionResult(true, "Opened Genesis trailer actions.", true));
+                    }
+                    return Task.FromResult(new ActionResult(false, "Genesis opened, but trailer actions could not be shown yet.", false));
+                });
             }
-            return new ActionResult(fullscreenLibrary is { IsDisposed: false }, "Opened the Genesis game library.", fullscreenLibrary is { IsDisposed: false });
+            bool opened = false;
+            RunOnUi(() => opened = fullscreenLibrary is { IsDisposed: false });
+            return new ActionResult(opened, "Opened the Genesis game library.", opened);
         }
         if (dest == "home")
         {
-            if (fullscreenLibrary is { IsDisposed: false } library) library.Close();
-            await OpenConsoleHomeAsync().ConfigureAwait(false);
-            return new ActionResult(consoleHome is { IsDisposed: false }, "Opened the WinXotic fullscreen Home.", consoleHome is { IsDisposed: false });
+            RunOnUi(() => { if (fullscreenLibrary is { IsDisposed: false } library) library.Close(); });
+            await RunOnUiAsync(OpenConsoleHomeAsync);
+            bool opened = false;
+            RunOnUi(() => opened = consoleHome is { IsDisposed: false });
+            return new ActionResult(opened, "Opened the WinXotic fullscreen Home.", opened);
         }
         HudPage? page = dest switch
         {
@@ -120,11 +292,15 @@ public partial class SettingsForm : IIntelligenceHost
             _ => null
         };
         if (page == null) return new ActionResult(false, "I do not know that WinXotic destination.", false);
-        if (fullscreenLibrary is { IsDisposed: false } open) open.Close();
-        Show();
-        ShowAll();
-        navigateHudPage?.Invoke(page.Value);
-        bool verified = Visible && hudPage == page.Value;
+        bool verified = false;
+        RunOnUi(() =>
+        {
+            if (fullscreenLibrary is { IsDisposed: false } open) open.Close();
+            if (Program.SideHubVisibility is { } visibility) visibility.Open("axiom");
+            else { Show(); ShowAll(); }
+            navigateHudPage?.Invoke(page.Value);
+            verified = Visible && hudPage == page.Value;
+        });
         string label = dest switch
         {
             "performance" => "Performance",
@@ -138,26 +314,11 @@ public partial class SettingsForm : IIntelligenceHost
         return new ActionResult(verified, $"Opened {label} in the side hub.", verified);
     }
 
-    public Task<ActionResult> LaunchGameAsync(string game, CancellationToken token)
-    {
-        string wanted = (game ?? "").Trim();
-        if (wanted.Length == 0) return Task.FromResult(new ActionResult(false, "Tell me which game to launch.", false));
-        var library = new GameLibrary();
-        var matches = library.Games().Where(g => g.Name.Contains(wanted, StringComparison.OrdinalIgnoreCase) || wanted.Contains(g.Name, StringComparison.OrdinalIgnoreCase)).ToArray();
-        if (matches.Length == 0) return Task.FromResult(new ActionResult(false, $"I could not find '{wanted}' in the WinXotic library.", false));
-        if (matches.Length > 1)
-            return Task.FromResult(new ActionResult(false, $"More than one game matches '{wanted}': {string.Join(", ", matches.Take(4).Select(g => g.Name))}. Say the full title.", false));
-        var target = matches[0];
-        var actions = LibraryLauncher.Actions(target);
-        if (actions.Count == 0) return Task.FromResult(new ActionResult(false, $"{target.Name} has no launch action.", false));
-        try
-        {
-            var process = LibraryLauncher.Start(actions[0]);
-            bool verified = process != null && !process.HasExited;
-            return Task.FromResult(new ActionResult(verified, verified ? $"Launched {target.Name}." : $"Started {target.Name}, but the process exited immediately.", verified));
-        }
-        catch (Exception ex) { return Task.FromResult(new ActionResult(false, $"Could not launch {target.Name}: {ex.Message}", false)); }
-    }
+    public Task<ActionResult> LaunchGameAsync(string game, CancellationToken token) =>
+        AxiomGameLauncher.LaunchAsync(game, token);
+
+    public Task<GameSuggestion?> SuggestGameAsync(string text, CancellationToken token) =>
+        AxiomGameLauncher.SuggestAsync(text, token);
 
     public async Task<ActionResult> SetTdpAsync(int watts, CancellationToken token)
     {

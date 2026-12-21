@@ -1,5 +1,14 @@
 # WinXotic Genesis v1.0.1
 
+## 2.1.0-alpha.4 · 21 December 2026
+
+See the current release notes for installation, upgrade, model provisioning, validation limits and rollback.
+
+[Release notes](RELEASE-v2.1.0-alpha.4.md) · [Validation](docs/AXIOM-ISOLATED-REGRESSION.md) · [Tracker](TRACKER.md) · [Handoff](HANDOFF.md) · [Changelog](CHANGELOG.md)
+
+## Earlier records
+
+
 Release date: 2026-12-17
 
 WinXotic Genesis v1.0.1 is a targeted functional repair of the Genesis trailer system and menu routing on top of v1.0.0. All RC6/Genesis functionality, settings, library and media are preserved.

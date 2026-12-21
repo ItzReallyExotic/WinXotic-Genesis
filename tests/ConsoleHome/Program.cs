@@ -18,6 +18,10 @@ static class Program
         Application.SetHighDpiMode(HighDpiMode.DpiUnaware);
         using var host = new SettingsForm { Opacity=0,StartPosition=FormStartPosition.Manual,
             Bounds=new Rectangle(-22000,-22000,1672,941), FormBorderStyle=FormBorderStyle.None, ShowInTaskbar=false };
+        // WinForms clamps form sizes to the display tracking limit on handhelds.
+        // Require exact coverage of the actual test surface on every display.
+        var viewport = new Rectangle(Point.Empty, host.Size);
+        Check(viewport.Width >= 1280 && viewport.Height >= 720, "HD fixture viewport");
         using var owner = new SettingsForm { TopLevel=false, FormBorderStyle=FormBorderStyle.None,Bounds=new(0,0,460,660) };
         host.Controls.Add(owner);
 
@@ -129,14 +133,40 @@ static class Program
         host.Show();
         owner.Show();
         var old=owner.Bounds;
+        if(args.Contains("--single")) games=games.Take(1).ToArray();
+        if(args.Contains("--empty")) games=[];
         using var home=new ConsoleHome("SYNTHETIC TEST",rail,profiles,tabs,games,()=>invoked="add",()=>invoked="library",cacheSurface:!args.Contains("--direct"),
             editSidebar:args.Contains("--sidebar") ? ()=>invoked="edit" : null);
         var done=ScreenNavigation.ShowFullscreenAsync(owner,home);
         Pump(()=>home.Visible && home.IsHandleCreated);
         home.Publish(["CPU 55 C","BAT -12 W","TDP 13 W","APU 10 W","FAN 2100"]);
-        owner.Bounds=new Rectangle(0,0,1672,941);
+        owner.Bounds=viewport;
         Application.DoEvents();
-        Check(home.Size==new Size(1672,941),"actual full-screen route dimensions");
+        Check(home.Size==viewport.Size,"actual full-screen route dimensions");
+        if (args.Contains("--edges"))
+        {
+            Button Find(string label)=>home.Controls.OfType<Button>().Single(b=>b.Visible && b.AccessibleName==label);
+            void Walk(string start,int direction,params string[] route)
+            {
+                var origin=Find(start);
+                origin.Focus();
+                Check(origin.Focused,"start "+start);
+                foreach(var label in route)
+                {
+                    bool moved=home.Navigate(origin,direction);
+                    Application.DoEvents();
+                    Check(moved && Find(label).Focused,$"{start} direction {direction} expected {label}, reached {home.ActiveControl?.AccessibleName}");
+                }
+            }
+            Walk("Refresh rate",4,"Power limit","Home");
+            Walk("Power limit",8,"Refresh rate",games.Length switch {0=>"All games",1=>"Play",_=>"Previous game"});
+            if(games.Length>1) Walk("Previous game",8,"Play","Details","Next game","All games","Return to HUD");
+            if(games.Length==1) Walk("Play",8,"Details","All games","Return to HUD");
+            Walk("Add game",8,"All games","Return to HUD");
+            Walk(games.Length==0?"Add game":games[0].Name,4,"Fan curve","CPU boost","Home");
+            Check(home.SelectedAction==null && invoked=="" && !done.IsCompleted,"navigation alone never launches");
+            return 0;
+        }
         if (args.Contains("--return-race"))
         {
             Button Find(string name)=>home.Controls.OfType<Button>().Single(button=>button.AccessibleName==name && button.Visible);
@@ -200,7 +230,7 @@ static class Program
             image.Save(Path.Combine(AppContext.BaseDirectory,name+".png"),ImageFormat.Png);
         }
         Layout();
-        Capture("console-1672");
+        Capture($"console-{viewport.Width}");
         Check(HomeMeasurements.MatchesDirect(home),"cached initial pixels match direct paint");
         Check(home.AccessibleDescription?.Contains("BAT -12 W")==true,"full-screen readings reach accessibility");
         Check(!home.NavigateHome(0x300),"opposite shoulder chord ignored");
@@ -256,11 +286,11 @@ static class Program
             using var handoffHome=new ConsoleHome("SYNTHETIC TEST",rail,handoffProfiles,tabs,games,()=>{},()=>{});
             var handoffRoute=ScreenNavigation.ShowFullscreenAsync(owner,handoffHome);
             Pump(()=>handoffHome.Visible && handoffHome.IsHandleCreated);
-            owner.Bounds=new Rectangle(0,0,1672,941);
+            owner.Bounds=viewport;
             Application.DoEvents();
             var target=handoffHome.Controls.OfType<Button>().Single(b=>b.Visible && b.AccessibleName=="Profile handoff");
             ControllerNavigation.Activate(target,handoffHome);
-            Check(invoked=="handoff" && !handoffRoute.IsCompleted && owner.Bounds==new Rectangle(0,0,1672,941)
+            Check(invoked=="handoff" && !handoffRoute.IsCompleted && owner.Bounds==viewport
                 && ScreenNavigation.HasChildRoute(owner) && !handoffHome.WorkspaceActive,
                 "handoff action runs inside full-screen Home");
             handoffHome.DialogResult=DialogResult.Cancel;
@@ -277,7 +307,7 @@ static class Program
             swapHome.HandoffAction=()=>{ opened=true; ScreenNavigation.OpenFullscreen(owner,destination); };
             var swapRoute=ScreenNavigation.ShowFullscreenAsync(owner,swapHome);
             Pump(()=>swapHome.Visible && swapHome.IsHandleCreated);
-            owner.Bounds=new Rectangle(0,0,1672,941);
+            owner.Bounds=viewport;
             Application.DoEvents();
             var libraryButton=swapHome.Controls.OfType<Button>().Single(b=>b.Visible && b.AccessibleName=="Library");
             ControllerNavigation.Activate(libraryButton,swapHome);
@@ -289,7 +319,7 @@ static class Program
             destination.DialogResult=DialogResult.Cancel;
             Pump(()=>!ScreenNavigation.HasChildRoute(owner));
             Application.DoEvents();
-            Check(owner.Bounds==new Rectangle(0,0,1672,941) && !ScreenNavigation.HasChildRoute(owner),"destination close restores HUD");
+            Check(owner.Bounds==old && !ScreenNavigation.HasChildRoute(owner),"destination close restores HUD");
             owner.Bounds=old;
         }
         {
@@ -303,7 +333,7 @@ static class Program
             using var workspaceHome=new ConsoleHome("SYNTHETIC TEST",workspaceRail,profiles,tabs,games,()=>{},()=>{});
             var workspaceRoute=ScreenNavigation.ShowFullscreenAsync(owner,workspaceHome);
             Pump(()=>workspaceHome.Visible && workspaceHome.IsHandleCreated);
-            owner.Bounds=new Rectangle(0,0,1672,941);
+            owner.Bounds=viewport;
             Application.DoEvents();
             var streaming=workspaceHome.Controls.OfType<Button>().Single(b=>b.Visible && b.AccessibleName=="Streaming");
             ControllerNavigation.Activate(streaming,workspaceHome);
@@ -356,14 +386,14 @@ static class Program
             using var nativeHome=new ConsoleHome("SYNTHETIC TEST",nativeRail,profiles,[new("All",settings)],games,()=>{},()=>{});
             var nativeRoute=ScreenNavigation.ShowFullscreenAsync(owner,nativeHome);
             Pump(()=>nativeHome.Visible && nativeHome.IsHandleCreated);
-            owner.Bounds=new Rectangle(0,0,1672,941);
+            owner.Bounds=viewport;
             Application.DoEvents();
             var railCapture=nativeHome.Controls.OfType<Button>().Single(b=>b.Visible && b.AccessibleName=="Capture");
             railCapture.Focus();
             Check(ControllerNavigation.Activate(railCapture,nativeHome),"native page tile is reachable");
             var view=nativeHome.WorkspaceNavigationScope as FeaturePageView;
             Check(nativeHome.WorkspaceActive && view!=null && view.Tiles.Count==4 && view.Width>1000 && view.Height>500 && !nativeRoute.IsCompleted
-                && ScreenNavigation.HasChildRoute(owner) && owner.Bounds==new Rectangle(0,0,1672,941),
+                && ScreenNavigation.HasChildRoute(owner) && owner.Bounds==viewport,
                 "native feature page opens inside full-screen Home");
             Pump(()=>view!.Tiles[0].Focused);
             Check(view.Tiles[0].Focused,"native page focuses first control");
@@ -397,7 +427,7 @@ static class Program
                 showcase.PublishBrightness(sample);
                 Check(Item("Brightness").AccessibleDescription==(sample is >=0 and <=100 ? $"{sample}%" : "Unavailable"),"LCD range "+sample);
             }
-            foreach(var size in new[]{new Size(1672,941),new Size(1280,720)})
+            foreach(var size in new[]{viewport.Size,new Size(1280,720)})
             {
                 owner.Size=size;
                 Application.DoEvents();
@@ -430,14 +460,14 @@ static class Program
                 ()=>invoked="Add game",()=>invoked="All games");
             var result=ScreenNavigation.ShowFullscreenAsync(owner,page);
             Pump(()=>page.Visible && page.IsHandleCreated);
-            owner.Size=new(1672,941);
+            owner.Size=viewport.Size;
             if(command=="Brightness")
                 ControllerNavigation.Activate(page.Controls.OfType<Button>().Single(b=>b.Visible && b.AccessibleName=="Display"),page);
             var button=page.Controls.OfType<Button>().Single(b=>b.Visible && b.AccessibleName==command);
             ControllerNavigation.Activate(button,page);
             if(command=="Add game")
             {
-                Check(invoked=="Add game" && !result.IsCompleted && owner.Bounds==new Rectangle(0,0,1672,941)
+                Check(invoked=="Add game" && !result.IsCompleted && owner.Bounds==viewport
                     && ScreenNavigation.HasChildRoute(owner),
                     "Add game opens inside full-screen Home");
                 page.DialogResult=DialogResult.Cancel;

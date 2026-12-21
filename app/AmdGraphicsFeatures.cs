@@ -4,6 +4,10 @@ namespace GHelper;
 
 internal static class AmdGraphicsFeatures
 {
+    // Both exports initialize and terminate the same ADLX runtime. All callers,
+    // including fullscreen pages and the Side Hub worker, share this gate.
+    private static readonly object bridgeGate = new();
+
     internal const int Afmf = 1;
     internal const int Rsr = 2;
     internal const int Ris = 3;
@@ -21,7 +25,9 @@ internal static class AmdGraphicsFeatures
 
         try
         {
-            int result = GetFeatureState(feature, out int nativeSupported, out int nativeEnabled);
+            int result, nativeSupported, nativeEnabled;
+            lock (bridgeGate)
+                result = GetFeatureState(feature, out nativeSupported, out nativeEnabled);
             supported = nativeSupported != 0;
             enabled = nativeEnabled != 0;
             // ADLX -1004 means this feature interface is not exposed by the driver;
@@ -49,7 +55,8 @@ internal static class AmdGraphicsFeatures
     {
         try
         {
-            return SetFeatureState(feature, enabled ? 1 : 0) == 0;
+            lock (bridgeGate)
+                return SetFeatureState(feature, enabled ? 1 : 0) == 0;
         }
         catch (DllNotFoundException ex)
         {

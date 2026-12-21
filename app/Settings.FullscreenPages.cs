@@ -396,17 +396,22 @@ public partial class SettingsForm
             string label = shortcut.ToString();
             page.Add(Act("Launch " + label, IconPlay, shortcut.Path, () =>
             {
+                string claim = "shortcut:" + shortcut.Path;
+                if (!LibraryLauncher.TryClaimLaunch(claim)) { status = "Launch already requested for " + label + "."; return; }
+                bool releaseNow = false;
                 try
                 {
-                    if (!File.Exists(shortcut.Path)) { status = "The selected executable is missing."; return; }
+                    if (!File.Exists(shortcut.Path)) { status = "The selected executable is missing."; releaseNow = true; return; }
                     using var process = Process.Start(new ProcessStartInfo(shortcut.Path)
                     {
                         UseShellExecute = true,
                         WorkingDirectory = Path.GetDirectoryName(shortcut.Path) ?? ""
                     });
                     status = "Launched " + label + ".";
+                    _ = Task.Delay(2000).ContinueWith(_ => LibraryLauncher.ReleaseLaunch(claim), TaskScheduler.Default);
                 }
-                catch (Exception ex) { status = "Could not launch " + label + ": " + ex.Message; }
+                catch (Exception ex) { status = "Could not launch " + label + ": " + ex.Message; releaseNow = true; }
+                finally { if (releaseNow) LibraryLauncher.ReleaseLaunch(claim); }
             }));
             page.Add(Act("Remove " + label, "\uE74D", "Remove this shortcut from the list", () =>
             {
@@ -1145,64 +1150,44 @@ public partial class SettingsForm
 
     private FeaturePage AmdFeaturePage(int feature, string label, string description)
     {
-        string status = description + " uses the existing AMD ADLX bridge.";
-        bool Supported()
+        // FeaturePageView polls each field every 700 ms. Never run a driver
+        // transaction in those callbacks or while painting the first frame.
+        var pending = Task.Run(() => AmdDriverSession.Query().Read(feature));
+        AmdDriverSession.State Current() => pending.IsCompletedSuccessfully ? pending.Result : default;
+        string status = description + " uses the AMD ADLX bridge.";
+        async void Change(bool value)
         {
-            try { return AmdGraphicsFeatures.TryGetState(feature, out bool supported, out _) && supported; }
-            catch { return false; }
-        }
-        bool Enabled()
-        {
-            try { return AmdGraphicsFeatures.TryGetState(feature, out bool supported, out bool enabled) && supported && enabled; }
-            catch { return false; }
+            if (!Current().Supported) return;
+            try
+            {
+                pending = Task.Run(() => AmdDriverSession.Change(feature, value));
+                var result = await pending;
+                status = result.Available && result.Supported && result.Enabled == value
+                    ? label + (value ? " enabled." : " disabled.")
+                    : "Could not verify the driver change. Reopen this page to check.";
+                Interlocked.Increment(ref amdGraphicsRefreshGeneration);
+                StartAmdGraphicsRefreshWorker();
+            }
+            catch (Exception ex)
+            {
+                Logger.Capture("Fullscreen AMD change", ex);
+                status = "Driver unavailable.";
+            }
         }
         var page = new FeaturePage
         {
             Title = label, Subtitle = description + " - AMD graphics feature",
-            Status = () => status
+            Status = () => pending.IsCompleted ? status : "Checking AMD driver…"
         };
         page.Add(
-            Toggle("Enable " + label, IconScaling, description + " driver toggle", Enabled,
-                value =>
-                {
-                    try
-                    {
-                        if (!AmdGraphicsFeatures.TryGetState(feature, out bool supported, out bool current) || !supported)
-                        {
-                            status = label + " is unsupported on this driver or device.";
-                            return;
-                        }
-                        if (current == value) return;
-                        if (!AmdGraphicsFeatures.TrySetState(feature, value))
-                        {
-                            status = "The AMD driver rejected the " + label + " change.";
-                            return;
-                        }
-                        status = label + (value ? " enabled." : " disabled.");
-                    }
-                    catch (Exception ex) { status = label + " change failed: " + ex.Message; }
-                }, Supported, "ON", "OFF"),
+            Toggle("Enable " + label, IconScaling, description + " driver toggle",
+                () => Current().Enabled, Change, () => Current().Supported, "ON", "OFF"),
             Value("Support", IconGpu, "Driver and bridge capability", () =>
-            {
-                try
-                {
-                    if (!AmdGraphicsFeatures.TryGetState(feature, out bool supported, out _))
-                        return "Bridge unavailable";
-                    return supported ? "Supported by the AMD driver" : "Unsupported on this driver or device";
-                }
-                catch { return "Bridge unavailable"; }
-            }),
+                !pending.IsCompleted ? "Checking…" : !Current().Available ? "Bridge unavailable" :
+                Current().Supported ? "Supported by the AMD driver" : "Unsupported on this driver or device"),
             Value("State", IconPower, "Current driver state", () =>
-            {
-                try
-                {
-                    if (!AmdGraphicsFeatures.TryGetState(feature, out bool supported, out bool enabled))
-                        return "Unavailable";
-                    if (!supported) return "Unsupported";
-                    return enabled ? "ON" : "OFF";
-                }
-                catch { return "Unavailable"; }
-            }));
+                !pending.IsCompleted ? "Checking…" : !Current().Available ? "Unavailable" :
+                !Current().Supported ? "Unsupported" : Current().Enabled ? "ON" : "OFF"));
         return page;
     }
 

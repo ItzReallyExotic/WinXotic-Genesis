@@ -12,7 +12,7 @@ namespace GHelper.Intelligence;
 // window for the side hub and the WinXotic fullscreen Home. All instances share one service.
 public sealed class IntelligencePanel : WC.UserControl
 {
-    private readonly IntelligenceService service = IntelligenceService.Shared;
+    private readonly IntelligenceService service;
     private readonly bool compact;
     private readonly WC.StackPanel historyPanel = new();
     private readonly WC.ScrollViewer scroll;
@@ -26,11 +26,22 @@ public sealed class IntelligencePanel : WC.UserControl
     private readonly WC.Button micButton, voiceButton, settingsButton;
     private readonly AtomicCoreControl core;
     private bool attached, loadingSettings, historyLoaded;
+    private string lastStatus = "", lastModel = "", lastMicContent = "", lastVoiceContent = "";
+    private bool lastMicOn;
+    private bool lastApproval;
+    private static readonly WM.Brush MicOnBrush = FreezeBrush("#1B4A5C");
+    private static readonly WM.Brush MicOffBrush = FreezeBrush("#121D30");
+    private static WM.Brush FreezeBrush(string hex) { var b = (WM.SolidColorBrush)new WM.BrushConverter().ConvertFromString(hex); b.Freeze(); return b; }
+    private IntelligenceVisualState lastVisualState;
+    private string lastVisualStatus = "";
 
     public event Action? CloseRequested;
 
-    public IntelligencePanel(bool compact = false)
+    public IntelligencePanel(bool compact = false) : this(compact, IntelligenceService.Shared) { }
+
+    internal IntelligencePanel(bool compact, IntelligenceService service)
     {
+        this.service = service;
         this.compact = compact;
         Focusable = true;
         Background = Brush("#080D19");
@@ -175,7 +186,10 @@ public sealed class IntelligencePanel : WC.UserControl
         service.Initialize();
         service.MessageAdded += OnMessageAdded;
         service.Changed += OnServiceChanged;
+        service.ConversationChanged += OnConversationChanged;
         IntelligenceState.Shared.Changed += OnStateChanged;
+        service.AttachPanel();
+        Dispatcher.BeginInvoke(new Action(WelcomeIfRequested), WTh.DispatcherPriority.ApplicationIdle);
         if (!historyLoaded)
         {
             historyLoaded = true;
@@ -187,18 +201,45 @@ public sealed class IntelligencePanel : WC.UserControl
         RefreshState();
     }
 
+    private void WelcomeIfRequested()
+    {
+        var now = DateTime.Now;
+        if (!attached || !IsVisible || !IntelligenceSettings.Enabled || !IntelligenceSettings.Welcome ||
+            IntelligenceSettings.Quiet || now.Hour is < 9 or >= 20 || service.IsBusy || service.ActiveConversation ||
+            Form.ActiveForm is not (IntelligenceWindow or GHelper.Library.GenesisFullscreenForm)) return;
+        string today = now.ToString("yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture);
+        if (AppConfig.GetString("axiom_welcome_day","") == today) return;
+        var selected = IntelligenceSettings.GamingContext ? service.Host?.SelectedGame : null;
+        string line = !string.IsNullOrWhiteSpace(selected) ? $"Back to {selected}? I can help you get it ready." :
+            Atmosphere.Active.Enabled && !Atmosphere.Active.Live ? $"Welcome back. The dashboard is set to {Atmosphere.Active.Name}." : "Welcome back. What are we playing today?";
+        AppConfig.Set("axiom_welcome_day", today);
+        AddMessageVisual(new ChatMessage("assistant", line, DateTimeOffset.Now));
+        ScrollToEnd();
+    }
+
     private void Detach()
     {
         if (!attached) return;
         attached = false;
         service.MessageAdded -= OnMessageAdded;
         service.Changed -= OnServiceChanged;
+        service.ConversationChanged -= OnConversationChanged;
         IntelligenceState.Shared.Changed -= OnStateChanged;
+        service.DetachPanel();
     }
 
     private void OnMessageAdded(ChatMessage message) => Dispatcher.BeginInvoke(new Action(() => { AddMessageVisual(message); ScrollToEnd(); RefreshState(); }));
     private void OnServiceChanged() => Dispatcher.BeginInvoke(new Action(RefreshState));
-    private void OnStateChanged() => Dispatcher.BeginInvoke(new Action(RefreshState));
+    private void OnStateChanged()
+    {
+        var s = IntelligenceState.Shared;
+        var state = s.State; var status = s.Status;
+        // Audio-only updates change neither the displayed state nor its status.
+        if (state == lastVisualState && status == lastVisualStatus) return;
+        lastVisualState = state; lastVisualStatus = status;
+        Dispatcher.BeginInvoke(new Action(RefreshState));
+    }
+    private void OnConversationChanged() => Dispatcher.BeginInvoke(new Action(RefreshState));
 
     private void AddMessageVisual(ChatMessage message)
     {
@@ -228,15 +269,35 @@ public sealed class IntelligencePanel : WC.UserControl
     {
         if (!Dispatcher.CheckAccess()) { Dispatcher.BeginInvoke(new Action(RefreshState)); return; }
         var s = IntelligenceState.Shared;
-        statusText.Text = $"{s.State} · {s.Status}";
+        string conversation = service.MicrophoneEnabled ? $"{service.Conversation} · {service.ConversationStatus}" : "Microphone off";
+        // Only touch WPF properties when their displayed value changed. Audio frames update the
+        // shared state several times a second; assigning new brush/text objects every time forced
+        // the whole Axiom window to remeasure and render during silent standby.
+        string status = $"{s.State} · {service.Runtime} · {conversation}";
+        if (status != lastStatus) { lastStatus = status; statusText.Text = status; }
         string voice = IntelligenceSettings.VoiceCommands ? "on" : "off";
         string spoken = IntelligenceSettings.SpokenResponses ? "on" : "off";
-        modelText.Text = $"Model: {service.Llm.Status} · Voice {voice} · Speech {spoken} · Memory {service.Memory.Count} · Routines {service.Routines.Count}";
-        if (voiceStatusText != null) voiceStatusText.Text = $"Speech engine: {SpeechService.EngineStatus} · Voice: {NeuralVoiceCatalog.Get(IntelligenceSettings.VoiceName).Name} · Personality: {AxiomPersonalities.Get(IntelligenceSettings.Personality).Name}";
-        micButton.Content = service.IsListening ? "Stop talking" : "Talk";
-        voiceButton.Content = IntelligenceSettings.SpokenResponses ? "Voice on" : "Voice off";
+        string model = $"Model: {service.Llm.Status} · Voice {voice} · Speech {spoken} · Memory {service.Memory.Count} · Routines {service.Routines.Count}";
+        string heard = service.LastTranscript != null && service.MicrophoneEnabled ? $" · Heard: \"{(service.LastTranscript.Length > 90 ? service.LastTranscript[..90] + "…" : service.LastTranscript)}\"" : "";
+        string modelLine = model + heard;
+        if (modelLine != lastModel) { lastModel = modelLine; modelText.Text = modelLine; }
+        if (voiceStatusText != null)
+        {
+            string voiceStatus = $"Speech engine: {SpeechService.EngineStatus} · Listening: {SpeechService.SharedRecognizer.Status} · Voice: {NeuralVoiceCatalog.Get(IntelligenceSettings.VoiceName).Name} · Personality: {AxiomPersonalities.Get(IntelligenceSettings.Personality).Name}";
+            if (voiceStatusText.Text != voiceStatus) voiceStatusText.Text = voiceStatus;
+        }
+        bool listening = service.IsConversationActive || service.IsListening;
+        string micContent = IntelligenceSettings.HandsFree
+            ? (listening ? "Stop listening" : "Start listening")
+            : (service.IsListening ? "Stop talking" : "Talk");
+        if (micContent != lastMicContent) { lastMicContent = micContent; micButton.Content = micContent; }
+        bool micOn = service.MicrophoneEnabled;
+        if (micOn != lastMicOn) { lastMicOn = micOn; micButton.Background = micOn ? MicOnBrush : MicOffBrush; }
+        string voiceContent = IntelligenceSettings.SpokenResponses ? "Voice on" : "Voice off";
+        if (voiceContent != lastVoiceContent) { lastVoiceContent = voiceContent; voiceButton.Content = voiceContent; }
         var plan = service.PendingPlan;
-        approvalBar.Visibility = plan != null ? W.Visibility.Visible : W.Visibility.Collapsed;
+        bool approval = plan != null;
+        if (approval != lastApproval) { lastApproval = approval; approvalBar.Visibility = approval ? W.Visibility.Visible : W.Visibility.Collapsed; }
         if (plan != null) approvalText.Text = plan.Summary + (plan.Conflicts.Length > 0 ? " " + string.Join(" ", plan.Conflicts) : "");
     }
 
@@ -257,13 +318,27 @@ public sealed class IntelligencePanel : WC.UserControl
 
     private async Task ToggleTalkAsync()
     {
+        if (IntelligenceSettings.HandsFree)
+        {
+            // Persistent microphone enable/disable control for hands-free conversation.
+            service.ToggleMicrophone();
+            if (service.MicrophoneEnabled && service.Conversation == ConversationState.Error)
+                service.Add("assistant", "No microphone is available, or voice input is off in Settings.", "voice", false);
+            RefreshState();
+            return;
+        }
+        if (!service.MicrophoneEnabled)
+        {
+            service.Add("assistant", "Microphone muted. Enable the microphone in Axiom settings to talk.", "voice", false);
+            return;
+        }
         if (service.IsListening)
         {
             await service.StopPushToTalkAsync();
             RefreshState();
             return;
         }
-        if (!service.StartPushToTalk())
+        if (!await service.StartPushToTalkAsync())
             service.Add("assistant", "Voice input is off or no microphone is available. Enable voice commands in Settings, or type your request.", "voice", false);
         RefreshState();
     }
@@ -291,7 +366,21 @@ public sealed class IntelligencePanel : WC.UserControl
     private readonly Dictionary<string, WC.Slider> settingSliders = new();
     private WC.ComboBox? voiceCombo;
     private WC.ComboBox? personalityCombo;
-    private WC.ComboBox? backendCombo;
+    private WC.ComboBox? backendCombo, modelCombo, microphoneCombo;
+    private void QueueSync()
+    {
+        settingsDelay?.Cancel();
+        settingsDelay?.Dispose();
+        settingsDelay = new CancellationTokenSource();
+        _ = SyncSettingsAsync(settingsDelay.Token);
+    }
+    private static WC.ComboBox DeviceList(string label)
+    {
+        var combo = new WC.ComboBox { MinHeight = 38, MaxWidth=500, Margin = new W.Thickness(0,4,0,8),
+            HorizontalAlignment=W.HorizontalAlignment.Left, MinWidth=280, Background=Brush("#EAF6FF"), Foreground=Brush("#080D19") };
+        AutomationProperties.SetName(combo, label);
+        return combo;
+    }
     private WC.TextBlock? settingsModelText;
     private WC.TextBlock? voiceDescription;
     private WC.TextBlock? voiceStatusText;
@@ -302,32 +391,67 @@ public sealed class IntelligencePanel : WC.UserControl
         var head = new WC.DockPanel { Margin = new W.Thickness(0, 0, 0, 12) };
         var close = Btn("Close", () => settingsPanel.Visibility = W.Visibility.Collapsed);
         WC.DockPanel.SetDock(close, WC.Dock.Right); head.Children.Add(close);
-        head.Children.Add(Text("Axiom settings", 24, "#F3FAFF", true));
-        panel.Children.Add(head);
-        panel.Children.Add(Text("Core", 12, "#80E9FF", true));
-        AddCheck(panel, "enabled", "Enable Axiom", () => IntelligenceSettings.Enabled, v => IntelligenceSettings.Enabled = v);
-        AddCheck(panel, "memory", "Persistent memory", () => IntelligenceSettings.MemoryEnabled, v => IntelligenceSettings.MemoryEnabled = v);
-        AddCheck(panel, "download", "Download model when missing", () => IntelligenceSettings.AllowModelDownload, v => IntelligenceSettings.AllowModelDownload = v);
-        AddCheck(panel, "voice", "Voice commands (push-to-talk)", () => IntelligenceSettings.VoiceCommands, v => IntelligenceSettings.VoiceCommands = v);
-        AddCheck(panel, "spoken", "Spoken responses", () => IntelligenceSettings.SpokenResponses, v => IntelligenceSettings.SpokenResponses = v);
-        AddCheck(panel, "neural", "Use neural voice (Kokoro)", () => IntelligenceSettings.UseNeuralVoice, v => IntelligenceSettings.UseNeuralVoice = v);
-        AddCheck(panel, "continuous", "Continuous conversation", () => IntelligenceSettings.ContinuousConversation, v => IntelligenceSettings.ContinuousConversation = v);
-        AddCheck(panel, "adaptive", "Adaptive performance", () => IntelligenceSettings.AdaptivePerformance, v => IntelligenceSettings.AdaptivePerformance = v);
-        AddCheck(panel, "library", "Intelligent library management", () => IntelligenceSettings.LibraryManagement, v => IntelligenceSettings.LibraryManagement = v);
-        AddCheck(panel, "diagnostics", "Automatic diagnostics", () => IntelligenceSettings.AutomaticDiagnostics, v => IntelligenceSettings.AutomaticDiagnostics = v);
-        AddCheck(panel, "suspend", "Suspend AI while gaming", () => IntelligenceSettings.SuspendDuringGame, v => IntelligenceSettings.SuspendDuringGame = v);
-        AddCheck(panel, "motion", "Reduced motion", () => IntelligenceSettings.ReducedMotion, v => IntelligenceSettings.ReducedMotion = v);
-        panel.Children.Add(Text("Voice and animation", 12, "#80E9FF", true));
-        AddSlider(panel, "intensity", "Animation intensity", 20, 150, 5, () => IntelligenceSettings.AnimationIntensityPercent, v => IntelligenceSettings.AnimationIntensityPercent = v, v => v + "%");
-        AddSlider(panel, "volume", "Speech volume", 0, 100, 5, () => IntelligenceSettings.SpeechVolume, v => IntelligenceSettings.SpeechVolume = v, v => v + "%");
-        AddSlider(panel, "rate", "Speech speed", -5, 5, 1, () => IntelligenceSettings.SpeechRate, v => IntelligenceSettings.SpeechRate = v, v => (v >= 0 ? "+" : "") + v);
+        head.Children.Add(Text("Axiom · Companion Hub", 24, "#F3FAFF", true));
+        var layout = new WC.DockPanel();
+        WC.DockPanel.SetDock(head, WC.Dock.Top);
+        layout.Children.Add(head);
+        var general = new WC.StackPanel();
+        var voicePage = new WC.StackPanel();
+        var memoryPage = new WC.StackPanel();
+        var runtimePage = new WC.StackPanel();
+        var runtimeButtons = new WC.WrapPanel();
+        var advanced = new WC.StackPanel();
+        general.Children.Add(Text("Core", 12, "#80E9FF", true));
+        AddCheck(general, "enabled", "Enable Axiom", () => IntelligenceSettings.Enabled, v => IntelligenceSettings.Enabled = v);
+        AddCheck(general, "games", "Share selected game with Axiom chat", () => IntelligenceSettings.GamingContext, v => IntelligenceSettings.GamingContext = v);
+        AddCheck(general, "welcome", "Welcome me in Axiom chat (text only, once per day, 9am–8pm)", () => IntelligenceSettings.Welcome, v => IntelligenceSettings.Welcome = v);
+        AddCheck(general, "quiet", "Do not disturb · suppress greetings", () => IntelligenceSettings.Quiet, v => IntelligenceSettings.Quiet = v);
+        AddSlider(memoryPage, "historydays", "Chat history retention", 0, 365, 1, () => IntelligenceSettings.HistoryDays, v => IntelligenceSettings.HistoryDays = v,
+            v => v == 0 ? "Last 200 messages" : $"{v} days, up to 200 messages");
+        AddCheck(memoryPage, "memory", "Persistent memory", () => IntelligenceSettings.MemoryEnabled, v => IntelligenceSettings.MemoryEnabled = v);
+        AddCheck(memoryPage, "learn", "Learn names and preferences", () => IntelligenceSettings.LearnPreferences, v => IntelligenceSettings.LearnPreferences = v);
+        AddCheck(advanced, "download", "Download model when missing", () => IntelligenceSettings.AllowModelDownload, v => IntelligenceSettings.AllowModelDownload = v);
+        AddCheck(voicePage, "voice", "Voice commands", () => IntelligenceSettings.VoiceCommands, v => IntelligenceSettings.VoiceCommands = v);
+        AddCheck(voicePage, "spoken", "Spoken responses", () => IntelligenceSettings.SpokenResponses, v => IntelligenceSettings.SpokenResponses = v);
+        AddCheck(voicePage, "neural", "Use neural voice (Kokoro)", () => IntelligenceSettings.UseNeuralVoice, v => IntelligenceSettings.UseNeuralVoice = v);
+        AddCheck(voicePage, "continuous", "Hands-free conversation (off = push-to-talk)", () => IntelligenceSettings.HandsFree, v => { IntelligenceSettings.HandsFree = v; service.RestartConversation(); });
+        AddCheck(voicePage, "followups", "Listen for follow-ups after local chat until idle", () => IntelligenceSettings.ChatFollowups, v => { IntelligenceSettings.ChatFollowups = v; service.RestartConversation(); });
+        AddCheck(voicePage, "wake", "Wake word “Axiom” (standby until named)", () => IntelligenceSettings.WakeWord, v => { IntelligenceSettings.WakeWord = v; if (service.IsConversationActive) service.RestartConversation(); });
+        AddCheck(voicePage, "interrupt", "Interrupt Axiom by speaking", () => IntelligenceSettings.InterruptWhileSpeaking, v => IntelligenceSettings.InterruptWhileSpeaking = v);
+        AddCheck(voicePage, "mic", "Microphone enabled", () => IntelligenceSettings.MicrophoneEnabled, v => { IntelligenceSettings.MicrophoneEnabled = v; service.SetMicrophoneEnabled(v); });
+        AddCheck(advanced, "background", "Keep Axiom available in background (no WinXotic window needed)", () => IntelligenceSettings.BackgroundHost, v => { IntelligenceSettings.BackgroundHost = v; if (v && service.BackgroundHostSuppressed) service.ResumeBackgroundHost(); service.ApplyBackgroundSetting(); });
+        AddCheck(advanced, "noise", "Noise suppression (speech band filter)", () => IntelligenceSettings.NoiseSuppression, v => IntelligenceSettings.NoiseSuppression = v);
+        AddCheck(advanced, "fastvoice", "Prepare local voice and chat at next standby when memory permits", () => IntelligenceSettings.FastVoice, v => IntelligenceSettings.FastVoice = v);
+        AddCheck(advanced, "adaptive", "Adaptive performance", () => IntelligenceSettings.AdaptivePerformance, v => IntelligenceSettings.AdaptivePerformance = v);
+        AddCheck(general, "library", "Intelligent library management", () => IntelligenceSettings.LibraryManagement, v => IntelligenceSettings.LibraryManagement = v);
+        AddCheck(advanced, "diagnostics", "Automatic diagnostics", () => IntelligenceSettings.AutomaticDiagnostics, v => IntelligenceSettings.AutomaticDiagnostics = v);
+        AddCheck(general, "suspend", "Suspend AI while gaming", () => IntelligenceSettings.SuspendDuringGame, v => IntelligenceSettings.SuspendDuringGame = v);
+        AddCheck(general, "motion", "Reduced motion", () => IntelligenceSettings.ReducedMotion, v => IntelligenceSettings.ReducedMotion = v);
+        voicePage.Children.Add(Text("Voice and animation", 12, "#80E9FF", true));
+        AddSlider(general, "intensity", "Animation intensity", 20, 150, 5, () => IntelligenceSettings.AnimationIntensityPercent, v => IntelligenceSettings.AnimationIntensityPercent = v, v => v + "%");
+        AddSlider(advanced, "silence", "End-of-speech pause", 400, 3000, 100, () => IntelligenceSettings.EndOfSpeechSilenceMs, v => IntelligenceSettings.EndOfSpeechSilenceMs = v, v => v + " ms");
+        AddSlider(advanced, "timeout", "Listening idle timeout", 5, 120, 5, () => IntelligenceSettings.ConversationTimeoutSeconds, v => IntelligenceSettings.ConversationTimeoutSeconds = v, v => v + " s");
+        AddSlider(advanced, "micgain", "Microphone sensitivity", 0, 100, 5, () => IntelligenceSettings.MicSensitivity, v => IntelligenceSettings.MicSensitivity = v, v => v + "%");
+        AddSlider(voicePage, "volume", "Speech volume", 0, 100, 5, () => IntelligenceSettings.SpeechVolume, v => IntelligenceSettings.SpeechVolume = v, v => v + "%");
+        AddSlider(voicePage, "rate", "Speech speed", -5, 5, 1, () => IntelligenceSettings.SpeechRate, v => IntelligenceSettings.SpeechRate = v, v => (v >= 0 ? "+" : "") + v);
         var personalityRow = new WC.StackPanel { Orientation = WC.Orientation.Horizontal, Margin = new W.Thickness(0, 6, 0, 6) };
         personalityRow.Children.Add(Text("Personality", 14, "#EAF6FF"));
         personalityCombo = new WC.ComboBox { Width = 260, Margin = new W.Thickness(12, 0, 0, 0), Background = Brush("#EAF6FF"), Foreground = Brush("#080D19"), DisplayMemberPath = "Name" };
         foreach (var preset in AxiomPersonalities.Presets) personalityCombo.Items.Add(preset);
-        personalityCombo.SelectionChanged += (_, _) => { if (!loadingSettings && personalityCombo.SelectedItem is PersonalityPreset preset) IntelligenceSettings.Personality = preset.Id; };
+        personalityCombo.SelectionChanged += (_, _) => { if (!loadingSettings && personalityCombo.SelectedItem is PersonalityPreset preset) { IntelligenceSettings.Personality = preset.Id; QueueSync(); } };
         personalityRow.Children.Add(personalityCombo);
         panel.Children.Add(personalityRow);
+        AddSlider(panel,"expression","Personality intensity",0,100,5,()=>IntelligenceSettings.Expression,v=>IntelligenceSettings.Expression=v,v=>v+"%");
+        AddSlider(panel,"humor","Humor",0,100,5,()=>IntelligenceSettings.Humor,v=>IntelligenceSettings.Humor=v,v=>v+"%");
+        AddSlider(panel,"sarcasm","Sarcasm",0,100,5,()=>IntelligenceSettings.Sarcasm,v=>IntelligenceSettings.Sarcasm=v,v=>v+"%");
+        panel.Children.Add(Btn("Reset personality", () =>
+        {
+            IntelligenceSettings.Personality = AxiomPersonalities.DefaultId;
+            IntelligenceSettings.Expression = 85;
+            IntelligenceSettings.Humor = 75;
+            IntelligenceSettings.Sarcasm = 35;
+            LoadSettings(); QueueSync();
+        }));
         var voiceRow = new WC.StackPanel { Orientation = WC.Orientation.Horizontal, Margin = new W.Thickness(0, 6, 0, 6) };
         voiceRow.Children.Add(Text("Voice", 14, "#EAF6FF"));
         voiceCombo = new WC.ComboBox { Width = 260, Margin = new W.Thickness(12, 0, 0, 0), Background = Brush("#EAF6FF"), Foreground = Brush("#080D19"), DisplayMemberPath = "Name" };
@@ -340,38 +464,194 @@ public sealed class IntelligencePanel : WC.UserControl
         };
         voiceRow.Children.Add(voiceCombo);
         voiceRow.Children.Add(Btn("Preview", () => _ = PreviewVoiceAsync()));
-        panel.Children.Add(voiceRow);
+        voicePage.Children.Add(voiceRow);
         voiceDescription = Text("", 12, "#A8BBD2"); voiceDescription.Margin = new W.Thickness(0, 0, 0, 4);
-        panel.Children.Add(voiceDescription);
+        voicePage.Children.Add(voiceDescription);
         voiceStatusText = Text("", 12, "#A8BBD2"); voiceStatusText.Margin = new W.Thickness(0, 0, 0, 8);
-        panel.Children.Add(voiceStatusText);
+        voicePage.Children.Add(voiceStatusText);
+        voicePage.Children.Add(Text("Microphone",14,"#80E9FF"));
+        microphoneCombo = DeviceList("Microphone");
+        microphoneCombo.SelectionChanged += (_,_) =>
+        {
+            if(loadingSettings || microphoneCombo.SelectedIndex < 0)return;
+            IntelligenceSettings.MicrophoneDevice = microphoneCombo.SelectedIndex - 1;
+            QueueSync();
+        };
+        voicePage.Children.Add(microphoneCombo);
+        advanced.Children.Add(Text("Local model · downloads require internet once",14,"#80E9FF"));
+        modelCombo=DeviceList("Local model");
+        foreach(var item in new[]{"Automatic · installed models","Gemma 4 E4B · 4.98 GB","Qwen3 4B · 2.50 GB"})modelCombo.Items.Add(item);
+        modelCombo.SelectionChanged += (_,_) =>
+        {
+            if(loadingSettings || modelCombo.SelectedIndex < 0)return;
+            IntelligenceSettings.ModelChoice = modelCombo.SelectedIndex switch {1=>"gemma",2=>"qwen",_=>"auto"};
+            service.UnloadModel();
+            QueueSync();
+            LoadSettings();
+        };
+        advanced.Children.Add(modelCombo);
         var backendRow = new WC.StackPanel { Orientation = WC.Orientation.Horizontal, Margin = new W.Thickness(0, 6, 0, 6) };
         backendRow.Children.Add(Text("Inference backend", 14, "#EAF6FF"));
         backendCombo = new WC.ComboBox { Width = 260, Margin = new W.Thickness(12, 0, 0, 0), Background = Brush("#EAF6FF"), Foreground = Brush("#080D19") };
         backendCombo.Items.Add("auto"); backendCombo.Items.Add("cpu"); backendCombo.Items.Add("vulkan");
-        backendCombo.SelectionChanged += (_, _) => { if (!loadingSettings && backendCombo.SelectedItem is string name) IntelligenceSettings.Backend = name; };
+        backendCombo.SelectionChanged += (_, _) => { if (!loadingSettings && backendCombo.SelectedItem is string name) { IntelligenceSettings.Backend = name; service.UnloadModel(); QueueSync(); } };
         backendRow.Children.Add(backendCombo);
-        panel.Children.Add(backendRow);
-        panel.Children.Add(Text("Local model", 12, "#80E9FF", true));
+        advanced.Children.Add(backendRow);
+        runtimePage.Children.Add(new WC.Expander {Header="Advanced · Model, performance and listening",Content=advanced,
+            Foreground=Brush("#80E9FF"), FontSize=16,Padding=new W.Thickness(8),Margin=new W.Thickness(0,10,0,10)});
+        runtimePage.Children.Add(Text("Local model", 12, "#80E9FF", true));
         settingsModelText = Text("", 13, "#A8BBD2"); settingsModelText.TextWrapping = W.TextWrapping.Wrap; settingsModelText.Margin = new W.Thickness(0, 4, 0, 8);
-        panel.Children.Add(settingsModelText);
+        runtimePage.Children.Add(settingsModelText);
+        static bool ConfirmClear(string target) => W.MessageBox.Show($"Clear {target} on this Ally?", "Axiom",
+            W.MessageBoxButton.YesNo, W.MessageBoxImage.Warning, W.MessageBoxResult.No)==W.MessageBoxResult.Yes;
         var modelButtons = new WC.WrapPanel();
-        modelButtons.Children.Add(Btn("Load model", () => _ = LoadModelAsync(), true));
-        modelButtons.Children.Add(Btn("Unload model", () => { service.UnloadModel(); RefreshState(); }));
-        modelButtons.Children.Add(Btn("Clear history", () => { service.ClearHistory(); historyPanel.Children.Clear(); RefreshState(); }));
-        modelButtons.Children.Add(Btn("Clear learned profiles", () => { service.ClearProfiles(); RefreshState(); }));
-        modelButtons.Children.Add(Btn("Export memory", () => { try { string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinXotic", "Intelligence", "axiom-memory-export.axiom"); service.Memory.ExportEncrypted(path); service.Add("assistant", "Encrypted memory export saved to " + path, "memory", true); } catch (Exception ex) { service.Add("assistant", "Memory export failed: " + ex.Message, "memory", false); } RefreshState(); }));
-        modelButtons.Children.Add(Btn("Import memory", () => { try { string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinXotic", "Intelligence", "axiom-memory-export.axiom"); int n = service.Memory.ImportEncrypted(path); service.Add("assistant", $"Imported {n} memory entries.", "memory", true); } catch (Exception ex) { service.Add("assistant", "Memory import failed: " + ex.Message, "memory", false); } RefreshState(); }));
-        modelButtons.Children.Add(Btn("Clear memory", () => { service.Memory.Clear(); RefreshState(); }));
-        modelButtons.Children.Add(Btn("Verify model", () => { bool ok = ModelProvisioner.Verify(service.Llm.ModelPath, out string actual); service.Add("assistant", ok ? "Model checksum verified." : "Model checksum mismatch or file missing: " + actual, "model", ok); RefreshState(); }));
+        runtimeButtons.Children.Add(Btn("Load model", () => _ = LoadModelAsync(), true));
+        runtimeButtons.Children.Add(Btn("Unload model", () => { service.UnloadModel(); RefreshState(); }));
+        modelButtons.Children.Add(Btn("Clear history", () => { if(ConfirmClear("conversation history")) { service.ClearHistory(); historyPanel.Children.Clear(); RefreshState(); } }));
+        modelButtons.Children.Add(Btn("Clear learned profiles", () => { if(ConfirmClear("learned profiles")) { service.ClearProfiles(); RefreshState(); } }));
+        var passphrase = new WC.PasswordBox { MaxLength = 256, MinHeight = 34, Padding = new W.Thickness(8),
+            Background = Brush("#152A40"), Foreground = Brush("#EAF6FF"), Margin = new W.Thickness(0,4,0,6) };
+        AutomationProperties.SetName(passphrase, "Memory transfer passphrase");
+        var transferStatus = Text("Use a unique passphrase of 12 or more characters. Transfer active memories only. Keep the passphrase separately.", 12, "#A8BBD2");
+        transferStatus.TextWrapping = W.TextWrapping.Wrap;
+        memoryPage.Children.Add(Text("Portable memory", 12, "#80E9FF", true));
+        memoryPage.Children.Add(transferStatus);
+        memoryPage.Children.Add(passphrase);
+        var memoryList = new WC.ComboBox { MinHeight = 34, MaxDropDownHeight = 200, DisplayMemberPath = "Text" };
+        var correction = new WC.TextBox { MaxLength = 500, MinHeight = 36, TextWrapping = W.TextWrapping.Wrap };
+        AutomationProperties.SetName(memoryList, "Saved memories");
+        AutomationProperties.SetName(correction, "Correct selected memory");
+        var provenance = Text("", 12, "#A8BBD2");
+        void ReloadMemories()
+        {
+            memoryList.ItemsSource = service.Memory.All().OrderByDescending(e => e.Updated).ToList();
+            memoryList.SelectedIndex = memoryList.Items.Count > 0 ? 0 : -1;
+        }
+        memoryList.SelectionChanged += (_, _) =>
+        {
+            var entry = memoryList.SelectedItem as MemoryEntry;
+            correction.Text = entry?.Text ?? "";
+            provenance.Text = entry == null ? "No saved entries." :
+                $"{entry.Category} • {entry.Source} • {entry.Updated.LocalDateTime:d} • {(entry.Enabled ? "Enabled" : "Disabled")}";
+        };
+        var editor = new WC.StackPanel { Visibility = W.Visibility.Collapsed };
+        editor.Children.Add(memoryList); editor.Children.Add(provenance); editor.Children.Add(correction);
+        var edits = new WC.WrapPanel();
+        void ChangeEntry(Func<MemoryEntry, bool> change)
+        {
+            if (memoryList.SelectedItem is not MemoryEntry item) return;
+            try
+            {
+                bool changed = change(item);
+                transferStatus.Text = changed ? "Memory updated." : "Entry unchanged. Check the text and reload.";
+                ReloadMemories();
+            }
+            catch (Exception ex) { transferStatus.Text = "Update failed. " + ex.GetType().Name; }
+        }
+        edits.Children.Add(Btn("Correct", () => ChangeEntry(e => service.Memory.Correct(e.Id, correction.Text))));
+        edits.Children.Add(Btn("Enable / disable", () => ChangeEntry(e => service.Memory.SetEnabled(e.Id, !e.Enabled))));
+        edits.Children.Add(Btn("Delete entry", () => ChangeEntry(e =>
+            W.MessageBox.Show("Delete this memory?", "Axiom", W.MessageBoxButton.YesNo,
+                W.MessageBoxImage.Warning, W.MessageBoxResult.No) == W.MessageBoxResult.Yes && service.Memory.Delete(e.Id))));
+        editor.Children.Add(edits);
+        memoryPage.Children.Add(editor);
+        modelButtons.Children.Add(Btn("Review memories", () =>
+        {
+            editor.Visibility = editor.IsVisible ? W.Visibility.Collapsed : W.Visibility.Visible;
+            if (editor.IsVisible) { ReloadMemories(); memoryList.Focus(); }
+            else { correction.Clear(); memoryList.ItemsSource = null; }
+        }));
+        string legacyPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinXotic", "Intelligence", "axiom-memory-export.axiom");
+        if (File.Exists(legacyPath)) modelButtons.Children.Add(Btn("Restore old local export", () =>
+        {
+            try
+            {
+                if (W.MessageBox.Show("Merge the old account backup including aliases?", "Axiom",
+                    W.MessageBoxButton.YesNo, W.MessageBoxImage.Question, W.MessageBoxResult.No) != W.MessageBoxResult.Yes) return;
+                transferStatus.Text = $"Restored {service.Memory.ImportEncrypted(legacyPath)} local entries.";
+                if (editor.IsVisible) ReloadMemories();
+            }
+            catch (Exception ex) { transferStatus.Text = "Local restore failed. " + ex.GetType().Name; }
+        }));
+        bool moving = false;
+        async Task Transfer(bool export)
+        {
+            if (moving) return;
+            moving = true;
+            try
+            {
+                string phrase = passphrase.Password;
+                passphrase.Clear();
+                if (phrase.Length < 12 || string.IsNullOrWhiteSpace(phrase))
+                {
+                    transferStatus.Text = "Enter a passphrase of at least 12 characters.";
+                    return;
+                }
+                Microsoft.Win32.FileDialog dialog = export
+                    ? new Microsoft.Win32.SaveFileDialog { FileName = "Axiom memories", OverwritePrompt = true }
+                    : new Microsoft.Win32.OpenFileDialog { CheckFileExists = true };
+                dialog.Filter = "Axiom portable memory (*.axmem)|*.axmem";
+                dialog.DefaultExt = ".axmem";
+                if (dialog.ShowDialog(W.Window.GetWindow(this)) != true) return;
+                var path = dialog.FileName;
+                if (!path.EndsWith(".axmem", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException();
+                transferStatus.Text = export ? "Encrypting…" : "Verifying archive…";
+                if (export)
+                {
+                    await Task.Run(() => service.Memory.ExportPortable(path, phrase));
+                    transferStatus.Text = "Encrypted export saved. Keep the passphrase separate.";
+                }
+                else
+                {
+                    int added = await Task.Run(() => service.Memory.ImportPortable(path, phrase));
+                    if (editor.IsVisible) ReloadMemories();
+                    transferStatus.Text = $"Added {added} memories. Existing entries were kept.";
+                }
+                RefreshState();
+            }
+            catch (System.Security.Cryptography.CryptographicException) { transferStatus.Text = "Wrong passphrase or damaged archive."; }
+            catch (Exception ex) { transferStatus.Text = "Memory transfer failed. " + ex.GetType().Name; }
+            finally { moving = false; }
+        }
+        modelButtons.Children.Add(Btn("Export memory", () => _ = Transfer(true)));
+        modelButtons.Children.Add(Btn("Import memory", () => _ = Transfer(false)));
+        modelButtons.Children.Add(Btn("Clear memory", () =>
+        {
+            if (W.MessageBox.Show("Delete all saved Axiom memories on this device?", "Clear saved memories",
+                W.MessageBoxButton.YesNo, W.MessageBoxImage.Warning, W.MessageBoxResult.No) != W.MessageBoxResult.Yes) return;
+            try { service.Memory.Clear(); ReloadMemories(); RefreshState(); }
+            catch (Exception ex) { transferStatus.Text = "Could not clear memory. " + ex.GetType().Name; }
+        }));
+        runtimeButtons.Children.Add(Btn("Verify model", () => _ = VerifyModelAsync()));
         foreach (WC.Button b in modelButtons.Children) b.Margin = new W.Thickness(0, 0, 6, 6);
-        panel.Children.Add(modelButtons);
-        panel.Children.Add(Text("All core intelligence runs locally. Conversation history and learned profiles stay in %LOCALAPPDATA%\\WinXotic\\Intelligence. Disabling Intelligence does not disable normal WinXotic controls.", 12, "#A8BBD2"));
-        var scroll = new WC.ScrollViewer { VerticalScrollBarVisibility = WC.ScrollBarVisibility.Hidden, Content = panel, Focusable = false };
+        memoryPage.Children.Add(modelButtons);
+        runtimePage.Children.Add(Text("All core intelligence runs locally. Conversation history and learned profiles stay in %LOCALAPPDATA%\\WinXotic\\Intelligence. Disabling Intelligence does not disable normal WinXotic controls.", 12, "#A8BBD2"));
+        foreach (WC.Button button in runtimeButtons.Children) button.Margin = new W.Thickness(0, 0, 6, 6);
+        runtimePage.Children.Add(runtimeButtons);
+        var tabs = new WC.WrapPanel { Margin = new W.Thickness(0, 0, 0, 12) };
+        WC.DockPanel.SetDock(tabs, WC.Dock.Top);
+        layout.Children.Add(tabs);
+        var scroll = new WC.ScrollViewer { VerticalScrollBarVisibility = WC.ScrollBarVisibility.Auto, Content = panel, Focusable = false };
+        layout.Children.Add(scroll);
+        foreach (var (name, page) in new[] { ("Personality", panel), ("General", general), ("Voice", voicePage), ("Memory", memoryPage), ("Runtime", runtimePage) })
+        {
+            var tab = Btn(name, () =>
+            {
+                scroll.Content = page;
+                scroll.ScrollToTop();
+                foreach (WC.Button item in tabs.Children)
+                    item.Background = Brush(item.Tag == page ? "#18536A" : "#122036");
+            });
+            tab.Tag = page;
+            tab.MinHeight = 38;
+            tab.Margin = new W.Thickness(0, 0, 5, 4);
+            tab.Background = Brush(page == panel ? "#18536A" : "#122036");
+            tabs.Children.Add(tab);
+        }
         return new WC.Border
         {
-            Background = Brush("#F7080D19"), BorderBrush = Brush("#26364D"), BorderThickness = new W.Thickness(1),
-            CornerRadius = new W.CornerRadius(14), Padding = new W.Thickness(22), Visibility = W.Visibility.Collapsed, Child = scroll
+            Background = Brush("#FF080D19"), BorderBrush = Brush("#26364D"), BorderThickness = new W.Thickness(1),
+            CornerRadius = new W.CornerRadius(14), Padding = new W.Thickness(22), Visibility = W.Visibility.Collapsed, Child = layout
         };
     }
 
@@ -387,7 +667,7 @@ public sealed class IntelligencePanel : WC.UserControl
     private void AddSlider(WC.StackPanel panel, string key, string label, double min, double max, double step, Func<int> get, Action<int> set, Func<int, string> format)
     {
         var row = new WC.StackPanel { Margin = new W.Thickness(0, 4, 0, 4) };
-        var value = Text("", 13, "#80E9FF");
+        var value = Text(format(get()), 13, "#80E9FF");
         var head = new WC.DockPanel();
         WC.DockPanel.SetDock(value, WC.Dock.Right); head.Children.Add(value);
         head.Children.Add(Text(label, 14, "#EAF6FF"));
@@ -397,16 +677,51 @@ public sealed class IntelligencePanel : WC.UserControl
         {
             int v = (int)Math.Round(slider.Value);
             value.Text = format(v);
-            if (!loadingSettings) { set(v); ApplySettingsChange(); }
+            if (!loadingSettings)
+            {
+                set(v);
+                if (key is "expression" or "humor" or "sarcasm" or "timeout" or "silence" or "micgain" or "historydays" or "rate" or "volume")
+                {
+                    settingsDelay?.Cancel();
+                    settingsDelay?.Dispose();
+                    settingsDelay = new CancellationTokenSource();
+                    _ = SyncSettingsAsync(settingsDelay.Token);
+                }
+                else ApplySettingsChange();
+            }
         };
         settingSliders[key] = slider;
         row.Children.Add(slider);
         panel.Children.Add(row);
     }
 
+    private CancellationTokenSource? settingsDelay;
+    private async Task SyncSettingsAsync(CancellationToken token)
+    {
+        try
+        {
+            await Task.Delay(450,token);
+            AppConfig.Flush();
+            if (AxiomBridge.RemoteActive)
+                await Task.Run(() => AxiomBridge.Send("apply_settings"),token);
+            else if (service.IsConversationActive) service.RestartConversation();
+        }
+        catch(OperationCanceledException) { }
+        catch(Exception ex) { Logger.Capture("Axiom settings sync",ex); }
+    }
+
     private void ApplySettingsChange()
     {
         IntelligenceSettings.ApplyToState();
+        if (!loadingSettings)
+        {
+            if (!IntelligenceSettings.Enabled || !IntelligenceSettings.VoiceCommands)
+                service.StopConversation(IntelligenceSettings.Enabled ? "Voice commands are off" : "Axiom disabled");
+            else if (!IntelligenceSettings.MicrophoneEnabled)
+                service.StopConversation("Microphone muted");
+            else if (service.BackgroundHostActive || service.IsConversationActive)
+                service.StartConversation();
+        }
         service.NotifyChanged();
         RefreshState();
     }
@@ -416,13 +731,34 @@ public sealed class IntelligencePanel : WC.UserControl
         loadingSettings = true;
         try
         {
-            SetCheck("enabled", IntelligenceSettings.Enabled); SetCheck("memory", IntelligenceSettings.MemoryEnabled); SetCheck("download", IntelligenceSettings.AllowModelDownload); SetCheck("voice", IntelligenceSettings.VoiceCommands);
-            SetCheck("spoken", IntelligenceSettings.SpokenResponses); SetCheck("neural", IntelligenceSettings.UseNeuralVoice); SetCheck("continuous", IntelligenceSettings.ContinuousConversation);
+            SetCheck("games",IntelligenceSettings.GamingContext);
+            SetSlider("expression",IntelligenceSettings.Expression);
+            SetSlider("humor",IntelligenceSettings.Humor);
+            SetSlider("sarcasm",IntelligenceSettings.Sarcasm);
+            if(modelCombo != null) modelCombo.SelectedIndex=IntelligenceSettings.ModelChoice switch {"gemma"=>1,"qwen"=>2,_=>0};
+            if(microphoneCombo != null)
+            {
+                microphoneCombo.Items.Clear();
+                microphoneCombo.Items.Add("Windows default");
+                try
+                {
+                    for(int index=0;index<NAudio.Wave.WaveInEvent.DeviceCount;index++)
+                        microphoneCombo.Items.Add(NAudio.Wave.WaveInEvent.GetCapabilities(index).ProductName);
+                }
+                catch(Exception ex){Logger.Capture("Axiom audio devices",ex);}
+                var input = IntelligenceSettings.MicrophoneDevice;
+                microphoneCombo.SelectedIndex=input>=0 && input<microphoneCombo.Items.Count-1 ? input+1 : 0;
+            }
+            SetCheck("welcome", IntelligenceSettings.Welcome); SetCheck("quiet", IntelligenceSettings.Quiet);
+            SetSlider("historydays", IntelligenceSettings.HistoryDays);
+            SetCheck("enabled", IntelligenceSettings.Enabled); SetCheck("learn", IntelligenceSettings.LearnPreferences); SetCheck("memory", IntelligenceSettings.MemoryEnabled); SetCheck("download", IntelligenceSettings.AllowModelDownload); SetCheck("voice", IntelligenceSettings.VoiceCommands);
+            SetCheck("spoken", IntelligenceSettings.SpokenResponses); SetCheck("neural", IntelligenceSettings.UseNeuralVoice);             SetCheck("continuous", IntelligenceSettings.HandsFree); SetCheck("followups", IntelligenceSettings.ChatFollowups); SetCheck("wake", IntelligenceSettings.WakeWord);
+            SetCheck("interrupt", IntelligenceSettings.InterruptWhileSpeaking); SetCheck("mic", IntelligenceSettings.MicrophoneEnabled); SetCheck("background", IntelligenceSettings.BackgroundHost); SetCheck("noise", IntelligenceSettings.NoiseSuppression);
             SetCheck("adaptive", IntelligenceSettings.AdaptivePerformance); SetCheck("library", IntelligenceSettings.LibraryManagement);
             SetCheck("diagnostics", IntelligenceSettings.AutomaticDiagnostics); SetCheck("suspend", IntelligenceSettings.SuspendDuringGame);
             SetCheck("motion", IntelligenceSettings.ReducedMotion);
             SetSlider("intensity", IntelligenceSettings.AnimationIntensityPercent); SetSlider("volume", IntelligenceSettings.SpeechVolume);
-            SetSlider("rate", IntelligenceSettings.SpeechRate);
+            SetSlider("rate", IntelligenceSettings.SpeechRate); SetSlider("silence", IntelligenceSettings.EndOfSpeechSilenceMs); SetSlider("micgain", IntelligenceSettings.MicSensitivity); SetSlider("timeout", IntelligenceSettings.ConversationTimeoutSeconds);
             if (voiceCombo != null)
             {
                 var current = NeuralVoiceCatalog.Get(IntelligenceSettings.VoiceName);
@@ -440,7 +776,7 @@ public sealed class IntelligencePanel : WC.UserControl
                 backendCombo.SelectedItem = backendCombo.Items.Contains(backend) ? backend : "auto";
             }
             if (settingsModelText != null)
-                settingsModelText.Text = $"Status: {service.Llm.Status}. Backend: {service.Llm.Backend}. Model: {Path.GetFileName(service.Llm.ModelPath)}. Load time: {service.Llm.LoadMs} ms. Loaded only on demand; unloads after {IntelligenceSettings.AutoUnloadSeconds} s idle. Speech: {SpeechService.EngineStatus}.";
+                settingsModelText.Text = $"{(File.Exists(service.Llm.ModelPath) ? "Local weights present" : "Model download needed")} · {service.Llm.Status}. Backend: {service.Llm.Backend}. Model: {Path.GetFileName(service.Llm.ModelPath)}. Load time: {service.Llm.LoadMs} ms. Loaded only on demand; unloads after {IntelligenceSettings.AutoUnloadSeconds} s idle. Speech: {SpeechService.EngineStatus}.";
         }
         finally { loadingSettings = false; }
     }
@@ -453,6 +789,22 @@ public sealed class IntelligencePanel : WC.UserControl
         if (settingsModelText != null) settingsModelText.Text = "Loading local model...";
         bool ok = await service.LoadModelAsync();
         if (settingsModelText != null) settingsModelText.Text = ok ? $"Model ready. Load time: {service.Llm.LoadMs} ms." : "Model unavailable: " + (service.Llm.LastError ?? service.Llm.Status);
+        RefreshState();
+    }
+
+    private async Task VerifyModelAsync()
+    {
+        if (settingsModelText != null) settingsModelText.Text = "Verifying model...";
+        try
+        {
+            var result = await Task.Run(() =>
+            {
+                bool good = ModelProvisioner.Verify(service.Llm.ModelPath, out string hash);
+                return (good, hash);
+            });
+            service.Add("assistant", result.good ? "Model checksum verified." : "Model checksum mismatch or file missing: " + result.hash, "model", result.good);
+        }
+        catch (Exception ex) { service.Add("assistant", "Model verification failed: " + ex.Message, "model", false); }
         RefreshState();
     }
 

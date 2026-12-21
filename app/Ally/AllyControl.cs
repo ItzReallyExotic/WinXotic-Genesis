@@ -448,7 +448,13 @@ namespace GHelper.Ally
             if (AppConfig.IsAlly()) settings.VisualiseAlly(true);
             else return;
 
-            SetMode((ControllerMode)AppConfig.Get("controller_mode", (int)ControllerMode.Auto), true);
+            var startupMode = (ControllerMode)AppConfig.Get("controller_mode", (int)ControllerMode.Auto);
+            if (GHelper.Program.StartupMouseControlRequested && AppConfig.Get("startup_mouse_control", 0) == 1)
+            {
+                startupMode = ControllerMode.Mouse;
+                Logger.WriteLine("Startup mouse control: controller mode set to Mouse");
+            }
+            SetMode(startupMode, true);
 
             settings.VisualiseBacklight(InputDispatcher.GetBacklight());
 

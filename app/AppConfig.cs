@@ -231,6 +231,23 @@ public static class AppConfig
         { GHelper.WinXoticHealth.Failure("Settings", ex); }
     }
 
+    // Re-reads the shared config file. Used by the independent Axiom agent after the WinXotic
+    // interface changes a setting in its own process.
+    public static void Reload()
+    {
+        try
+        {
+            if (!File.Exists(configFile)) return;
+            var loaded = JsonSerializer.Deserialize<Dictionary<string, object>>(File.ReadAllText(configFile), LenientOptions);
+            if (loaded == null) return;
+            lock (configLock) config = loaded;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            GHelper.WinXoticHealth.Failure("Settings reload", ex);
+        }
+    }
+
     public static bool Exists(string name)
     {
         lock (configLock) return config.ContainsKey(name);

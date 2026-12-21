@@ -9,4 +9,5 @@
   <ItemGroup>
     <Compile Include="../../app/Settings.HudSidebar.cs;../../app/Settings.StreamingLayout.cs;../../app/Settings.LayoutPersistence.cs;../../app/UI/HudSidebarButton.cs"/>
   </ItemGroup>
+  <ItemGroup><Compile Include="../../app/UI/ControllerNavigation.cs;../../app/UI/Slider.cs;../../app/UI/BrowsePathField.cs"/></ItemGroup>
 </Project>

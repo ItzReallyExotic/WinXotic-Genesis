@@ -9,4 +9,5 @@
   <ItemGroup>
     <Compile Include="../FullscreenRoute/Adapters.cs;../../app/UI/ConsoleHome.cs;../../app/UI/ConsoleFeaturePage.cs;../../app/UI/ScreenNavigation.cs;../../app/UI/HiddenScrollbars.cs;../../app/UI/ControllerNavigation.cs;../../app/UI/HudSidebarButton.cs;../../app/UI/Slider.cs"/>
   </ItemGroup>
+  <ItemGroup><Compile Include="../TrailerRoute/ConsoleAxiomAdapters.cs"/></ItemGroup>
 </Project>
