@@ -1,259 +1,290 @@
-using GHelper.UI;
+using GHelper.AutoUpdate;
 using GHelper.Helpers;
-using System.Diagnostics;
+using GHelper.UI;
+using Entry = GHelper.UpdatesController.DriverUpdate;
 
-namespace GHelper
+namespace GHelper;
+
+public partial class Updates : RForm
 {
+    private readonly UpdatesController controller = new();
+    private readonly CancellationTokenSource lifetime = new();
+    private readonly List<Entry> entries = [];
+    private static readonly HashSet<string> running = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, AsusPackage> downloads = new(StringComparer.OrdinalIgnoreCase);
+    private string model = "", bios = "", active = "";
+    private int category, page;
+    private bool scanning;
+    private bool ClosedPage => IsDisposed || Disposing || lifetime.IsCancellationRequested;
+    private int Capacity => Math.Clamp(rows.ClientSize.Height / Math.Max(1, 54 * DeviceDpi / 96), 1, 8);
 
-    public partial class Updates : RForm
+    public Updates()
     {
-        const string SYMBOL_UPDATED = "•";
-        const string SYMBOL_NEW = "⬤";
-
-        static string bios;
-        static string model;
-
-        static int updatesCount = 0;
-        private static long lastUpdate;
-
-        private readonly Font _boldUnderlineFont;
-        private readonly Font _font;
-        private CancellationTokenSource _cts = new();
-
-        private readonly UpdatesController controller = new();
-
-        private void LoadUpdates(bool force = false)
+        InitializeComponent();
+        InitTheme(true);
+        Shown += async (_, _) => await Scan();
+        refresh.Click += async (_, _) => await Scan();
+        serial.Click += async (_, _) =>
         {
+            string id = await Task.Run(controller.GetSerialNumber);
+            if (!ClosedPage) detail.Text = $"{model}   ·   BIOS {bios}   ·   Serial {id}";
+        };
+        for (int i = 0; i < tabs.Length; i++)
+        {
+            int index = i;
+            tabs[i].Click += (_, _) => { category = index; page = 0; Render(); };
+        }
+        previous.Click += (_, _) => { page--; Render(); };
+        next.Click += (_, _) => { page++; Render(); };
+        rows.ClientSizeChanged += (_, _) => { if (Visible && !ClosedPage && !scanning) Render(); };
+        Disposed += (_, _) =>
+        {
+            lifetime.Cancel();
+            foreach (var package in downloads.Values) package.Dispose();
+            lifetime.Dispose();
+        };
+    }
 
-            if (!force && (Math.Abs(DateTimeOffset.Now.ToUnixTimeMilliseconds() - lastUpdate) < 5000)) return;
-            lastUpdate = DateTimeOffset.Now.ToUnixTimeMilliseconds();
+    private async Task<List<Entry>?> Feed(bool firmware, CancellationToken token)
+    {
+        string name = firmware ? "GetPDBIOS" : "GetPDDrivers";
+        string id = Uri.EscapeDataString(model);
+        string url = $"https://rog.asus.com/support/webapi/product/{name}?website=global&model={id}&cpu={id}" +
+            (firmware ? "" : "&osid=52") + (AppConfig.IsROG() ? "&systemCode=rog" : "");
+        try
+        {
+            var items = await controller.FetchUpdates(url, token).ConfigureAwait(false);
+            controller.ResolveStatus(items, firmware ? 1 : 0, bios, token, model);
+            return items.Where(i => i.status != UpdatesController.STATUS_HIDDEN).ToList();
+        }
+        catch (Exception ex)
+        {
+            if (!token.IsCancellationRequested) Logger.WriteLine($"ASUS {name} check failed: {ex.GetType().Name}");
+            return null;
+        }
+    }
 
-            (bios, model) = AppConfig.GetBiosAndModel();
+    private async Task Scan(string note = "")
+    {
+        if (ClosedPage || scanning || active.Length > 0) return;
+        scanning = true;
+        refresh.Enabled = false;
+        summary.ForeColor = Blue;
+        summary.Text = "Checking installed drivers and firmware…";
+        detail.Text = note;
+        entries.Clear();
+        Render();
+        var token = lifetime.Token;
+        try
+        {
+            (bios, model) = await Task.Run(AppConfig.GetBiosAndModel, token);
+            if (ClosedPage) return;
             if (AppConfig.ContainsModel("NUC")) model = AppConfig.GetModelShort();
-
-            buttonRefresh.TabStop = false;
-
-            updatesCount = 0;
-            labelUpdates.ForeColor = colorEco;
-            labelUpdates.Text = Properties.Strings.NoNewUpdates;
-
-            panelBios.AccessibleRole = AccessibleRole.Grouping;
-            panelBios.AccessibleName = Properties.Strings.NoNewUpdates;
-            panelBios.TabStop = true;
-
-            Text = Properties.Strings.BiosAndDriverUpdates + ": " + model + " " + bios;
-            labelBIOS.Text = "BIOS";
-            labelDrivers.Text = Properties.Strings.DriverAndSoftware;
-
-            labelLegend.Text = Properties.Strings.Legend;
-            labelLegendGray.Text = Properties.Strings.LegendGray;
-            labelLegendRed.Text = SYMBOL_NEW + " " + Properties.Strings.LegendRed;
-            labelLegendGreen.Text = SYMBOL_UPDATED + " " + Properties.Strings.LegendGreen;
-
-            SuspendLayout();
-
-            tableBios.Visible = false;
-            tableDrivers.Visible = false;
-
-            labelLegendGreen.BackColor = colorEco;
-            labelLegendRed.BackColor = colorTurbo;
-
-            ClearTable(tableBios);
-            ClearTable(tableDrivers);
-
-            string rogParam = AppConfig.IsROG() ? "&systemCode=rog" : "";
-
-            _cts.Cancel();
-            _cts.Dispose();
-            _cts = new CancellationTokenSource();
-            var token = _cts.Token;
-
-            string biosUrl = $"https://rog.asus.com/support/webapi/product/GetPDBIOS?website=global&model={model}&cpu={model}{rogParam}";
-            string driversUrl = $"https://rog.asus.com/support/webapi/product/GetPDDrivers?website=global&model={model}&cpu={model}&osid=52{rogParam}";
-
-            LoadTable(biosUrl, 1, tableBios, token);
-            LoadTable(driversUrl, 0, tableDrivers, token);
-
-            _ = Task.Run(() =>
-            {
-                var serial = controller.GetSerialNumber();
-                if (!IsDisposed) Invoke(() => textSerial.Text = serial);
-            }, token);
-
-            textSerial.BackColor = panelBios.BackColor;
-            textSerial.ForeColor = panelBios.ForeColor;
-        }
-
-        private void LoadTable(string url, int type, TableLayoutPanel table, CancellationToken token)
-        {
-            _ = Task.Run(async () =>
-            {
-                try
+            if (string.IsNullOrWhiteSpace(model)) throw new InvalidOperationException("Model unavailable");
+            var results = await Task.WhenAll(Feed(true, token), Feed(false, token));
+            if (ClosedPage) return;
+            foreach (var list in results)
+                if (list != null) entries.AddRange(list);
+            foreach (string hash in downloads.Keys.ToArray())
+                if (!entries.Any(e => e.sha256 == hash && e.status == UpdatesController.STATUS_NEW))
                 {
-                    var updates = await controller.FetchUpdates(url, token);
-                    if (IsDisposed) return;
-                    Invoke(() => RenderTable(updates, table));
-                    try { controller.ResolveStatus(updates, type, bios, token); }
-                    catch (OperationCanceledException) { return; }
-                    catch (Exception ex) { Logger.WriteLine(ex.ToString()); return; }
-
-                    if (!token.IsCancellationRequested && !IsDisposed) Invoke(() => ApplyStatus(updates, table));
+                    downloads[hash].Dispose();
+                    downloads.Remove(hash);
                 }
-                catch (OperationCanceledException) { }
-                catch (Exception ex) { Logger.WriteLine(ex.ToString()); }
-            }, token);
+            var failed = results[0] == null || results[1] == null || entries.Count == 0;
+            summary.Text = failed ? $"{model}   ·   Check incomplete" : $"{model}   ·   Checked {DateTime.Now:t}";
+            summary.ForeColor = failed ? Neutral : foreMain;
+            string result = failed ? "Some checks are unavailable. Try Check now again." :
+                entries.Any(e => e.status == UpdatesController.STATUS_NOT_FOUND)
+                ? "Review means the installed and ASUS versions cannot be compared reliably."
+                : "Only updates matched to this device are listed.";
+            detail.Text = note.Length > 0 ? note + "  " + result : result;
         }
-
-        private void RenderTable(List<UpdatesController.DriverUpdate> updates, TableLayoutPanel table)
+        catch (Exception ex)
         {
-            foreach (var update in updates)
-                AddDriverRow(update, table);
-
-            table.Visible = true;
-            ResumeLayout(false);
-            PerformLayout();
-        }
-
-        private void ApplyStatus(List<UpdatesController.DriverUpdate> updates, TableLayoutPanel table)
-        {
-            for (int i = 0; i < updates.Count; i++)
-                SetDriverStatus(i, updates[i].status, updates[i].tip, table);
-
-            int newCount = updates.Count(u => u.status == UpdatesController.STATUS_NEW);
-            if (newCount > 0)
+            if (!ClosedPage)
             {
-                updatesCount += newCount;
-                labelUpdates.Text = $"{Properties.Strings.NewUpdates}: {updatesCount}";
-                labelUpdates.ForeColor = colorTurbo;
-                labelUpdates.Font = _boldUnderlineFont;
-                panelBios.AccessibleName = labelUpdates.Text;
+                Logger.WriteLine("Device scan failed: " + ex.GetType().Name);
+                summary.Text = "Check unavailable";
+                summary.ForeColor = Neutral;
+                detail.Text = "Could not read the device or catalog. Try Check now again.";
             }
         }
-
-        private void ClearTable(TableLayoutPanel tableLayoutPanel)
+        finally
         {
-            while (tableLayoutPanel.Controls.Count > 0)
+            scanning = false;
+            if (!ClosedPage) { refresh.Enabled = true; Render(); }
+        }
+    }
+
+    private static string PendingKey(Entry item) => "asus_restart_" + item.sha256;
+    private static bool RestartPending(Entry item)
+    {
+        if (!long.TryParse(AppConfig.GetString(PendingKey(item), ""), out long start)) return false;
+        return start >= DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - Environment.TickCount64;
+    }
+
+    private int State(Entry item)
+    {
+        if (item.status != UpdatesController.STATUS_NEW) return item.status;
+        if (active == item.sha256 || running.Contains(item.sha256) || downloads.ContainsKey(item.sha256) || RestartPending(item))
+            return 0;
+        return UpdatesController.STATUS_NEW;
+    }
+
+    private bool rendering;
+    private void Render()
+    {
+        if (rendering || ClosedPage) return;
+        rendering = true;
+        rows.SuspendLayout();
+        try
+        {
+            for (int i = 0; i < tabs.Length; i++) tabs[i].Activated = i == category;
+            var selected = entries.Where(e => category == 0 || e.firmware == (category == 2))
+                .OrderBy(e => State(e) switch { 1 => 0, 0 => 1, 2 => 2, _ => 3 }).ThenBy(e => e.title).ToList();
+            var legend = new[] { (-1, "Up to date", Green), (0, "Pending", Blue), (1, "Needs update", Red), (2, "Review", Neutral) };
+            for (int i = 0; i < legend.Length; i++)
             {
-                tableLayoutPanel.Controls[0].Dispose();
+                var (state, text, color) = legend[i];
+                counts[i].Text = $"{text}   {(scanning ? "…" : selected.Count(e => State(e) == state).ToString())}";
+                counts[i].ForeColor = color;
             }
-
-            tableLayoutPanel.RowCount = 0;
-            tableLayoutPanel.RowStyles.Clear();
-        }
-
-        public Updates()
-        {
-            InitializeComponent();
-            HiddenScrollbars.Attach(this);
-            InitTheme(true);
-
-            _boldUnderlineFont = new Font(Font, FontStyle.Bold | FontStyle.Underline);
-            _font = new Font(Font, FontStyle.Underline);
-
-            buttonRefresh.Click += ButtonRefresh_Click;
-            Shown += Updates_Shown;
-            Resize += (s, e) => AlignLabelUpdates();
-
-            FormClosed += (s, e) =>
+            int capacity = Capacity;
+            int pages = Math.Max(1, (selected.Count + capacity - 1) / capacity);
+            page = Math.Clamp(page, 0, pages - 1);
+            previous.Enabled = page > 0;
+            next.Enabled = page + 1 < pages;
+            pageNumber.Text = scanning ? "Checking…" : selected.Count == 0 ? "No matching items" : $"Page {page + 1} of {pages}";
+            while (rows.Controls.Count > 0) rows.Controls[0].Dispose();
+            rows.RowStyles.Clear();
+            rows.RowCount = capacity;
+            for (int i = 0; i < capacity; i++) rows.RowStyles.Add(new RowStyle(SizeType.Percent, 100f / capacity));
+            foreach (var item in selected.Skip(page * capacity).Take(capacity))
             {
-                _cts.Cancel();
-                _cts.Dispose();
-                _boldUnderlineFont.Dispose();
-                _font.Dispose();
-                MemoryHelper.TrimAfter();
-            };
-        }
-
-        private void ButtonRefresh_Click(object? sender, EventArgs e)
-        {
-            LoadUpdates();
-        }
-
-        private void AlignLabelUpdates()
-        {
-            int dateColumnLeft = panelBios.Padding.Left + (int)(0.63 * (tableBios.Width - 44)) + 10;
-            labelUpdates.Left = dateColumnLeft;
-        }
-
-        private void Updates_Shown(object? sender, EventArgs e)
-        {
-            if (TopLevel) Height = Program.settingsForm.Height;
-            Program.settingsForm.PositionHudDialog(this);
-            AlignLabelUpdates();
-            LoadUpdates(true);
-        }
-
-        private void AddDriverRow(UpdatesController.DriverUpdate driver, TableLayoutPanel table)
-        {
-            string versionText = driver.version.Replace("latest version at the ", "");
-            LinkLabel versionLabel = new LinkLabel { Text = versionText, Dock = DockStyle.Fill, AutoSize = false, AutoEllipsis = true };
-
-            versionLabel.AccessibleName = driver.title;
-            versionLabel.TabStop = true;
-            versionLabel.TabIndex = table.RowCount + 1;
-
-            versionLabel.Cursor = Cursors.Hand;
-            versionLabel.Font = _font;
-            versionLabel.LinkColor = colorEco;
-            versionLabel.Padding = new Padding(0, 5, 5, 5);
-            versionLabel.LinkClicked += delegate
-            {
-                Process.Start(new ProcessStartInfo(driver.downloadUrl) { UseShellExecute = true });
-            };
-
-            var symbolLabel = new GHelper.UI.CosmicLabel
-            {
-                Text = "",
-                AutoSize = true,
-                Anchor = AnchorStyles.Right,
-                Padding = new Padding(0, 5, 4, 5),
-            };
-
-            table.RowStyles.Add(new RowStyle(SizeType.Absolute, TextRenderer.MeasureText("Ag", Font).Height + 16));
-            table.Controls.Add(new GHelper.UI.CosmicLabel { Text = driver.categoryName, AutoEllipsis = true, Anchor = AnchorStyles.Left, Dock = DockStyle.Fill, Padding = new Padding(5, 5, 5, 5) }, 0, table.RowCount);
-            table.Controls.Add(new GHelper.UI.CosmicLabel { Text = driver.title, AutoEllipsis = true, Anchor = AnchorStyles.Left, Dock = DockStyle.Fill, Padding = new Padding(5, 5, 5, 5) }, 1, table.RowCount);
-            table.Controls.Add(new GHelper.UI.CosmicLabel { Text = driver.date, AutoEllipsis = true, Anchor = AnchorStyles.Left, Dock = DockStyle.Fill, Padding = new Padding(5, 5, 5, 5) }, 2, table.RowCount);
-            table.Controls.Add(symbolLabel, 3, table.RowCount);
-            table.Controls.Add(versionLabel, 4, table.RowCount);
-            table.RowCount++;
-        }
-
-        private void SetDriverStatus(int position, int status, string tip, TableLayoutPanel table)
-        {
-            if (status == UpdatesController.STATUS_HIDDEN)
-            {
-                table.RowStyles[position].Height = 0;
-                for (int col = 0; col < table.ColumnCount; col++)
-                    table.GetControlFromPosition(col, position)?.Hide();
-                return;
-            }
-
-            var symbolLabel = table.GetControlFromPosition(3, position) as Label;
-            var label = table.GetControlFromPosition(4, position) as LinkLabel;
-            if (label == null) return;
-
-            toolTip.SetToolTip(label, tip);
-
-            if (status == UpdatesController.STATUS_NEW)
-            {
-                label.AccessibleName = label.AccessibleName + Properties.Strings.NewUpdates;
-                label.Font = _boldUnderlineFont;
-                label.LinkColor = colorTurbo;
-                if (symbolLabel != null)
+                int state = State(item);
+                rows.Controls.Add(Caption(item.title));
+                rows.Controls.Add(Caption(item.installed ?? "Unknown"));
+                rows.Controls.Add(Caption(item.version));
+                var status = Caption(state switch
                 {
-                    symbolLabel.Text = SYMBOL_NEW;
-                    symbolLabel.ForeColor = colorTurbo;
+                    UpdatesController.STATUS_UPTODATE => "Up to date",
+                    UpdatesController.STATUS_NEW => "Needs update",
+                    UpdatesController.STATUS_NOT_FOUND => "Review",
+                    _ when RestartPending(item) => "Restart pending",
+                    _ => "Pending"
+                });
+                status.ForeColor = state switch
+                {
+                    UpdatesController.STATUS_UPTODATE => Green,
+                    UpdatesController.STATUS_NEW => Red,
+                    UpdatesController.STATUS_PENDING => Blue,
+                    _ => Neutral
+                };
+                rows.Controls.Add(status);
+                if (state == UpdatesController.STATUS_NEW && AsusPackage.Supported(item) && active.Length == 0)
+                {
+                    var action = Command("Download");
+                    action.ForeColor = Red;
+                    action.AccessibleName = $"Needs update. Download {item.title} {item.version} {item.size}";
+                    action.Click += async (_, _) => await Download(item);
+                    rows.Controls.Add(action);
+                }
+                else if (downloads.ContainsKey(item.sha256) && active.Length == 0 && running.Count == 0)
+                {
+                    var install = Command("Run setup");
+                    install.ForeColor = Blue;
+                    install.AccessibleName = $"Run verified setup for {item.title} {item.version}";
+                    install.Click += async (_, _) => await Install(item);
+                    rows.Controls.Add(install);
+                }
+                else
+                {
+                    var info = Caption(state switch
+                    {
+                        UpdatesController.STATUS_NEW when !AsusPackage.Supported(item) => "Manual only",
+                        UpdatesController.STATUS_PENDING when running.Contains(item.sha256) => "Installing…",
+                        UpdatesController.STATUS_PENDING when active == item.sha256 => "Downloading…",
+                        _ => item.date
+                    });
+                    info.ForeColor = Neutral;
+                    rows.Controls.Add(info);
                 }
             }
-            else if (status == UpdatesController.STATUS_NOT_FOUND)
+        }
+        finally { rows.ResumeLayout(true); rendering = false; }
+    }
+
+    private async Task Download(Entry item)
+    {
+        if (ClosedPage || scanning || active.Length > 0 || State(item) != UpdatesController.STATUS_NEW) return;
+        active = item.sha256;
+        refresh.Enabled = false;
+        detail.Text = $"Downloading {item.title}   ·   {item.size}";
+        Render();
+        var progress = new Progress<string>(s => { if (!ClosedPage && active == item.sha256) detail.Text = item.title + "   ·   " + s; });
+        try
+        {
+            var package = await AsusPackage.DownloadAsync(item, progress, lifetime.Token);
+            if (ClosedPage) { package.Dispose(); return; }
+            downloads[item.sha256] = package;
+            detail.Text = item.firmware
+                ? "Verified firmware. Plug in AC, save work and have your recovery key ready. Do not interrupt ASUS setup."
+                : $"Verified ASUS installer   ·   {item.title} {item.version}. Save work before starting.";
+        }
+        catch (Exception ex)
+        {
+            if (!ClosedPage) detail.Text = "Download or verification failed. Nothing was started. " + ex.Message;
+        }
+        finally
+        {
+            active = "";
+            if (!ClosedPage) { refresh.Enabled = true; Render(); }
+        }
+    }
+
+    private async Task Install(Entry item)
+    {
+        if (ClosedPage || scanning || active.Length > 0 || running.Count > 0 ||
+            !downloads.TryGetValue(item.sha256, out var package)) return;
+        if (item.firmware && SystemInformation.PowerStatus.PowerLineStatus != PowerLineStatus.Online)
+        {
+            detail.Text = "Connect AC power before starting firmware setup.";
+            return;
+        }
+        active = item.sha256;
+        running.Add(active);
+        refresh.Enabled = false;
+        downloads.Remove(active);
+        Render();
+        detail.Text = "Verifying installed version again…";
+        string note = "";
+        try
+        {
+            var current = await Feed(item.firmware, lifetime.Token);
+            if (ClosedPage) return;
+            if (current == null || !current.Any(e => e.title == item.title && e.version == item.version &&
+                e.sha256 == item.sha256 && e.status == UpdatesController.STATUS_NEW))
+                note = "Update eligibility changed. Setup was not started.";
+            else
             {
-                label.LinkColor = Color.Gray;
+                detail.Text = "ASUS setup is running. Follow the installer prompts.";
+                int exit = await package.RunSetupAsync(lifetime.Token, item.firmware);
+                if (exit is 3010 or 1641 || (item.firmware && exit == 0))
+                {
+                    AppConfig.Set(PendingKey(item), DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString());
+                    note = "Setup finished. Restart to verify the installed version.";
+                }
+                else note = exit == 0 ? "Setup exited. Versions rechecked." : $"Setup exited with code {exit}.";
             }
-            else if (symbolLabel != null)
-            {
-                symbolLabel.Text = SYMBOL_UPDATED;
-                symbolLabel.ForeColor = colorEco;
-            }
+        }
+        catch (Exception ex) { note = "Could not complete setup. " + ex.Message; }
+        finally
+        {
+            package.Dispose();
+            running.Remove(item.sha256);
+            active = "";
+            if (!ClosedPage) { refresh.Enabled = true; await Scan(note); }
         }
     }
 }

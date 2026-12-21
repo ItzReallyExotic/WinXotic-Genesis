@@ -10,6 +10,19 @@ internal static class RouteLayout
             Math.Clamp(owner.Top, area.Top, area.Bottom - height), width, height);
     }
 
+    internal static bool FitsViewport(Rectangle client, Rectangle viewport, IEnumerable<Rectangle> visibleCards)
+    {
+        if (viewport.Width <= 0 || viewport.Height <= 0 || !client.Contains(viewport)) return false;
+        var area = new Rectangle(Point.Empty, viewport.Size);
+        bool any = false;
+        foreach (var card in visibleCards)
+        {
+            if (card.Width <= 0 || card.Height <= 0 || !area.Contains(card)) return false;
+            any = true;
+        }
+        return any;
+    }
+
     internal static int RailHeight(int available, int count, int preferred) =>
         Math.Max(1, Math.Min(preferred, available / Math.Max(1, count)));
 

@@ -160,7 +160,8 @@ public partial class SettingsForm
                 OpenCosmicTarget("ms-settings:startupapps");
                 status = "Opened Windows startup settings.";
             }),
-            Act("Updates", IconRefresh, "Check for WinXotic updates", () => updateControl.Update()));
+            Act("Drivers & Firmware", IconTools, "Check this device for ASUS updates", () => ButtonUpdates_Click(this, EventArgs.Empty)),
+            Act("WinXotic updates", IconRefresh, "Check for WinXotic updates", () => updateControl.Update()));
         return page;
     }
 
@@ -470,7 +471,8 @@ public partial class SettingsForm
                 status = "Sidebar layout restored.";
             }),
             Act("Health & diagnostics", IconTools, "Open WinXotic diagnostics", () => _ = OpenDiagnosticsAsync()),
-            Act("Updates", IconRefresh, "Check for WinXotic updates", () => updateControl.Update()));
+            Act("Drivers & Firmware", IconTools, "Check this device for ASUS updates", () => ButtonUpdates_Click(this, EventArgs.Empty)),
+            Act("WinXotic updates", IconRefresh, "Check for WinXotic updates", () => updateControl.Update()));
         if (comboMatrix != null && comboMatrix.Items.Count > 0)
         {
             var labels = comboMatrix.Items.Cast<object>().Select(item => item.ToString() ?? "").ToArray();
@@ -591,7 +593,8 @@ public partial class SettingsForm
                 status = "Sidebar layout restored.";
             }),
             Act("Health & diagnostics", IconTools, "Open WinXotic diagnostics", () => _ = OpenDiagnosticsAsync()),
-            Act("Updates", IconRefresh, "Check for WinXotic updates", () => updateControl.Update()));
+            Act("Drivers & Firmware", IconTools, "Check this device for ASUS updates", () => ButtonUpdates_Click(this, EventArgs.Empty)),
+            Act("WinXotic updates", IconRefresh, "Check for WinXotic updates", () => updateControl.Update()));
         return page;
     }
 
@@ -679,13 +682,14 @@ public partial class SettingsForm
                     if (list[i] == current) return i;
                 return 0;
             },
-            index =>
+            async index =>
             {
                 var list = Resolutions();
-                if (index < 0 || index >= list.Count) return;
+                if (changingResolution || index < 0 || index >= list.Count) return;
                 status = "Applying " + list[index] + "...";
-                PreviewCosmicResolution(Device(), list[index]);
-                status = "Display resolution set to " + list[index] + ".";
+                status = await PreviewCosmicResolution(Device(), list[index])
+                    ? "Display resolution set to " + list[index] + "."
+                    : "Display resolution was not saved.";
             },
             () => Resolutions().Count > 0));
         page.Add(
@@ -1040,11 +1044,20 @@ public partial class SettingsForm
         }
         page.Add(
             Slider("Total power limit", IconPower, "Configured total APU power limit", AsusACPI.MinTotal, AsusACPI.MaxTotal, 1,
-                () => Math.Clamp(AppConfig.GetMode("limit_total", AsusACPI.DefaultTotal), AsusACPI.MinTotal, AsusACPI.MaxTotal),
-                value =>
+                () => AppConfig.IsAlly() ? ModeControl.ReadAllyLimits().Sustained :
+                    Math.Clamp(AppConfig.GetMode("limit_total", AsusACPI.DefaultTotal), AsusACPI.MinTotal, AsusACPI.MaxTotal),
+                async value =>
                 {
                     try
                     {
+                        if (AppConfig.IsAlly())
+                        {
+                            int profile = Modes.GetCurrent();
+                            var limits = ModeControl.ReadAllyLimits().ChangeTotal(value);
+                            string message = await Program.modeControl.ApplyAllyLimits(profile, limits);
+                            if (message.Length > 0 && profile == Modes.GetCurrent()) status = message;
+                            return;
+                        }
                         AppConfig.SetMode("limit_total", value);
                         Program.modeControl.SetPower();
                         Program.modeControl.SetRyzenPower();

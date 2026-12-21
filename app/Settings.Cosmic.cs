@@ -154,7 +154,8 @@ public partial class SettingsForm
             HudPage.Settings, HudGlyph.Scale, "Lossless Scaling shortcut");
         ShowLosslessShortcut();
         AddCosmicAction(HudPage.Settings, HudGlyph.Tools, "Health & Diagnostics", async () => await OpenDiagnosticsAsync());
-        var updates = CosmicControl("Updates", () => updateControl.Update());
+        AddCosmicAction(HudPage.Settings, HudGlyph.Tools, "Drivers & Firmware", () => ButtonUpdates_Click(this, EventArgs.Empty));
+        var updates = CosmicControl("WinXotic updates", () => updateControl.Update());
         updates.Dock = DockStyle.Top;
         panelVersion.Controls.Add(updates);
         AddCosmicSettings();
@@ -742,7 +743,7 @@ public partial class SettingsForm
                 "Controller", HudFilter.Controller);
             tableLayoutAlly.Visible = false;
         }
-        AddHudSection(panelPeripherals, HudPage.Quick, HudGlyph.Controller, "Peripherals", HudFilter.Controller);
+
     }
 
     private RButton CosmicExpansion(string title, Control content)

@@ -10,6 +10,40 @@ internal sealed class Harness : Form
     [STAThread]
     static int Main(string[] args)
     {
+        if (args.Contains("--ally-limits"))
+        {
+            var stale = GHelper.Mode.AllyLimits.Load(25, 8, 8, 5, 50);
+            if (stale != new GHelper.Mode.AllyLimits(25, 25, 25)) throw new Exception("Inverted boosts");
+            for (int profile = 0; profile <= 2; profile++)
+            for (int watts = 5; watts <= 50; watts++)
+            {
+                var limits = stale.ChangeTotal(watts);
+                var patch = limits.ForProfile(profile);
+                if (limits.Sustained > limits.Slow || limits.Slow > limits.Fast ||
+                    patch.Count != 4 || patch[$"auto_apply_power_{profile}"] != 1 ||
+                    patch[$"limit_total_{profile}"] != watts || patch[$"limit_fast_{profile}"] != limits.Fast ||
+                    patch[$"limit_slow_{profile}"] != limits.Slow)
+                    throw new Exception("Profile mismatch");
+            }
+            Console.WriteLine("138 profile edits and inverted boost recovery passed");
+            return 0;
+        }
+        if (args.Contains("--display-fit"))
+        {
+            var client = new Rectangle(0, 0, 718, 864);
+            var view = new Rectangle(76, 120, 630, 730);
+            var edge = new Rectangle(315, 680, 315, 50);
+            if (!RouteLayout.FitsViewport(client, view, [edge]) ||
+                RouteLayout.FitsViewport(client, view, []) ||
+                RouteLayout.FitsViewport(client, Rectangle.Empty, [edge]) ||
+                RouteLayout.FitsViewport(client, new Rectangle(76, 120, 650, 730), [edge]) ||
+                RouteLayout.FitsViewport(client, view, [edge, new Rectangle(0, 0, 631, 1)]) ||
+                RouteLayout.FitsViewport(client, view, [new Rectangle(0, 730, 10, 1)]) ||
+                RouteLayout.FitsViewport(client, view, [new Rectangle(-1, 0, 100, 100)]))
+                throw new Exception("Resolution verification failed");
+            Console.WriteLine("7 display layout acceptance and rejection checks passed");
+            return 0;
+        }
         if (args.Contains("--route-fit"))
         {
             int count = 0;

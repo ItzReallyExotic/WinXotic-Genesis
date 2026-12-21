@@ -262,7 +262,7 @@ internal static partial class ScreenNavigation
             if (screen.TopLevel && screen.Owner != null) screen.Owner = null;
             screen.TopMost = false;
             fitSettings = !fullscreen && owner is SettingsForm && screen is
-                (Fans or Handheld or Updates or Matrix or Slash or Extra or AsusMouseSettings or AsusHeadsetSettings or AsusKeyboardSettings);
+                (Fans or Handheld or Matrix or Slash or Extra or AsusMouseSettings or AsusHeadsetSettings or AsusKeyboardSettings);
             initialContent = screen.ClientSize;
             if (fitSettings)
             {

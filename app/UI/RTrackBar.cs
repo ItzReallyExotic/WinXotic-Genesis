@@ -2,8 +2,23 @@ using System.Runtime.InteropServices;
 
 namespace GHelper.UI
 {
-    public class RTrackBar : TrackBar
+    public class RTrackBar : TrackBar, IDirectionalControl
     {
+        internal Action? CommitAdjustment { get; set; }
+
+        bool IDirectionalControl.Adjust(int direction)
+        {
+            if (CommitAdjustment == null || direction is not (4 or 8)) return false;
+            int next = Math.Clamp(Value + (direction == 4 ? -SmallChange : SmallChange), Minimum, Maximum);
+            if (next != Value)
+            {
+                Value = next;
+                OnScroll(EventArgs.Empty);
+                CommitAdjustment();
+            }
+            return true;
+        }
+
         private const int WM_PAINT = 0x000F;
 
         private const int TBM_GETCHANNELRECT = 0x041A;
@@ -18,6 +33,13 @@ namespace GHelper.UI
         public RTrackBar()
         {
             DoubleBuffered = true;
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            int before = Value;
+            base.OnMouseWheel(e);
+            if (Value != before) CommitAdjustment?.Invoke();
         }
 
         protected override void OnGotFocus(EventArgs e)

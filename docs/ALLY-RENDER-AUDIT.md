@@ -1,5 +1,9 @@
 # Ally X rendering investigation, 21 December 2026
 
+## Alpha 5 controls and update checks
+
+The Driver Center passed 23 checks. Live catalog testing verified an ASUS executable and a single-installer ZIP against the ASUS checksum and Windows signature trust. No setup or firmware flash ran. The Ally power harness exercised 138 profile edits. Display tests covered seven layout cases and six simulated save and rollback paths. Live display switching and final visual acceptance remain open.
+
 ## Reproduction and isolation
 
 RC72LA, AMD Radeon 32.0.32015.14001, 60 Hz, WPF tier 2, .NET 10. EVR, DXVA2, D3D9 and the Windows H.264 decoder were loaded. Lossless Scaling was running. Active scaling was unconfirmed. Temporary probes recorded UTC events and sampled brightness under %LOCALAPPDATA%\WinXotic\RenderAudit. No probes ship in the build.

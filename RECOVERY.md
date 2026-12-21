@@ -2,6 +2,8 @@
 
 ## 2.1.0-alpha.5
 
+Display changes request the prior mode if readback or layout verification fails. Driver setup remains a separate ASUS process once launched. Closing WinXotic does not cancel an active installer. Recheck versions after restart.
+
 Exit both processes and restore the previous installation with its matching user data backup. [Release notes](RELEASE-v2.1.0-alpha.5.md) · [Validation](docs/ALLY-RENDER-AUDIT.md)
 
 ## Automated Ally regression · 2026-12-20

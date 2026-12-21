@@ -100,7 +100,7 @@ namespace GHelper
 
             buttonMatrix.Text = "Matrix";
             buttonQuit.Text = Properties.Strings.Quit;
-            buttonUpdates.Text = Properties.Strings.Updates;
+            buttonUpdates.Text = "Drivers";
             buttonDonate.Text = Properties.Strings.Donate;
 
             buttonController.Text = Properties.Strings.Controller;
@@ -730,7 +730,7 @@ namespace GHelper
 
         private void ButtonUpdates_Click(object? sender, EventArgs e)
         {
-            if (updatesForm == null || updatesForm.Text == "")
+            if (updatesForm == null || updatesForm.IsDisposed || updatesForm.Text == "")
             {
                 updatesForm = new Updates();
                 AddOwnedForm(updatesForm);

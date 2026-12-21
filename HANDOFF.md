@@ -2,6 +2,8 @@
 
 ## 2.1.0-alpha.5
 
+Verify device-specific setup, display changes and controller navigation in the field. Preserve the signed vendor setup checks.
+
 The new settings layout and trailer focus path still need visual verification. See the validation report for the limits of completed tests. [Release notes](RELEASE-v2.1.0-alpha.5.md) · [Validation](docs/ALLY-RENDER-AUDIT.md)
 
 ## 2.1.0-alpha.4 · 21 December 2026

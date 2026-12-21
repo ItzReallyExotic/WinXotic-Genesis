@@ -2,6 +2,8 @@
 
 ## 2.1.0-alpha.5
 
+RC72LA live comparison found 11 current components, no confirmed updates and one ambiguous Bosch entry. Actual installation, restart, live mode switching and final visual checks remain untested.
+
 Layout math and persistence tests passed. Visual checks remain pending. [Release notes](RELEASE-v2.1.0-alpha.5.md) · [Validation](docs/ALLY-RENDER-AUDIT.md)
 
 ## 2.1.0-alpha.4 · 21 December 2026

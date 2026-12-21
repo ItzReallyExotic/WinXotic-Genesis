@@ -2,6 +2,8 @@
 
 ## 2.1.0-alpha.5
 
+Updates loads the two ASUS feeds on open. UpdatesController compares the present-device inventory and MCU registry values. AsusPackage verifies and stages one installer and UpdatePublisher checks Windows trust. ScreenNavigation hosts paged results. PreviewCosmicResolution validates Windows mode and visible geometry before and after persistence.
+
 RouteLayout measures the working area and reserves the navigation header. ScreenNavigation fits embedded settings pages. The sidebar arranges visible icons and renders nine games per shelf page. [Release notes](RELEASE-v2.1.0-alpha.5.md) · [Validation](docs/ALLY-RENDER-AUDIT.md)
 
 ## Automated Ally regression · 2026-12-20

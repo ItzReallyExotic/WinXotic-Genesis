@@ -2,6 +2,8 @@
 
 ## 2.1.0-alpha.5
 
+Only explicit user actions fetch and launch setup. Packages require HTTPS on approved ASUS hosts, the ASUS catalog SHA-256 and a Windows-trusted, timestamped ASUS signature. No automatic redirects, scripts or arbitrary archive extraction. Setup eligibility and file integrity are checked again before launch. Firmware setup requires AC power.
+
 Page fitting and game paging run locally. They require no additional access to user data. [Release notes](RELEASE-v2.1.0-alpha.5.md) · [Validation](docs/ALLY-RENDER-AUDIT.md)
 
 ## Automated Ally regression · 2026-12-20

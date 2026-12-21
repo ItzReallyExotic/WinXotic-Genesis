@@ -1,5 +1,9 @@
 # WinXotic testing
 
+## Alpha 5 controls and update checks
+
+The Driver Center passed 23 checks. Live catalog testing verified an ASUS executable and a single-installer ZIP against the ASUS checksum and Windows signature trust. No setup or firmware flash ran. The Ally power harness exercised 138 profile edits. Display tests covered seven layout cases and six simulated save and rollback paths. Live display switching and final visual acceptance remain open.
+
 ## 2.1.0-alpha.5
 
 HudReadings --route-fit passed 180 page geometries, 60 rail cases and one to three shelf rows. The --layout run passed 13 storage checks. These are isolated checks, not on-screen validation. [Release notes](RELEASE-v2.1.0-alpha.5.md) · [Validation](docs/ALLY-RENDER-AUDIT.md)

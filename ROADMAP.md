@@ -2,6 +2,8 @@
 
 ## 2.1.0-alpha.5
 
+Verify update center navigation and display switching in a future interactive session. Validate the vendor setup handoff only during a separately authorized real update.
+
 Verify touch targets and label readability on device across all three Fans tabs, all nine settings routes and a library spanning multiple pages. [Release notes](RELEASE-v2.1.0-alpha.5.md) · [Validation](docs/ALLY-RENDER-AUDIT.md)
 
 ## Automated Ally regression · 2026-12-20

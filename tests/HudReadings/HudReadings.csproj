@@ -7,6 +7,6 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../app/Helpers/GpuReading.cs;../../app/Battery/BatteryIntelligence.cs;../../app/UI/CosmicTypography.cs;../../app/UI/TdpReading.cs;../../app/UI/RouteLayout.cs;../../app/UI/HudReadings.cs;../../app/UI/MediaTransport.cs;../../app/Settings.LayoutPersistence.cs"/>
+    <Compile Include="../../app/Helpers/GpuReading.cs;../../app/Battery/BatteryIntelligence.cs;../../app/UI/CosmicTypography.cs;../../app/UI/TdpReading.cs;../../app/UI/RouteLayout.cs;../../app/Mode/AllyLimits.cs;../../app/UI/HudReadings.cs;../../app/UI/MediaTransport.cs;../../app/Settings.LayoutPersistence.cs"/>
   </ItemGroup>
 </Project>

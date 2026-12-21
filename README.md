@@ -31,6 +31,10 @@ Back up your user folders before upgrading. Select a local chat model in Axiom â
 
 ## What changed
 
+- Open Settings â†’ Drivers & Firmware for automatic checks. Green indicates current, blue pending, red a confirmed newer version and gray an uncertain comparison. Supported ASUS packages download in the hub. Run setup opens the verified vendor installer.
+- Ally power sliders apply and remember limits per profile. Restore stock power clears the override without resetting fan curves.
+- The resolution selector saves automatically after Windows mode and layout checks. Removed duplicate Peripherals and GPU Mode cards.
+
 - **Axiom** prepares local chat and speech in standby when memory and battery allow. It can speak the opening sentence while preparing the rest. The Companion Hub groups controls under Personality, General, Voice, Memory and Runtime.
 - **Genesis** restores manually started trailers when focus returns and respects explicit pause and stop. The Atmosphere Hub now keeps the dashboard as its owner.
 - **Controller navigation** follows the focused dashboard and recognizes keyboard focus inside its WPF controls.

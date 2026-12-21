@@ -2,6 +2,8 @@
 
 ## 2.1.0-alpha.5
 
+Use Build-Exotic.ps1 for the application. Run dotnet run --project tests/DriverCenter -c Release for offline comparison and status tests. This test does not launch setup.
+
 Build with Build-Exotic.ps1. The route geometry helper is shared with the HudReadings harness. [Release notes](RELEASE-v2.1.0-alpha.5.md) · [Validation](docs/ALLY-RENDER-AUDIT.md)
 
 ## Automated Ally regression · 2026-12-20

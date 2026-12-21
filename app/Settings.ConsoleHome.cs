@@ -129,7 +129,11 @@ public partial class SettingsForm
                     if(consoleHome==home && !home.IsDisposed) home.PublishBrightness(reading?.Percent);
                 };
             if(hudReadings!=null) home.Publish(hudReadings.Captions);
+            var originalDisplay = Screen.FromControl(this).Bounds;
             var result=await ScreenNavigation.ShowFullscreenAsync(this,home);
+            if (!IsDisposed && !Disposing && !ScreenNavigation.HasChildRoute(this) &&
+                originalDisplay != Screen.FromControl(this).Bounds)
+                DockHud(Screen.FromControl(this));
             if(result==DialogResult.OK && !IsDisposed && !Disposing && generation == Interlocked.Read(ref consoleHomeGeneration))
                 home.SelectedAction?.Invoke();
         }

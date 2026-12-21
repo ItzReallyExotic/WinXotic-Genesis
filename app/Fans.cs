@@ -177,6 +177,36 @@ namespace GHelper
             trackCPUTemp.Maximum = AsusACPI.MaxCPUTemp;
             trackCPUTemp.Minimum = AsusACPI.MinCPUTemp;
 
+            if (AppConfig.IsAlly())
+            {
+                // Keep the power controls above the optional CPU boost and power-plan panels.
+                foreach (var row in new[] { panelApplyPower, panelFast, panelSlow, panelTotal, panelTitleCPU })
+                    row.SendToBack();
+                checkApplyPower.Visible = false;
+                restoreStockPower = new RButton
+                {
+                    Text = "Restore stock power", AccessibleName = "Restore stock power for this profile",
+                    Dock = DockStyle.Top, Height = checkApplyPower.Height, TabIndex = checkApplyPower.TabIndex
+                };
+                restoreStockPower.Click += (_, _) =>
+                {
+                    if (powerProfile != Modes.GetCurrent()) { InitPower(); return; }
+                    ++powerEdit;
+                    powerEdited = false;
+                    AppConfig.SetMode("auto_apply_power", 0);
+                    TdpTelemetry.Invalidate();
+                    modeControl.SetPerformanceMode();
+                };
+                panelApplyPower.Controls.Add(restoreStockPower);
+                foreach (var slider in new[] { trackTotal, trackSlow, trackFast })
+                {
+                    slider.AutoSize = false;
+                    slider.TickStyle = TickStyle.None;
+                    slider.Height = Math.Max(1, slider.Parent!.MaximumSize.Height - slider.Top - slider.Margin.Bottom);
+                    slider.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+                    slider.CommitAdjustment = CommitAllyPower;
+                }
+            }
             trackTotal.Scroll += TrackTotal_Scroll;
             trackSlow.Scroll += TrackSlow_Scroll;
             trackFast.Scroll += TrackFast_Scroll;
@@ -202,7 +232,7 @@ namespace GHelper
             trackCPUTemp.KeyUp += TrackPower_KeyUp;
 
             checkApplyFans.Click += CheckApplyFans_Click;
-            checkApplyPower.Click += CheckApplyPower_Click;
+            if (!AppConfig.IsAlly()) checkApplyPower.Click += CheckApplyPower_Click;
 
             trackGPUClockLimit.Minimum = NvidiaGpuControl.MinClockLimit;
             trackGPUClockLimit.Maximum = NvidiaGpuControl.MaxClockLimit;
@@ -931,8 +961,46 @@ namespace GHelper
         }
 
 
+        private readonly RButton? restoreStockPower;
+        private int powerProfile;
+        private bool powerEdited;
+        private int powerEdit;
+
+        private void StagePower()
+        {
+            if (!AppConfig.IsAlly()) { SavePower(); return; }
+            powerEdited = true;
+            UpdatePowerLabels();
+        }
+
+        private async void CommitAllyPower()
+        {
+            if (!powerEdited || IsDisposed || Disposing) return;
+            powerEdited = false;
+            if (powerProfile != Modes.GetCurrent()) { InitPower(); return; }
+            int edit = ++powerEdit;
+            var limits = new AllyLimits(trackTotal.Value, trackSlow.Value, trackFast.Value);
+            if (restoreStockPower != null) restoreStockPower.Enabled = true;
+            labelPowerLimits.Text = "Applying…";
+            try
+            {
+                string message = await modeControl.ApplyAllyLimits(powerProfile, limits);
+                if (!IsDisposed && !Disposing && edit == powerEdit && message.Length > 0)
+                    labelPowerLimits.Text = message;
+            }
+            catch (Exception ex)
+            {
+                Logger.WriteLine("Power edit failed: " + ex.GetType().Name);
+                if (!IsDisposed && edit == powerEdit) labelPowerLimits.Text = "Power change failed";
+            }
+        }
+
+        private bool IsAllyPowerSlider(object? sender) =>
+            AppConfig.IsAlly() && (sender == trackTotal || sender == trackSlow || sender == trackFast);
+
         private void TrackPower_MouseUp(object? sender, MouseEventArgs e)
         {
+            if (IsAllyPowerSlider(sender)) { CommitAllyPower(); return; }
             Task.Run(() =>
             {
                 modeControl.AutoPower(true);
@@ -942,6 +1010,7 @@ namespace GHelper
 
         private void TrackPower_KeyUp(object? sender, KeyEventArgs e)
         {
+            if (IsAllyPowerSlider(sender)) { CommitAllyPower(); return; }
             Task.Run(() =>
             {
                 modeControl.AutoPower(true);
@@ -1094,7 +1163,15 @@ namespace GHelper
 
             }
 
+            ++powerEdit;
+            powerProfile = Modes.GetCurrent();
+            powerEdited = false;
             checkApplyPower.Checked = AppConfig.IsApplyPower();
+            if (restoreStockPower != null)
+            {
+                restoreStockPower.Enabled = AppConfig.IsApplyPower();
+                labelPowerLimits.Text = restoreStockPower.Enabled ? "Profile power limits" : "Stock power";
+            }
 
             int limit_total = AppConfig.GetMode("limit_total", AsusACPI.DefaultTotal);
             int limit_slow = AppConfig.GetMode("limit_slow", limit_total);
@@ -1121,6 +1198,8 @@ namespace GHelper
             limit_gpucpu = Math.Clamp(limit_gpucpu, AsusACPI.MinGPUtoCPU, AsusACPI.MaxGPUtoCPU);
             limit_cputemp = Math.Clamp(limit_cputemp, AsusACPI.MinCPUTemp, AsusACPI.MaxCPUTemp);
 
+            if (AppConfig.IsAlly())
+                (limit_total, limit_slow, limit_fast) = ModeControl.ReadAllyLimits();
             trackTotal.Value = limit_total;
             trackSlow.Value = limit_slow;
             trackCPU.Value = limit_cpu;
@@ -1138,11 +1217,11 @@ namespace GHelper
             trackGPUtoCPU.AccessibleName = labelLeftGPUtoCPU.Text;
             trackCPUTemp.AccessibleName = labelLeftCPUTemp.Text;
 
-            SavePower();
-
+            if (AppConfig.IsAlly()) UpdatePowerLabels();
+            else SavePower();
         }
 
-        private void SavePower()
+        private void UpdatePowerLabels()
         {
             labelTotal.Text = trackTotal.Value.ToString() + "W";
             labelSlow.Text = trackSlow.Value.ToString() + "W";
@@ -1153,6 +1232,11 @@ namespace GHelper
             labelGPUtoCPU.Text = trackGPUtoCPU.Value.ToString() + "W";
             labelCPUTemp.Text = TempHelper.FormatTemp(trackCPUTemp.Value);
 
+        }
+
+        private void SavePower()
+        {
+            UpdatePowerLabels();
             AppConfig.SetMode("limit_total", trackTotal.Value);
             AppConfig.SetMode("limit_slow", trackSlow.Value);
             AppConfig.SetMode("limit_cpu", trackCPU.Value);
@@ -1168,21 +1252,21 @@ namespace GHelper
             if (trackTotal.Value > trackSlow.Value) trackSlow.Value = trackTotal.Value;
             if (trackTotal.Value > trackFast.Value) trackFast.Value = trackTotal.Value;
             if (trackTotal.Value < trackCPU.Value) trackCPU.Value = trackTotal.Value;
-            SavePower();
+            StagePower();
         }
 
         private void TrackSlow_Scroll(object? sender, EventArgs e)
         {
             if (trackSlow.Value < trackTotal.Value) trackTotal.Value = trackSlow.Value;
             if (trackSlow.Value > trackFast.Value) trackFast.Value = trackSlow.Value;
-            SavePower();
+            StagePower();
         }
 
         private void TrackFast_Scroll(object? sender, EventArgs e)
         {
             if (trackFast.Value < trackSlow.Value) trackSlow.Value = trackFast.Value;
             if (trackFast.Value < trackTotal.Value) trackTotal.Value = trackFast.Value;
-            SavePower();
+            StagePower();
         }
 
         private void TrackCPU_Scroll(object? sender, EventArgs e)
@@ -1339,6 +1423,11 @@ namespace GHelper
 
             checkApplyFans.Checked = false;
             checkApplyPower.Checked = false;
+            if (restoreStockPower != null)
+            {
+                restoreStockPower.Enabled = false;
+                labelPowerLimits.Text = "Stock power";
+            }
             seriesCPU.Color = Color.Gray;
             seriesGPU.Color = Color.Gray;
             seriesMid.Color = Color.Gray;

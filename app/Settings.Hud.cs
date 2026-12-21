@@ -265,6 +265,12 @@ namespace GHelper
             AddHudSection(panelVersion, HudPage.Settings, HudGlyph.Settings, "App & System");
             InitializeCosmicPages();
 
+            // Device discovery still updates the original controls. Keep them owned but
+            // outside both the active layout and the cards shared with fullscreen Home.
+            var inactivePanels = new Panel { Visible = false, TabStop = false, Size = Size.Empty };
+            inactivePanels.Controls.AddRange([panelGPU, panelPeripherals]);
+            Controls.Add(inactivePanels);
+
             // The scaling actions are independent of display detection.
             tableGraphics.Dispose();
             CompactHudTable(tableScreen, 43);

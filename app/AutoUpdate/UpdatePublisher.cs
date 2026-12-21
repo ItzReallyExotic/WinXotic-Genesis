@@ -57,6 +57,21 @@ internal static class UpdatePublisher
         if (string.IsNullOrWhiteSpace(subject) || string.IsNullOrWhiteSpace(issuer))
             throw new IOException("This WinXotic Genesis build has no trusted update publisher configured.");
 
+        var signer = VerifiedSigner(path);
+        if (!signer.Subject.Equals(subject, StringComparison.Ordinal) ||
+            !signer.Issuer.Equals(issuer, StringComparison.Ordinal))
+            throw new IOException("The installer was signed by a different publisher.");
+    }
+
+    internal static void VerifyAsusPackage(string path)
+    {
+        var signer = VerifiedSigner(path);
+        if (!string.Equals(signer.Name, "ASUSTeK COMPUTER INC.", StringComparison.OrdinalIgnoreCase))
+            throw new IOException("The setup program is not signed by ASUS.");
+    }
+
+    private static (string Subject, string Issuer, string Name) VerifiedSigner(string path)
+    {
         var file = new FileInfo { Size = (uint)Marshal.SizeOf<FileInfo>(), Path = Path.GetFullPath(path) };
         nint pointer = Marshal.AllocHGlobal(Marshal.SizeOf<FileInfo>());
         Marshal.StructureToPtr(file, pointer, false);
@@ -78,9 +93,7 @@ internal static class UpdatePublisher
             var context = Marshal.PtrToStructure<ProviderCertPrefix>(cert).Certificate;
             if (context == 0) throw new IOException("The installer signer certificate is unavailable.");
             using var publisher = new X509Certificate2(context);
-            if (!publisher.Subject.Equals(subject, StringComparison.Ordinal) ||
-                !publisher.Issuer.Equals(issuer, StringComparison.Ordinal))
-                throw new IOException("The installer was signed by a different publisher.");
+            return (publisher.Subject, publisher.Issuer, publisher.GetNameInfo(X509NameType.SimpleName, false));
         }
         finally
         {

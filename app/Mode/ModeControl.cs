@@ -356,71 +356,124 @@ namespace GHelper.Mode
             settings.SetModeLabel(Properties.Strings.PerformanceMode + ": " + Modes.GetCurrentName() + (customFans ? "+" : "") + ((customPower > 0) ? " " + customPower + "W" : ""));
         }
 
-        public void SetRyzenPower(bool init = false)
+        public bool SetRyzenPower(bool init = false)
         {
             if (init) _ryzenPower = true;
 
-            if (!_ryzenPower) return;
-            if (!AppConfig.IsApplyPower()) return;
+            if (!_ryzenPower) return false;
+            if (!AppConfig.IsApplyPower()) return false;
 
             var smu = GetSmu();
-            if (smu == null) return;
+            if (smu == null) return false;
 
             int limit_total = AppConfig.GetMode("limit_total");
             int limit_slow = AppConfig.GetMode("limit_slow", limit_total);
             int limit_fast = AppConfig.GetMode("limit_fast", limit_slow);
 
-            if (limit_total > AsusACPI.MaxTotal) return;
-            if (limit_total < AsusACPI.MinTotal) return;
+            if (limit_total > AsusACPI.MaxTotal) return false;
+            if (limit_total < AsusACPI.MinTotal) return false;
 
             smu.SetAllLimits(limit_total, limit_fast, limit_slow,
                 out SmuStatus stapm, out SmuStatus fast, out SmuStatus slow);
             if (init) Logger.WriteLine($"STAPM: {limit_total}W {stapm} | SLOW: {limit_slow}W {slow} | FAST: {limit_fast}W {fast}");
+            return stapm == SmuStatus.OK && fast == SmuStatus.OK && slow == SmuStatus.OK;
         }
 
-        public void SetPower(bool launchAsAdmin = false)
+        private readonly SemaphoreSlim profilePowerGate = new(1, 1);
+        private int editRevision;
+
+        internal static AllyLimits ReadAllyLimits()
+        {
+            int total = AppConfig.GetMode("limit_total", AsusACPI.DefaultTotal);
+            if (!AppConfig.IsApplyPower() && AppConfig.ContainsModel("RC72LA") &&
+                UI.TdpReading.AllyXProfileTarget(Modes.GetCurrentBase(), SystemInformation.PowerStatus.PowerLineStatus) is int nominal)
+                return new(nominal, nominal, nominal);
+            int slow = AppConfig.GetMode("limit_slow", total);
+            return AllyLimits.Load(total, slow, AppConfig.GetMode("limit_fast", slow), AsusACPI.MinTotal, AsusACPI.MaxTotal);
+        }
+
+        internal async Task<string> ApplyAllyLimits(int profile, AllyLimits limits)
+        {
+            if (profile != Modes.GetCurrent() || !AppConfig.IsAlly()) return "Profile changed";
+            if (limits != AllyLimits.Load(limits.Sustained, limits.Slow, limits.Fast, AsusACPI.MinTotal, AsusACPI.MaxTotal))
+                return "Invalid power limits";
+            int edit = Interlocked.Increment(ref editRevision);
+            bool enable = !AppConfig.IsApplyPower();
+            AppConfig.SetIntegers(limits.ForProfile(profile));
+            TdpTelemetry.Invalidate();
+            if (enable && AppConfig.IsManualModeRequired())
+            {
+                SetPerformanceMode();
+                return "Saved · applying profile";
+            }
+            await profilePowerGate.WaitAsync();
+            try
+            {
+                bool Current() => edit == Volatile.Read(ref editRevision) && profile == Modes.GetCurrent() && AppConfig.IsApplyPower();
+                if (!Current()) return "";
+                bool accepted = await Task.Run(() => Current() && WritePower(true, limits, profile));
+                if (!Current()) return "";
+                TdpTelemetry.Invalidate();
+                if (!settings.IsDisposed && settings.IsHandleCreated) settings.RefreshSensors(true);
+                if (!accepted) return "Saved · apply unconfirmed";
+                return Program.allyControl is { IsAutoTdpActive: true }
+                    ? $"Auto TDP cap {limits.Sustained} W" : $"Profile target {limits.Sustained} W";
+            }
+            catch (Exception ex)
+            {
+                Logger.WriteLine("Ally power change failed: " + ex.GetType().Name);
+                return "Saved · apply failed";
+            }
+            finally { profilePowerGate.Release(); }
+        }
+
+        public void SetPower(bool launchAsAdmin = false) => WritePower(launchAsAdmin);
+
+        private bool WritePower(bool launchAsAdmin, AllyLimits? edit = null, int profile = -1)
         {
 
             bool allAMD = Program.acpi.IsAllAmdPPT();
             bool isAMD = CpuInfo.IsAMD;
 
-            int limit_total = AppConfig.GetMode("limit_total");
+            int limit_total = edit?.Sustained ?? AppConfig.GetMode("limit_total");
             int limit_cpu = AppConfig.GetMode("limit_cpu");
-            int limit_slow = AppConfig.GetMode("limit_slow");
-            int limit_fast = AppConfig.GetMode("limit_fast");
+            int limit_slow = edit?.Slow ?? AppConfig.GetMode("limit_slow");
+            int limit_fast = edit?.Fast ?? AppConfig.GetMode("limit_fast");
 
             if (limit_slow < 0 || allAMD) limit_slow = limit_total;
 
-            if (limit_total > AsusACPI.MaxTotal) return;
-            if (limit_total < AsusACPI.MinTotal) return;
+            if (limit_total > AsusACPI.MaxTotal) return false;
+            if (limit_total < AsusACPI.MinTotal) return false;
 
-            if (limit_cpu > AsusACPI.MaxCPU) return;
-            if (limit_cpu < AsusACPI.MinCPU) return;
+            if (!AppConfig.IsAlly() && limit_cpu > AsusACPI.MaxCPU) return false;
+            if (!AppConfig.IsAlly() && limit_cpu < AsusACPI.MinCPU) return false;
 
-            if (limit_fast > AsusACPI.MaxTotal) return;
-            if (limit_fast < AsusACPI.MinTotal) return;
+            if (limit_fast > AsusACPI.MaxTotal) return false;
+            if (limit_fast < AsusACPI.MinTotal) return false;
 
-            if (limit_slow > AsusACPI.MaxTotal) return;
-            if (limit_slow < AsusACPI.MinTotal) return;
+            if (limit_slow > AsusACPI.MaxTotal) return false;
+            if (limit_slow < AsusACPI.MinTotal) return false;
 
+            if (edit.HasValue && (profile != Modes.GetCurrent() || !AppConfig.IsApplyPower())) return false;
+            bool applied = false;
             // SPL and SPPT
             if (Program.acpi.IsSupported(AsusACPI.PPT_APUA0))
             {
-                Program.acpi.DeviceSet(AsusACPI.PPT_APUA3, limit_total, "PowerLimit A3");
-                Program.acpi.DeviceSet(AsusACPI.PPT_APUA0, limit_slow, "PowerLimit A0");
-                customPower = limit_total;
+                applied = Program.acpi.DeviceSet(AsusACPI.PPT_APUA3, limit_total, "PowerLimit A3") == 1;
+                applied &= Program.acpi.DeviceSet(AsusACPI.PPT_APUA0, limit_slow, "PowerLimit A0") == 1;
+                customPower = applied ? limit_total : 0;
                 TdpTelemetry.Invalidate();
             }
             else if (isAMD)
             {
                 if (ProcessHelper.IsUserAdministrator())
                 {
-                    SetRyzenPower(true);
+                    applied = SetRyzenPower(true);
                 }
                 else if (launchAsAdmin)
                 {
                     ProcessHelper.RunAsAdmin("cpu");
-                    return;
+                    return false;
                 }
             }
 
@@ -431,10 +484,11 @@ namespace GHelper.Mode
             }
             else if (isAMD && Program.acpi.IsSupported(AsusACPI.PPT_APUC1)) // FPPT boost for non all-amd models
             {
-                Program.acpi.DeviceSet(AsusACPI.PPT_APUC1, limit_fast, "PowerLimit C1");
+                applied &= Program.acpi.DeviceSet(AsusACPI.PPT_APUC1, limit_fast, "PowerLimit C1") == 1;
             }
 
             SetModeLabel();
+            return applied;
 
         }
 

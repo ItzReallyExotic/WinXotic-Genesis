@@ -2,6 +2,8 @@
 
 ## 2.1.0-alpha.5
 
+The center reuses the existing ASUS model feeds, Windows Configuration Manager, System.Management and WinVerifyTrust. Downloads use HttpClient and the built-in ZIP reader. No new runtime service.
+
 Sidebar fitting reuses WinForms controls and the existing HUD pager. No package changes. [Release notes](RELEASE-v2.1.0-alpha.5.md) · [Validation](docs/ALLY-RENDER-AUDIT.md)
 
 ## Automated Ally regression · 2026-12-20

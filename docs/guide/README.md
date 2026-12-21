@@ -127,13 +127,13 @@ Start at **Performance → All**, then use the category tabs to narrow the contr
 | --- | --- |
 | **Power profiles** | Pick a profile such as Silent, Balanced, or Turbo when available. Change one setting at a time so you can compare behavior. |
 | **Fans + Power** | Open this tile for the current profile's available fan, temperature, and power-limit controls. Start with the device defaults and test changes before relying on them in a game. |
-| **CPU Boost and GPU Mode** | Use the relevant tile to see current status and available settings. Follow any confirmation or restart prompt. |
+| **CPU Boost** | Use the CPU Boost tile to view or change the current setting. |
 | **Dynamic TDP and FPS Limit** | In **Frames** or **System**, choose the exposed target FPS for Dynamic TDP. **FPS Limit** is a separate control. On supported hardware it can follow your internal display's refresh rate. |
-| **Display** | Use **Display**, **Refresh Rate**, **Brightness & Color**, and **HDR / Auto HDR settings**. Review the picture before confirming a resolution preview. |
+| **Display** | Use **Display**, **Refresh Rate**, **Brightness & Color**, and **HDR / Auto HDR settings**. WinXotic saves the resolution automatically when Windows reports the requested mode and the layout fits. Otherwise it requests the previous mode. |
 | **GPU and Scaling** | Check the reported **AFMF**, **RSR**, and **RIS** states. A control shown as unavailable depends on hardware or driver support. |
 | **Lossless Scaling** | Run one Lossless Scaling instance. Check the detected shortcut or set a manual override in Settings. Alt+S is only the fallback when the settings file is absent. Focus the game and open the HUD before each toggle. If focus changes, reopen over the game. Confirm the actual scaling state in Lossless Scaling. |
 | **Battery** | Expand **Battery details** for charge, runtime, and supported charge-limit controls. Some controls require administrator access. |
-| **Controller** | Expand **Controller settings** for supported gamepad, mouse, button, and lighting options. Use **Peripherals** for compatible connected accessories. |
+| **Controller** | Expand **Controller settings** for supported gamepad, mouse, button, and lighting options. |
 | **Extra** | Open the dialog for additional controls. Review the labels on your device before changing startup behavior, hotkeys, or hardware settings. |
 
 To move tiles, open **Edit layout**, drag a tile into a new position or onto a category tab, then leave edit mode. **Reset** in edit mode restores the standard arrangement. In **Settings → Cosmic theme**, set the accent and HUD opacity. **Keep Performance HUD on top** and **Limit hardware overlay to games** are in **Settings → HUD and overlay**.
@@ -154,6 +154,19 @@ To move tiles, open **Edit layout**, drag a tile into a new position or onto a c
 | **Tools** | Shows utilities and supported device features such as AniMe Matrix or rear lighting when available. |
 | **Settings** | Contains appearance, overlay, keyboard and lighting, library settings, startup, and application information. |
 | **Power menu** | Opens **Hide HUD**, **Lock Windows**, **Sleep**, **Restart**, and **Shut down**. Save your work before choosing a Windows power action. |
+
+### Driver & Firmware Center
+
+Open **Settings → Drivers & Firmware** or **Tools → Drivers**. The center checks the ASUS catalogs for the detected model each time you open it. Choose **Check now** to refresh. The **Drivers** and **Firmware** filters show installed and published versions side by side.
+
+| Color | Status | Meaning |
+| --- | --- | --- |
+| Green | Up to date | The installed version matches or exceeds the listed release. |
+| Blue | Pending | Download, setup or restart verification is pending. |
+| Red | Needs update | A matching component has a confirmed newer version. |
+| Gray | Review | Versions are missing or cannot be compared reliably. |
+
+Use **Download** to fetch a supported ASUS package in WinXotic. **Run setup** opens the verified vendor installer. Follow its prompts. Save work first and keep AC connected for firmware. Check again after restarting. A failed check is incomplete. It does not mean every component is current.
 
 ## 7. Start at sign-in, update, or remove WinXotic
 

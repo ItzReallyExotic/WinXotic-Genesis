@@ -4,6 +4,10 @@ Windows x64 · Unsigned prerelease · Supersedes Alpha 4
 
 ## Changes
 
+- Open Settings → Drivers & Firmware for automatic checks. Green indicates current, blue pending, red a confirmed newer version and gray an uncertain comparison. Supported ASUS packages download in the hub. Run setup opens the verified vendor installer.
+- Ally power sliders apply and remember limits per profile. Restore stock power clears the override without resetting fan curves.
+- The resolution selector saves automatically after Windows mode and layout checks. Removed duplicate Peripherals and GPU Mode cards.
+
 - Side Hub uses buffered painting with Atmosphere active. Recently Played retains simultaneous previews and opens a paired full trailer on focus even if the preview has audio.
 - Fans and Power and eight other settings pages fit below Back. Sidebar icons resize and additional game tiles use Previous and Next.
 - Atmosphere saves location separately from forecast data. The Ally X TDP bar ignores inactive saved limits.

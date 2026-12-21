@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>annotations</Nullable>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="System.Management" Version="10.0.12" />
+    <Compile Include="../../app/UpdatesController.cs;../../app/AutoUpdate/AsusPackage.cs;../../app/AutoUpdate/UpdatePublisher.cs;../../app/Updates.cs;../../app/Updates.Designer.cs" />
+  </ItemGroup>
+</Project>

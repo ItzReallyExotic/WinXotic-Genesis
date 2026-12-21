@@ -16,10 +16,10 @@ public partial class SettingsForm
         var resolution = new ControllerComboBox { AccessibleName = "Display resolution", DropDownStyle = ComboBoxStyle.DropDownList };
         cosmicResolution = resolution;
         resolution.DropDown += (_, _) => RefreshCosmicResolutions();
-        resolution.SelectionChangeCommitted += (_, _) =>
+        resolution.SelectionChangeCommitted += async (_, _) =>
         {
             if (resolution.SelectedItem is CosmicDisplayModes.Resolution mode && resolutionDevice is { } device)
-                PreviewCosmicResolution(device, mode);
+                await PreviewCosmicResolution(device, mode);
         };
         resolution.VisibleChanged += (_, _) =>
         {
@@ -79,7 +79,7 @@ public partial class SettingsForm
                 () => ButtonOverlay_Click(this, EventArgs.Empty), HudFilter.Frames);
         }
         AddHudAction(buttonKeyboard, HudFilter.System, HudGlyph.Settings);
-        AddHudSection(panelGPU, HudPage.Quick, HudGlyph.Chip, "GPU Mode", HudFilter.Gpu);
+
         AddCosmicAction(HudPage.Quick, HudGlyph.Sun, "HDR / Auto HDR settings",
             () => OpenCosmicTarget("ms-settings:display-advancedgraphics-default"), HudFilter.Display);
 
@@ -133,85 +133,93 @@ public partial class SettingsForm
         finally { list.EndUpdate(); }
     }
 
-    private void PreviewCosmicResolution(string device, CosmicDisplayModes.Resolution resolution)
+    private async Task<bool> PreviewCosmicResolution(string device, CosmicDisplayModes.Resolution resolution)
     {
+        if (changingResolution) return false;
         changingResolution = true;
+        string ownerDevice = Screen.FromControl(this).DeviceName;
         try
         {
             if (!CosmicDisplayModes.TryPreviewResolution(device, resolution, out var previous, out var chosen, out int error))
             {
                 if (error != 0) ShowMessage($"Windows could not apply this resolution ({error}).", "Display");
-                return;
+                return error == 0;
             }
 
-            bool keep = false;
+            bool attemptedSave = false;
             bool committed = false;
             try
             {
-                keep = ConfirmCosmicResolution(resolution);
-                if (keep) committed = CosmicDisplayModes.CommitResolution(device, chosen);
+                // Let Windows deliver display and DPI changes before measuring the new layout.
+                await Task.Yield();
+                if (ResolutionFits(device, ownerDevice, resolution, chosen))
+                {
+                    attemptedSave = true;
+                    if (CosmicDisplayModes.CommitResolution(device, chosen))
+                    {
+                        await Task.Yield();
+                        committed = ResolutionFits(device, ownerDevice, resolution, chosen);
+                    }
+                }
             }
             finally
             {
-                if (!committed) CosmicDisplayModes.RestoreResolution(device, previous, persist: keep);
+                if (!committed)
+                {
+                    CosmicDisplayModes.RestoreResolution(device, previous, persist: attemptedSave);
+                    await Task.Yield();
+                    if (!IsDisposed && !Disposing) RefitDisplay(ownerDevice);
+                }
             }
-
-            if (keep && !committed)
-                ShowMessage("Windows could not save the new resolution and attempted to restore the previous mode.", "Display");
+            if (!committed && !IsDisposed && !Disposing)
+                ShowMessage("The new display mode could not be verified. WinXotic requested the previous mode.", "Display");
+            return committed;
+        }
+        catch (Exception ex)
+        {
+            Logger.Capture("Resolution change", ex);
+            return false;
         }
         finally
         {
             changingResolution = false;
-            DockHud(Screen.FromControl(this));
-            RefreshCosmicResolutions();
-            SyncCosmicDisplayRefresh();
+            if (!IsDisposed && !Disposing)
+            {
+                RefreshCosmicResolutions();
+                SyncCosmicDisplayRefresh();
+            }
         }
     }
 
-    private bool ConfirmCosmicResolution(CosmicDisplayModes.Resolution resolution)
+    private bool ResolutionFits(string device, string ownerDevice, CosmicDisplayModes.Resolution requested,
+        DisplayNative.DEVMODE chosen)
     {
-        using var confirmation = new RForm
-        {
-            Text = "Confirm resolution",
-            ClientSize = new Size(HudPixels(315), HudPixels(101)),
-            FormBorderStyle = FormBorderStyle.FixedDialog,
-            ShowInTaskbar = false,
-            MinimizeBox = false,
-            MaximizeBox = false,
-            StartPosition = FormStartPosition.CenterScreen
-        };
-        var message = CreateHudLabel("", 10, HudText);
-        message.Dock = DockStyle.Fill;
-        message.TextAlign = ContentAlignment.MiddleCenter;
-        var keep = new RButton { Text = "Keep", Dock = DockStyle.Right, Width = HudPixels(95) };
-        var revert = new RButton { Text = "Revert", DialogResult = DialogResult.Cancel, Dock = DockStyle.Left, Width = HudPixels(95) };
-        var actions = new Panel { Dock = DockStyle.Bottom, Height = HudPixels(36), Padding = new Padding(HudPixels(5)) };
-        actions.Controls.Add(keep);
-        actions.Controls.Add(revert);
-        confirmation.Controls.Add(message);
-        confirmation.Controls.Add(actions);
-        confirmation.AcceptButton = revert;
-        confirmation.CancelButton = revert;
-        confirmation.ActiveControl = revert;
+        if (IsDisposed || Disposing || !Visible ||
+            !CosmicDisplayModes.IsCurrentMode(device, chosen, chosen.dmDisplayFrequency)) return false;
+        var target = Screen.AllScreens.FirstOrDefault(s => s.DeviceName == device);
+        if (target == null || target.Bounds.Size != new Size(requested.Width, requested.Height)) return false;
+        return RefitDisplay(ownerDevice);
+    }
 
-        var deadline = Environment.TickCount64 + 15000;
-        bool explicitlyKept = false;
-        keep.Click += (_, _) =>
+    private bool RefitDisplay(string ownerDevice)
+    {
+        var monitor = Screen.AllScreens.FirstOrDefault(s => s.DeviceName == ownerDevice);
+        if (monitor == null) return false;
+        if (consoleHome is { Visible: true } home)
         {
-            explicitlyKept = Environment.TickCount64 < deadline;
-            confirmation.DialogResult = explicitlyKept ? DialogResult.OK : DialogResult.Cancel;
-        };
-        using var timer = new System.Windows.Forms.Timer { Interval = 200 };
-        void UpdateCountdown()
-        {
-            int seconds = (int)Math.Ceiling((deadline - Environment.TickCount64) / 1000d);
-            message.Text = $"Keep {resolution}? Reverting in {Math.Max(0, seconds)} s.";
-            if (seconds <= 0) confirmation.DialogResult = DialogResult.Cancel;
+            Bounds = monitor.Bounds;
+            PerformLayout();
+            home.PerformLayout();
+            return Bounds == monitor.Bounds && home.ClientSize == ClientSize;
         }
-        timer.Tick += (_, _) => UpdateCountdown();
-        UpdateCountdown();
-        timer.Start();
-        return GHelper.UI.ScreenNavigation.Show(this, confirmation) == DialogResult.OK && explicitlyKept;
+        if (ScreenNavigation.HasChildRoute(this)) return false;
+        DockHud(monitor);
+        PerformLayout();
+        LayoutHudCards();
+        if (hudViewport is not { Visible: true } viewport || !monitor.WorkingArea.Contains(Bounds)) return false;
+        return RouteLayout.FitsViewport(ClientRectangle, RectangleToClient(viewport.RectangleToScreen(viewport.ClientRectangle)),
+            // LayoutHudCards sets unavailable hardware sections to Rectangle.Empty.
+            viewport.Controls.Cast<Control>().Where(c => c.Visible && !c.Bounds.IsEmpty).Select(c => c.Bounds));
     }
 
     private void InitializeCosmicLcdBrightness()

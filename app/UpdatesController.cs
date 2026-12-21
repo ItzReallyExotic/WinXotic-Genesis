@@ -5,12 +5,12 @@ using System.Net;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 
 namespace GHelper
 {
     public class UpdatesController
     {
+        public const int STATUS_PENDING = 0;
         public const int STATUS_NEW = 1;
         public const int STATUS_UPTODATE = -1;
         public const int STATUS_NOT_FOUND = 2;
@@ -22,18 +22,19 @@ namespace GHelper
             public string title;
             public string version;
             public string downloadUrl;
+            public string sha256;
+            public string size;
+            public string? installed;
+            public bool firmware;
             public string date;
             public string[] hardwares;
             public int status;
-            public string tip;
         }
 
         struct LocalDriver
         {
             public string matchId;
             public string version;
-            public bool isExtension;
-            public string entry;
         }
 
         static readonly string[] SkipList = { "Armoury Crate & Aura Creator Installer", "MyASUS", "ASUS Smart Display Control", "Aura Wallpaper", "Virtual Pet", "Virtual Pet- Ultimate Edition", "Armoury Crate Control Interface", "Virtual Assistant" };
@@ -42,7 +43,7 @@ namespace GHelper
 
         static HttpClient CreateHttpClient()
         {
-            var client = new HttpClient(new HttpClientHandler { AutomaticDecompression = DecompressionMethods.All });
+            var client = new HttpClient(new HttpClientHandler { AutomaticDecompression = DecompressionMethods.All, AllowAutoRedirect = false });
             client.DefaultRequestHeaders.AcceptEncoding.ParseAdd("gzip, deflate, br");
             client.DefaultRequestHeaders.Add("User-Agent", "C# App");
             return client;
@@ -50,7 +51,9 @@ namespace GHelper
 
         public async Task<List<DriverUpdate>> FetchUpdates(string url, CancellationToken token = default)
         {
-            Logger.WriteLine(url);
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var endpoint) || endpoint.Scheme != "https" ||
+                endpoint.Host != "rog.asus.com" || !endpoint.IsDefaultPort || endpoint.UserInfo.Length != 0)
+                throw new InvalidDataException("Unexpected ASUS catalog address.");
             var json = await _httpClient.GetStringAsync(url, token);
             var data = JsonSerializer.Deserialize<JsonElement>(json);
             var result = data.GetProperty("Result");
@@ -73,16 +76,15 @@ namespace GHelper
 
                 var categoryName = groups[i].GetProperty("Name").ToString();
                 var files = groups[i].GetProperty("Files");
-                var oldTitle = "";
 
                 for (int j = 0; j < files.GetArrayLength(); j++)
                 {
                     var file = files[j];
-                    var title = file.GetProperty("Title").ToString();
-                    var version = file.GetProperty("Version").ToString().Replace("V", "");
+                    var title = file.GetProperty("Title").ToString().Trim();
+                    var version = file.GetProperty("Version").ToString().Trim().TrimStart('v', 'V');
                     if (title.Contains("Realtek LAN")) title += " " + Major(version);
 
-                    if (oldTitle != title && !SkipList.Contains(title) && !title.Contains("Armoury Crate"))
+                    if (!SkipList.Contains(title) && !title.Contains("Armoury Crate") && !title.Contains("EZ Flash", StringComparison.OrdinalIgnoreCase))
                     {
                         updates.Add(new DriverUpdate
                         {
@@ -90,112 +92,86 @@ namespace GHelper
                             title = title,
                             version = version,
                             downloadUrl = file.GetProperty("DownloadUrl").GetProperty("Global").ToString(),
+                            sha256 = file.TryGetProperty("sha256", out var hash) ? hash.ToString().Trim() : "",
+                            size = file.TryGetProperty("FileSize", out var size) ? size.ToString() : "",
                             date = file.GetProperty("ReleaseDate").ToString(),
-                            hardwares = ParseHardwares(file.GetProperty("HardwareInfoList")),
-                            tip = version,
+                            hardwares = file.TryGetProperty("HardwareInfoList", out var ids) ? ParseHardwares(ids) : [],
+
                             status = STATUS_NOT_FOUND,
                         });
                     }
-
-                    oldTitle = title;
                 }
             }
 
-            return updates;
+            if (updates.Count == 0) throw new InvalidDataException("Empty ASUS catalog.");
+            return updates.GroupBy(item => item.title, StringComparer.OrdinalIgnoreCase)
+                .Select(group => group.OrderByDescending(item => Comparable(item.version))
+                    .ThenByDescending(item => item.date).First()).ToList();
         }
 
-        public void ResolveStatus(List<DriverUpdate> updates, int type, string bios, CancellationToken token = default)
+        internal static Version? Comparable(string? value)
         {
-            if (type != 0)
-            {
-                for (int n = 0; n < updates.Count; n++)
-                {
-                    var u = updates[n];
-                    var version = type != 1 ? null
-                        : u.title.Contains("MCU") ? McuFirmwareVersion()
-                        : u.title.Contains("Firmware") ? FirmwareVersion(u.title)
-                        : bios;
-                    if (version is not null && int.TryParse(u.version, out var sv) && int.TryParse(version, out var iv))
-                    {
-                        u.status = sv > iv ? STATUS_NEW : STATUS_UPTODATE;
-                        u.tip = "Download: " + u.version + "\n" + "Installed: " + version;
-                        Logger.WriteLine(u.title + " " + u.version + " vs " + version + " = " + u.status);
-                    }
-                    updates[n] = u;
-                }
-                return;
-            }
+            string text = (value ?? "").Trim().TrimStart('v', 'V');
+            if (int.TryParse(text, out int single) && single >= 0) return new Version(single, 0, 0, 0);
+            if (!Version.TryParse(text, out var v)) return null;
+            return new Version(v.Major, v.Minor, Math.Max(0, v.Build), Math.Max(0, v.Revision));
+        }
 
-            var inventory = BuildInventory();
-            var installed = new string?[updates.Count];
-            var source = new string?[updates.Count];
-            var needStaged = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        internal static int Compare(string? installed, string offered, bool firmware)
+        {
+            var active = Comparable(installed);
+            var vendor = Comparable(offered);
+            if (active == null || vendor == null) return STATUS_NOT_FOUND;
+            if (firmware && (installed!.Contains('.') || offered.Contains('.')) &&
+                installed.Count(c => c == '.') != offered.Count(c => c == '.')) return STATUS_NOT_FOUND;
+            if (active >= vendor) return STATUS_UPTODATE;
+            // Driver bundles may number releases differently from the active component.
+            if (!firmware && active.Major != vendor.Major) return STATUS_NOT_FOUND;
+            return STATUS_NEW;
+        }
+
+        public void ResolveStatus(List<DriverUpdate> updates, int type, string bios, CancellationToken token = default, string? model = null)
+        {
+            var inventory = type == 0 ? BuildInventory() : new List<LocalDriver>();
+            if (type == 0 && inventory.Count == 0)
+                throw new InvalidOperationException("Windows device inventory unavailable.");
             for (int n = 0; n < updates.Count; n++)
             {
                 token.ThrowIfCancellationRequested();
-                installed[n] = ResolveInstalledVersion(inventory, updates[n], out source[n]);
-                if ((installed[n] is null || Major(installed[n]!) != Major(updates[n].version)) && updates[n].hardwares.Length > 0)
-                    foreach (var h in updates[n].hardwares) needStaged.Add(h);
-            }
-
-            HideAbsentAdapters(updates, inventory, installed, needStaged);
-
-            var staged = needStaged.Count > 0 ? BuildStagedVersions(needStaged, token) : null;
-
-            HashSet<string>? packages = null;
-            for (int n = 0; n < updates.Count; n++)
-            {
                 var u = updates[n];
-                if (u.status == STATUS_HIDDEN) continue;
-
-                var version = installed[n];
-                if ((version is null || Major(version) != Major(u.version)) && staged is not null && u.hardwares.Length > 0)
+                u.firmware = type == 1;
+                if (u.firmware)
                 {
-                    var stagedVersion = MaxVersion(u.hardwares.Where(staged.ContainsKey).Select(h => staged[h]).Where(v => Major(v) == Major(u.version)));
-                    if (stagedVersion is not null)
+                    u.installed = u.title.Contains("MCU", StringComparison.OrdinalIgnoreCase) ? McuFirmwareVersion(model)
+                        : u.title.Contains("BIOS", StringComparison.OrdinalIgnoreCase) ? bios
+                        : u.title.Contains("Firmware", StringComparison.OrdinalIgnoreCase) ? FirmwareVersion(u.title)
+                        : null;
+                }
+                else if (u.title.Contains("MCU", StringComparison.OrdinalIgnoreCase) || u.hardwares.Length == 0)
+                {
+                    // The MCU appears again in the software feed, often with an older tool.
+                    // Store apps and utilities without a device ID are not driver updates.
+                    u.status = STATUS_HIDDEN;
+                    updates[n] = u;
+                    continue;
+                }
+                else
+                {
+                    var ids = u.hardwares.ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    var devices = inventory.Where(d => ids.Contains(d.matchId)).ToArray();
+                    if (devices.Length == 0)
                     {
-                        version = stagedVersion;
-                        source[n] = "driver store";
+                        u.status = STATUS_HIDDEN;
+                        updates[n] = u;
+                        continue;
                     }
+                    var active = devices.Select(d => d.version).Distinct().ToArray();
+                    // Multiple components sharing a hardware ID are not one comparable version.
+                    u.installed = active.Length == 1 ? active[0] : null;
                 }
-
-                if (version is not null && Version.TryParse(u.version, out var sv) && Version.TryParse(version, out var iv))
-                {
-                    u.status = sv > iv ? STATUS_NEW : STATUS_UPTODATE;
-                    u.tip = "Download: " + u.version + "\n" + "Installed: " + version;
-                    Logger.WriteLine(u.title + " " + u.version + " vs " + version + " (" + source[n] + ") = " + u.status);
-                }
-                // store apps have no versions
-                else if (u.version.Contains("store", StringComparison.OrdinalIgnoreCase) && IsStoreAppInstalled(packages ??= GetInstalledPackages(), u.title))
-                {
-                    u.status = STATUS_UPTODATE;
-                    Logger.WriteLine(u.title + " [store package] = " + u.status);
-                }
+                u.status = Compare(u.installed, u.version, u.firmware);
 
                 updates[n] = u;
-            }
-        }
-
-        static void HideAbsentAdapters(List<DriverUpdate> updates, List<LocalDriver> inventory, string?[] installed, HashSet<string> needStaged)
-        {
-            foreach (var keys in new[] { new[] { "Bluetooth" }, new[] { "WLAN", "Wireless LAN", "Wi-Fi", "WiFi" }, new[] { "Realtek LAN" }, new[] { "Card Reader", "CardReader" } })
-            {
-                var members = Enumerable.Range(0, updates.Count)
-                    .Where(n => updates[n].hardwares.Length > 0 && keys.Any(k => updates[n].title.Contains(k, StringComparison.OrdinalIgnoreCase)))
-                    .ToList();
-                var radio = inventory.Where(d => !d.isExtension && keys.Any(k => d.entry.Contains(k, StringComparison.OrdinalIgnoreCase)))
-                    .OrderBy(d => d.entry.StartsWith("Microsoft")).FirstOrDefault();
-                if (!members.Any(n => installed[n] is not null) && radio.entry is null) continue;
-                bool sameMajor = members.Any(n => installed[n] is not null && Major(updates[n].version) == Major(installed[n]!));
-
-                foreach (var n in members.Where(n => installed[n] is null || (sameMajor && Major(updates[n].version) != Major(installed[n]!))))
-                {
-                    var u = updates[n];
-                    u.status = STATUS_HIDDEN;
-                    foreach (var h in u.hardwares) needStaged.Remove(h);
-                    Logger.WriteLine(u.title + " = hidden, detected: " + radio.entry);
-                    updates[n] = u;
-                }
             }
         }
 
@@ -204,62 +180,11 @@ namespace GHelper
             if (hardwares.ValueKind != JsonValueKind.Array) return Array.Empty<string>();
             var list = new List<string>();
             for (int k = 0; k < hardwares.GetArrayLength(); k++)
-                list.Add(CleanupDeviceId(hardwares[k].GetProperty("hardwareid").ToString()));
-            return list.ToArray();
+                if (hardwares[k].TryGetProperty("hardwareid", out var id)) list.Add(id.ToString().Trim());
+            return list.Where(id => !string.IsNullOrWhiteSpace(id)).ToArray();
         }
 
-        static string? ResolveInstalledVersion(List<LocalDriver> inventory, DriverUpdate item, out string? source)
-        {
-            source = null;
-            if (item.hardwares.Length > 0)
-            {
-                var matched = inventory.Where(d => item.hardwares.Any(id => d.matchId.Contains(id, StringComparison.OrdinalIgnoreCase))).ToList();
-                if (matched.Count == 0) return null;
-
-                // match major version
-                int major = Major(item.version);
-                var pool = matched.Where(d => Major(d.version) == major).ToList();
-                if (pool.Count == 0) pool = matched.Where(d => !d.isExtension || Major(d.version) > major).ToList();
-                if (pool.Count == 0) pool = matched;
-                return MaxVersion(pool, out source);
-            }
-
-            // no hardware id in the API (Dolby, displayHDR)
-            var key = item.title.Split(' ')[0];
-            if (key.Length < 3) return null;
-            return MaxVersion(inventory.Where(d => d.isExtension && Major(d.version) == Major(item.version) && d.entry.Contains(key, StringComparison.OrdinalIgnoreCase)).ToList(), out source);
-        }
-
-        static int Major(string version) => Version.TryParse(version, out var v) ? v.Major : -1;
-
-        static string? MaxVersion(IEnumerable<string> versions)
-        {
-            Version? best = null;
-            string? bestString = null;
-            foreach (var version in versions)
-                if (Version.TryParse(version, out var v) && (best is null || v > best))
-                {
-                    best = v;
-                    bestString = version;
-                }
-            return bestString;
-        }
-
-        static string? MaxVersion(List<LocalDriver> drivers, out string? source)
-        {
-            source = null;
-            var version = MaxVersion(drivers.Select(d => d.version));
-            if (version is null) return null;
-            var d = drivers.First(x => x.version == version);
-            source = !d.isExtension ? "device driver " + d.matchId : d.matchId.Length == 0 ? "registry " + d.entry : "device extension " + d.entry;
-            return version;
-        }
-
-        static string CleanupDeviceId(string input)
-        {
-            int index = input.IndexOf("&REV_");
-            return index != -1 ? input.Substring(0, index) : input;
-        }
+        static int Major(string version) => Comparable(version)?.Major ?? -1;
 
         List<LocalDriver> BuildInventory()
         {
@@ -272,36 +197,41 @@ namespace GHelper
                 var version = PropString(GetDevNodeProperty(devInst, DEVPKEY_Device_DriverVersion));
                 if (version is not null)
                 {
-                    var desc = PropString(GetDevNodeProperty(devInst, DEVPKEY_Device_DeviceDesc)) ?? "";
-                    foreach (var hwid in PropList(GetDevNodeProperty(devInst, DEVPKEY_Device_HardwareIds)))
-                        list.Add(new LocalDriver { matchId = hwid, version = version, isExtension = false, entry = desc });
-                }
 
-                foreach (var entry in PropList(GetDevNodeProperty(devInst, DEVPKEY_Device_ExtendedConfigurationIds)))
-                {
-                    // entry: <inf>:<matchId>,<section>,<date>,<version>
-                    int colon = entry.IndexOf(':');
-                    if (colon < 0) continue;
-                    var parts = entry.Substring(colon + 1).Split(',');
-                    if (parts.Length >= 2 && Version.TryParse(parts[^1], out _))
-                        list.Add(new LocalDriver { matchId = parts[0], version = parts[^1], isExtension = true, entry = entry });
+                    foreach (var hwid in PropList(GetDevNodeProperty(devInst, DEVPKEY_Device_HardwareIds)))
+                        list.Add(new LocalDriver { matchId = hwid, version = version });
                 }
             }
-
-            AddAsusInstalledVersions(list);
             return list;
         }
 
-        static string? McuFirmwareVersion()
+        internal static string? CurrentMcu(string? model, string? full, string? current)
         {
-            const string k = @"HKEY_LOCAL_MACHINE\SOFTWARE\ASUS\FWVersion\ROGMCUFW";
-            var raw = (Registry.GetValue(k, "Main FW version", null) ?? Registry.GetValue(k, "FW version", null)) as string;
-            return string.IsNullOrEmpty(raw) ? null : raw.Split('.')[^1];
+            // ASUS leaves FW version at the previous value after an MCU update.
+            // Never compare a legacy field against a conflicting current reading.
+            if (!string.IsNullOrWhiteSpace(full))
+            {
+                var parts = full.Trim().Split('.');
+                if (parts.Length < 2 || (!string.IsNullOrEmpty(model) &&
+                    !string.Equals(parts[^2], model, StringComparison.OrdinalIgnoreCase))) return null;
+                if (Comparable(parts[^1]) == null || (!string.IsNullOrWhiteSpace(current) &&
+                    Comparable(current) != Comparable(parts[^1]))) return null;
+                return parts[^1];
+            }
+            if (!string.IsNullOrWhiteSpace(current)) return current.Trim();
+            return null;
+        }
+
+        static string? McuFirmwareVersion(string? model)
+        {
+            using var key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\ASUS\FWVersion\ROGMCUFW");
+            return CurrentMcu(model, key?.GetValue("CurrentFullVersion")?.ToString(),
+                key?.GetValue("CurrentVersion")?.ToString());
         }
 
         static string? FirmwareVersion(string title)
         {
-            var key = title.Split('_', ' ')[0];
+            var key = title.Trim();
             if (key.Length < 2) return null;
 
             foreach (var deviceId in GetPresentDeviceIds())
@@ -310,81 +240,14 @@ namespace GHelper
                 if (CM_Locate_DevNodeW(out uint devInst, deviceId, 0) != 0) continue;
 
                 var name = PropString(GetDevNodeProperty(devInst, DEVPKEY_Device_DeviceDesc));
-                if (name is null || !name.Contains(key, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!string.Equals(name, key, StringComparison.OrdinalIgnoreCase)) continue;
                 if (PropString(GetDevNodeProperty(devInst, DEVPKEY_Device_DriverProvider)) == "Microsoft") continue;
 
                 var version = PropString(GetDevNodeProperty(devInst, DEVPKEY_Device_DriverVersion));
-                Logger.WriteLine(name + " " + version + " " + deviceId);
-                return version?.Split('.')[^1];
+
+                return version;
             }
             return null;
-        }
-
-        static void AddAsusInstalledVersions(List<LocalDriver> list)
-        {
-            try
-            {
-                using var asus = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\ASUS");
-                if (asus is null) return;
-                foreach (var name in asus.GetSubKeyNames())
-                {
-                    using var sub = asus.OpenSubKey(name);
-                    if (sub?.GetValue("DisplayVersion") is string ver && Version.TryParse(ver, out _))
-                        list.Add(new LocalDriver { matchId = "", version = ver, isExtension = true, entry = name });
-                }
-            }
-            catch (Exception ex) { Logger.WriteLine(ex.ToString()); }
-        }
-
-        static Dictionary<string, string> BuildStagedVersions(HashSet<string> hardwares, CancellationToken token)
-        {
-            var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            string[] files;
-            try { files = Directory.GetFiles(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "INF"), "oem*.inf"); }
-            catch { return map; }
-
-            foreach (var file in files)
-            {
-                token.ThrowIfCancellationRequested();
-                string text;
-                try
-                {
-                    if (new FileInfo(file).Length > 2 * 1024 * 1024) continue;
-                    text = File.ReadAllText(file);
-                }
-                catch { continue; }
-
-                if (!hardwares.Any(id => text.Contains(id, StringComparison.OrdinalIgnoreCase))) continue;
-
-                var version = Regex.Match(text, @"DriverVer\s*=[^,\r\n]*,\s*([0-9][0-9.]*)").Groups[1].Value;
-                if (!Version.TryParse(version, out var parsed)) continue;
-
-                foreach (var id in hardwares.Where(id => text.Contains(id, StringComparison.OrdinalIgnoreCase)))
-                    if (!map.TryGetValue(id, out var current) || parsed > Version.Parse(current))
-                        map[id] = version;
-
-                Logger.WriteLine("Staged " + Path.GetFileName(file) + " " + version);
-            }
-
-            return map;
-        }
-
-        static bool IsStoreAppInstalled(HashSet<string> packages, string title)
-        {
-            var key = title.Split(' ')[0];
-            return key.Length >= 3 && packages.Any(p => p.Contains(key, StringComparison.OrdinalIgnoreCase));
-        }
-
-        static HashSet<string> GetInstalledPackages()
-        {
-            var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            try
-            {
-                using var key = Registry.CurrentUser.OpenSubKey(@"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages");
-                if (key is not null) foreach (var name in key.GetSubKeyNames()) set.Add(name);
-            }
-            catch (Exception ex) { Logger.WriteLine(ex.ToString()); }
-            return set;
         }
 
         public string GetSerialNumber()
@@ -414,7 +277,6 @@ namespace GHelper
         static readonly DEVPROPKEY DEVPKEY_Device_HardwareIds = new() { fmtid = new Guid("a45c254e-df1c-4efd-8020-67d146a850e0"), pid = 3 };
         static readonly DEVPROPKEY DEVPKEY_Device_DriverVersion = new() { fmtid = new Guid("a8b865dd-2e3d-4094-ad97-e593a70c75d6"), pid = 3 };
         static readonly DEVPROPKEY DEVPKEY_Device_DriverProvider = new() { fmtid = new Guid("a8b865dd-2e3d-4094-ad97-e593a70c75d6"), pid = 9 };
-        static readonly DEVPROPKEY DEVPKEY_Device_ExtendedConfigurationIds = new() { fmtid = new Guid("540b947e-8b40-45bc-a8a2-6a0b894cbda2"), pid = 15 };
 
         const uint CM_GETIDLIST_FILTER_PRESENT = 0x00000100;
 

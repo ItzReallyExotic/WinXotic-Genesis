@@ -2,6 +2,10 @@
 
 ## 2.1.0-alpha.5
 
+- Open Settings → Drivers & Firmware for automatic checks. Green indicates current, blue pending, red a confirmed newer version and gray an uncertain comparison. Supported ASUS packages download in the hub. Run setup opens the verified vendor installer.
+- Ally power sliders apply and remember limits per profile. Restore stock power clears the override without resetting fan curves.
+- The resolution selector saves automatically after Windows mode and layout checks. Removed duplicate Peripherals and GPU Mode cards.
+
 Sized the sidebar rail to visible icons and paged overflowing cards and game shelves. Fans and Power reserves both columns. Nine settings routes fit the space below Back. Focused trailers now work with audio-bearing previews. Buffered Atmosphere repainting, persisted weather location, included Recomp media and refreshed TDP targets. [Release notes](RELEASE-v2.1.0-alpha.5.md) · [Validation](docs/ALLY-RENDER-AUDIT.md)
 
 ## 2.1.0-alpha.4 · 21 December 2026
