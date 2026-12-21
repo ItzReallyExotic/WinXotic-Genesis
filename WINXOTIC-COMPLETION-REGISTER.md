@@ -4,6 +4,8 @@
 
 Prerelease only. The automated series and its unresolved issues are recorded in the validation report. The prior stable release remains available.
 
+PASS for in-place portable upgrade on the primary Ally X, all 763 file hashes, two responding startup processes and Vulkan ready. Clean setup, uninstallation and second-device acceptance remain open.
+
 [Release notes](RELEASE-v2.1.0-alpha.4.md) · [Validation](docs/AXIOM-ISOLATED-REGRESSION.md) · [Tracker](TRACKER.md) · [Handoff](HANDOFF.md) · [Changelog](CHANGELOG.md)
 
 ## Earlier records

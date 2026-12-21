@@ -4,6 +4,8 @@
 
 The release branch and tag are releases/v2.1.0-alpha.4 and v2.1.0-alpha.4. The tag identifies a clean snapshot of the tested source. Use the attached SHA256SUMS.txt for binaries. Preserve the stable tag. Continue with isolated automated tests. First measure immediate cold requests, then profile frame pacing under simultaneous inference and playback, then verify provisioning and rollback in a separate Windows environment. Do not include personal data in fixtures.
 
+Published source snapshot 15e001272d7739ae018de91bcdc4c8f85f32312f. The primary Ally X uses the existing installation folder and scheduled tasks with the updated payload. The legacy uninstall entry can display 2.0.0. Check executable product version and the running processes to identify the active build. The previous files and per-user configuration were backed up locally.
+
 [Release notes](RELEASE-v2.1.0-alpha.4.md) · [Validation](docs/AXIOM-ISOLATED-REGRESSION.md) · [Tracker](TRACKER.md) · [Handoff](HANDOFF.md) · [Changelog](CHANGELOG.md)
 
 ## Earlier records

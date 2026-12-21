@@ -4,6 +4,8 @@
 
 Verified in the isolated regression series — 240 managed checks, 72 service checks, 22 segmentation and related checks, 39 controller steps, 13 preset previews and ten simultaneous spoken turns. Open — immediate cold latency, frame pacing, extended battery, clean install and migration. Signing remains outstanding.
 
+Verified on the primary Ally X via an in-place portable update. Both scheduled tasks run 2.1.0-alpha.4. All 763 files match the package. A clean setup on a second device remains open.
+
 [Release notes](RELEASE-v2.1.0-alpha.4.md) · [Validation](docs/AXIOM-ISOLATED-REGRESSION.md) · [Tracker](TRACKER.md) · [Handoff](HANDOFF.md) · [Changelog](CHANGELOG.md)
 
 ## Earlier records
