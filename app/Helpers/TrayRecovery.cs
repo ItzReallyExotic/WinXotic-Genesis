@@ -49,6 +49,9 @@ internal static class TrayRecovery
         using var tray = Process.GetProcessById(id);
         if (id == self.Id || tray.SessionId != self.SessionId || tray.StartTime.ToFileTimeUtc() != started ||
             !string.Equals(tray.MainModule?.FileName, Environment.ProcessPath, StringComparison.OrdinalIgnoreCase)) return;
+        // GetProcessById has no persistent handle. Retain it across the wait so
+        // ExitCode stays readable after Windows removes the process from its PID table.
+        _ = tray.SafeHandle;
         var timer = Stopwatch.StartNew();
         tray.WaitForExit();
         if (tray.ExitCode == 0) return;

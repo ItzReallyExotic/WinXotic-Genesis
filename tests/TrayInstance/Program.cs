@@ -1,6 +1,22 @@
 using System.Diagnostics;
 using GHelper.Helpers;
 
+if (args is ["--watch-tray", ..]) {
+    try { TrayRecovery.Watch(args, Console.WriteLine); return 0; }
+    catch (Exception ex) { File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "test-watch-error.txt"), ex.ToString()); return 1; }
+}
+if (args is ["--recovered", "1"])
+{
+    using var ready = EventWaitHandle.OpenExisting(Environment.GetEnvironmentVariable("WX_TEST_SIGNAL")!);
+    ready.Set();
+    return 0;
+}
+if (args is ["--test-crash"])
+{
+    TrayRecovery.Arm(0);
+    Thread.Sleep(2500);
+    return 17;
+}
 if (args.Length == 2)
 {
     using var other = new TrayInstance(args[0]);
@@ -20,6 +36,15 @@ void Check(Process child)
 {
     using (child)
         if (!child.WaitForExit(15000) || child.ExitCode != 0) throw new Exception("Unexpected ownership");
+}
+using (var signal = new EventWaitHandle(false, EventResetMode.ManualReset, name + ".Recovered"))
+{
+    var crash = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, ArgumentList = { "--test-crash" } };
+    crash.Environment["WX_TEST_SIGNAL"] = name + ".Recovered";
+    using var victim = Process.Start(crash)!;
+    if (!victim.WaitForExit(12000) || victim.ExitCode != 17 || !signal.WaitOne(12000))
+        throw new Exception("Real tray process recovery failed");
+    Console.WriteLine("PASS real helper relaunch on nonzero process exit");
 }
 using var received = new AutoResetEvent(false);
 int hud = 0, console = 0;
