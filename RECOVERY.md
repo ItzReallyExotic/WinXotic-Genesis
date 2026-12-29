@@ -1,6 +1,6 @@
 # WinXotic recovery
 
-## Pulse 2.1.2 · 29 December 2026
+## Pulse 2.1.3 · 29 December 2026
 
 Exit the tray and Axiom agent before replacing files. Restore the previous version and per-user configuration from a private backup if necessary. The foreground policy ends when the Side Hub hides. Select a fixed profile to reset Pulse.
 

@@ -1,12 +1,12 @@
 # Changelog
 
-## Pulse 2.1.2 · 29 December 2026
+## Pulse 2.1.3 · 29 December 2026
 
 Performance gains Pulse beside Turbo. Fixed Ally profiles align boost limits. Side Hub activation requests exclusive GameInput focus. Simultaneous previews retain one audio owner. Sensor and shelf refresh have additional lifetime guards.
 
 The Side Hub releases its GameInput request when hidden and returns focus to the previous window if WinXotic still owns focus. On the Ally X, Windows reported Longshot in the foreground after three Home closes and one Performance close. The game remained open. This verifies foreground handoff only. Physical gamepad isolation across all input APIs is unconfirmed.
 
-- On battery, fixed Ally profile wattages double as soft whole-device discharge targets. WinXotic trims the APU allowance in 1 W steps after sustained frame headroom. It restores the allowance on frame loss, high utilization or missing FPS. Device draw may exceed the target. Pulse has a separate optional battery target, off by default.
+- Only Pulse changes the APU allowance in response to demand. Silent, Balanced and Turbo retain their configured limits during quiet scenes and combat. Actual APU use may be lower. Total device draw may be higher. Pulse offers an optional whole-device battery target, disabled by default. Gaming priority is independent of the selected profile.
 - Gaming priority defers downloads and can pause Axiom standby. Under Background Activity you can individually opt into normal close requests for Phone Link, Spotify, Teams or Discord. They may stay in the tray. WinXotic does not force termination.
 - Closing the Side Hub through Windows now preserves the tray listener and allows the menu to reopen.
 

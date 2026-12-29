@@ -1,3 +1,8 @@
+# Pulse 2.1.3 on Ally X
+
+Runtime source 63c10e7497d1276b4fc2559443a27257186b975c. The release tag adds documentation. Earlier candidates below were held for further changes. Only Pulse now uses the automatic power controller. Battery budgeting is optional within Pulse and disabled by default. All three fixed profiles use the normal profile writer.
+
+Build-Exotic completed with zero managed warnings and errors. All 33 regression runs listed below passed with the final source, including the nine-player focus fixture. On the Ally X, the installed 2.1.3 menu took foreground focus, reopened three times in the same process, and returned foreground ownership to Longshot on all four closes. GameInput reported success enabling and releasing the policy. Axiom standby paused. Pulse applied 15, 17, 19, 21 and 23 W. Switching to Balanced stopped adaptive control and wrote 17 W to A3, A0 and C1. No further adaptive writes appeared over the following 20 seconds. Silent and Turbo were checked through policy tests. No long-session FPS, battery life or cross-API gamepad guarantee is implied.
 # Pulse 2.1.2 on Ally X
 
 Runtime commit 7f117c1c4bd7927febde46f8d9f36c80d84ac283. The tag adds validation and release documentation. Build-Exotic completed with zero warnings and errors. The same 32 regression cases and ShelfFocus with its synthetic video fixture ran on this version.

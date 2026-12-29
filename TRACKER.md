@@ -1,8 +1,10 @@
 # WinXotic Genesis tracker
 
-## Pulse 2.1.2 · 29 December 2026
+## Pulse 2.1.3 · 29 December 2026
 
-Pulse, foreground gamepad policy, fixed limits and concurrent preview audio shipped in the 2.1.2 build. Open items include cross-API input leakage, long-load diagnosis and battery attribution.
+Pulse, foreground gamepad policy, fixed limits and concurrent preview audio shipped in the 2.1.3 build. Open items include cross-API input leakage, long-load diagnosis and battery attribution.
+
+Only Pulse changes the APU allowance in response to demand. Silent, Balanced and Turbo retain their configured limits during quiet scenes and combat. Actual APU use may be lower. Total device draw may be higher. Pulse offers an optional whole-device battery target, disabled by default. Gaming priority is independent of the selected profile.
 
 ## 2.1.0-alpha.5
 
