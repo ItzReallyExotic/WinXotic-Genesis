@@ -1,6 +1,6 @@
 # WinXotic testing
 
-## Pulse · 29 December 2026
+## Pulse 2.1.1 · 29 December 2026
 
 See [Pulse validation](docs/PULSE-VALIDATION.md). Run HudReadings with --pulse and --ally-limits. Run ShelfFocus with a local synthetic 20-second MP4 containing video and silent stereo audio.
 

@@ -1,8 +1,8 @@
 # WinXotic Genesis tracker
 
-## Pulse · 29 December 2026
+## Pulse 2.1.1 · 29 December 2026
 
-Pulse, foreground gamepad policy, fixed limits and concurrent preview audio shipped in the 2.1.0 build. Open items include cross-API input leakage, long-load diagnosis and battery attribution.
+Pulse, foreground gamepad policy, fixed limits and concurrent preview audio shipped in the 2.1.1 build. Open items include cross-API input leakage, long-load diagnosis and battery attribution.
 
 ## 2.1.0-alpha.5
 

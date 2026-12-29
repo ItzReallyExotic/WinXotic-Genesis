@@ -1,8 +1,8 @@
 # WinXotic Genesis handoff
 
-## Pulse · 29 December 2026
+## Pulse 2.1.1 · 29 December 2026
 
-Branch pulse based on 439901e. Runtime commit 717e367e5b4dd28c166e37a0188d8dfbcf2aab30. Next, reproduce the Longshot exit with timestamps, check game input while the menu is open, and measure matched battery sessions.
+Branch pulse based on 439901e. Runtime commit 09d8f53f39c04a2f66da92c35117122db45c5f2f. Next, reproduce the Longshot exit with timestamps, check game input while the menu is open, and measure matched battery sessions.
 
 ## 2.1.0-alpha.5
 

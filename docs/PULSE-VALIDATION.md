@@ -1,3 +1,12 @@
+# Pulse 2.1.1 on Ally X
+
+Runtime source 09d8f53f39c04a2f66da92c35117122db45c5f2f. The final tag adds release documentation. The earlier 2.1.0 candidate was held after a Windows close request disposed the menu handle and broke subsequent listener callbacks. The corrected handler survived three direct close and reopen cycles. There is no crash dump tying this to the original Longshot report.
+
+Before the budget and background changes, Longshot ran continuously through three 96-second phases. After discarding the first 30 seconds per phase, mean device power was 25.87 W with both processes running hidden, 25.54 W with both stopped, and 26.47 W after restart. Mean APU power was 17.01 W in all three phases. Battery readings update in steps. This short comparison cannot estimate precise overhead or demonstrate savings in the new build.
+
+Test battery policy with HudReadings --pulse. It covers slow reductions, the 6 W floor, missing FPS, disabled budgets, frame recovery and cooldown. No guarantee of unchanged frame times or a hard discharge cap. Test with real game FPS and power traces before claiming runtime improvements. Foreground ownership alone cannot verify input isolation in games using other APIs.
+
+## Historical candidate evidence
 # Pulse validation · ROG Ally X RC72LA · 29 December 2026
 
 Runtime source 717e367e5b4dd28c166e37a0188d8dfbcf2aab30, based on Alpha 5 (439901e). The release tag includes this report. Windows x64, .NET 10, Windows SDK 10.0.28000.0. Build-Exotic and Package-WinXotic completed. Zero managed build warnings and errors. Unsigned packages. All 763 ZIP entries matched SHA-256 of their corresponding payload files.
