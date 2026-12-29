@@ -33,6 +33,7 @@ OutputBaseFilename=WinXotic-Genesis-Setup-v{#BuildVersion}
 Compression=lzma2/fast
 SolidCompression=yes
 WizardStyle=modern
+SetupMutex=Local\WinXotic.Genesis.Maintenance
 CloseApplications=yes
 RestartApplications=no
 #ifdef ProductionSigning

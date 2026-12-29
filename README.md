@@ -7,16 +7,20 @@
 
 Windows x64 gaming shell for ASUS ROG Ally and Ally X. This release includes local Axiom voice and chat, customizable atmosphere effects, simultaneous trailers and controller navigation.
 
-## Download WinXotic Genesis 2.1.3
+## Download WinXotic Genesis 2.1.4
 
-**[2.1.3 · Pulse](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/tag/v2.1.3)** · 29 December 2026 · Unsigned
+**[2.1.4 · Pulse](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/tag/v2.1.4)** · 29 December 2026 · Unsigned
 
-[Installer](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.1.3/WinXotic-Genesis-Setup-v2.1.3.exe) · [Portable ZIP](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.1.3/WinXotic-Genesis-Portable-v2.1.3.zip) · [Checksums](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.1.3/SHA256SUMS.txt) · [Previous stable release](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/tag/v2.0.0-stable-20261218)
+[Installer](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.1.4/WinXotic-Genesis-Setup-v2.1.4.exe) · [Portable ZIP](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.1.4/WinXotic-Genesis-Portable-v2.1.4.zip) · [Checksums](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.1.4/SHA256SUMS.txt) · [Previous stable release](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/tag/v2.0.0-stable-20261218)
 
-[Release notes](RELEASE-v2.1.3.md) · [Validation](docs/PULSE-VALIDATION.md) · [Tracker](TRACKER.md) · [Handoff](HANDOFF.md) · [Changelog](CHANGELOG.md)
+[Release notes](RELEASE-v2.1.4.md) · [Validation](docs/PULSE-VALIDATION.md) · [Tracker](TRACKER.md) · [Handoff](HANDOFF.md) · [Changelog](CHANGELOG.md)
 
 Back up your user folders before upgrading. Select a local chat model in Axiom → Runtime. Missing chat weights require an initial download. Cold replies and frame pacing under load remain open issues. See the release notes for installation and rollback.
 
+
+## Automatic recovery
+
+A separate helper waits for the tray process to exit. After an abnormal exit it can restart WinXotic in the background twice, with the retry count reset after two minutes of stable operation. Normal exits, detected Windows shutdown and installer maintenance suppress recovery. A forced process termination can trigger recovery. Use Quit for intentional exits. The helper cannot recover a frozen process or a failure that also kills the helper. Set `tray_crash_recovery` to 0 in config.json before launch to disable it.
 
 ## Pulse
 
@@ -56,7 +60,7 @@ In Atmosphere Hub, enter a city and press Enter or choose Look up city. Apply at
 2. Run Setup or extract the full portable ZIP into a new directory. Use one copy at a time. Both variants use local per-user data.
 3. Open Axiom → Runtime. Chat weights require an initial download unless already present. Choose Gemma 4 E4B (about 4.98 GB) or Qwen3 4B (about 2.50 GB). Automatic mode considers available local weights, memory and battery. Kokoro, Whisper and keyword files are included.
 
-See the [release notes](RELEASE-v2.1.3.md) for upgrade and rollback instructions.
+See the [release notes](RELEASE-v2.1.4.md) for upgrade and rollback instructions.
 
 ## Validation on Ally X
 

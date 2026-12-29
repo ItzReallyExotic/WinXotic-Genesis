@@ -7,5 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../app/Helpers/TrayInstance.cs" />
+    <Compile Include="../../app/Helpers/TrayRecovery.cs" />
   </ItemGroup>
 </Project>

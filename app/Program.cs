@@ -55,7 +55,15 @@ namespace GHelper
                 Logger.Capture("Unobserved task exception", e.Exception);
                 e.SetObserved();
             };
-            try { Run(args); }
+            try
+            {
+                if (args.FirstOrDefault() == "--watch-tray")
+                {
+                    TrayRecovery.Watch(args, message => Logger.WriteLine(message));
+                    return;
+                }
+                Run(args);
+            }
             catch (Exception ex)
             {
                 Logger.Capture("Fatal application exception", ex);
@@ -164,6 +172,14 @@ namespace GHelper
                 return;
             }
 
+            bool recovering = action == "--recovered";
+            int retries = recovering && args.Length == 2 && int.TryParse(args[1], out int n) ? Math.Clamp(n, 0, 2) : 0;
+            if (AppConfig.IsNotFalse("tray_crash_recovery"))
+            {
+                try { TrayRecovery.Arm(retries); }
+                catch (Exception ex) { Logger.WriteLine("Tray recovery unavailable: " + ex.GetType().Name); }
+            }
+            if (recovering) Logger.WriteLine($"Tray recovered in background, attempt {retries}");
             bool backgroundStartup = action == "startup";
             StartupMouseControlRequested = backgroundStartup && AppConfig.Get("startup_mouse_control", 0) == 1;
             if (backgroundStartup)
@@ -306,7 +322,7 @@ namespace GHelper
             });
             PeripheralsProvider.RegisterForDeviceEvents();
 
-            if (action is not ("console" or "hud") && !backgroundStartup && (Environment.CurrentDirectory.Trim('\\') == Application.StartupPath.Trim('\\') || action.Length > 0))
+            if (action is not ("console" or "hud") && !backgroundStartup && !recovering && (Environment.CurrentDirectory.Trim('\\') == Application.StartupPath.Trim('\\') || action.Length > 0))
             {
                 SettingsToggle(false);
             }

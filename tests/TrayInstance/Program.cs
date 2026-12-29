@@ -8,6 +8,11 @@ if (args.Length == 2)
     return other.Acquire(args[1], restart) == restart ? 0 : 1;
 }
 
+if (TrayRecovery.Next(0,0,1000,false) != 0 || TrayRecovery.Next(1,0,1000,true) != 0 ||
+    TrayRecovery.Next(-1,0,1000,false) != 1 || TrayRecovery.Next(1,1,1000,false) != 2 ||
+    TrayRecovery.Next(1,2,119999,false) != 0 || TrayRecovery.Next(1,2,120000,false) != 1)
+    throw new Exception("Recovery backoff, maintenance or normal exit failed");
+Console.WriteLine("PASS normal exit, shutdown, retry cap and stable reset");
 string name = @"Local\WinXotic.TrayTest." + Guid.NewGuid().ToString("N");
 Process Start(string action) => Process.Start(new ProcessStartInfo(Environment.ProcessPath!)
     { UseShellExecute = false, ArgumentList = { name, action } })!;
