@@ -46,9 +46,7 @@ namespace GHelper.Ally
 
         private readonly PulsePolicy pulse = new();
         private readonly BatteryBudget budget = new();
-        private volatile int fixedLimit;
         private int pulseAllowance = 15;
-        private int fixedProfile = -1;
         private int screenFps;
         private long nextScreenCheck;
         private int BudgetFps(int target)
@@ -66,11 +64,10 @@ namespace GHelper.Ally
         internal const string BudgetKey = "pulse_battery_watts";
         internal static int BudgetWatts => AppConfig.Get(BudgetKey, 0) is int watts && watts is >= 12 and <= 35 ? watts : 0;
         internal int ActiveBudget => SystemInformation.PowerStatus.PowerLineStatus != PowerLineStatus.Offline ? 0 :
-            autoTDP ? BudgetWatts : fixedLimit;
-        internal bool Adjusting => autoTDP || fixedLimit > 0;
+            autoTDP ? BudgetWatts : 0;
         private void RefreshMonitoring()
         {
-            bool enabled = _mode == ControllerMode.Auto || Adjusting;
+            bool enabled = _mode == ControllerMode.Auto || autoTDP;
             if (enabled != measuring)
             {
                 if (enabled) amdControl.StartFPS(); else amdControl.StopFPS();
@@ -79,20 +76,6 @@ namespace GHelper.Ally
             timer.Enabled = enabled;
         }
 
-        internal void TrackFixedLimit(int watts)
-        {
-            lock (PowerGate)
-            {
-                if (autoTDP || timer == null) return;
-                fixedLimit = watts;
-                fixedProfile = Modes.GetCurrent();
-                generation++;
-                tdpCurrent = watts > 0 ? watts : -1;
-                budget.Reset();
-                RefreshMonitoring();
-                TdpTelemetry.Invalidate();
-            }
-        }
         internal static readonly object PowerGate = new();
         private int generation;
         private long nextSample;
@@ -380,14 +363,12 @@ namespace GHelper.Ally
             finally { Volatile.Write(ref timerRunning, 0); }
         }
 
-        private bool MayAdjustTdp() => Adjusting && !BackgroundActivity.Streaming &&
+        private bool MayAdjustTdp() => autoTDP && !BackgroundActivity.Streaming &&
             AppConfig.Get("cosmic_screen_off_applied_mode", -1) < 0;
 
         private void SampleControllerAndPower()
         {
-            if (!Adjusting && _mode != ControllerMode.Auto) return;
-            if (!autoTDP && fixedLimit > 0 && _mode != ControllerMode.Auto &&
-                !BackgroundActivity.Gameplay && tdpCurrent == fixedLimit) return;
+            if (!autoTDP && _mode != ControllerMode.Auto) return;
             if (_mode != ControllerMode.Auto && Environment.TickCount64 < nextSample) return;
             int epoch = Volatile.Read(ref generation);
             float fps = amdControl.GetFPS();
@@ -411,16 +392,13 @@ namespace GHelper.Ally
                 lock (PowerGate)
                 {
                     if (epoch != generation || !MayAdjustTdp() || watts != ActiveBudget) return;
-                    if (!autoTDP && fixedProfile != Modes.GetCurrent()) return;
-                    if (autoTDP)
-                        pulseAllowance = pulse.Next(pulseAllowance, PulseCeiling(), apu, cpu, usage, fps, goal);
-                    int allowance = autoTDP ? pulseAllowance : fixedLimit;
-                    int target = budget.Apply(allowance, watts, draw, fps, protectFps, usage, cpu, apu);
+                    pulseAllowance = pulse.Next(pulseAllowance, PulseCeiling(), apu, cpu, usage, fps, goal);
+                    int target = budget.Apply(pulseAllowance, watts, draw, fps, protectFps, usage, cpu, apu);
                     if (target != tdpCurrent)
                     {
                         try
                         {
-                            bool ok = Program.acpi.DeviceSet(AsusACPI.PPT_APUA3, target, autoTDP ? "Pulse SPL" : "Battery budget SPL") == 1;
+                            bool ok = Program.acpi.DeviceSet(AsusACPI.PPT_APUA3, target, "Pulse SPL") == 1;
                             ok &= Program.acpi.DeviceSet(AsusACPI.PPT_APUA0, target, null) == 1;
                             ok &= Program.acpi.DeviceSet(AsusACPI.PPT_APUC1, target, null) == 1;
                             failed = !ok;
@@ -433,13 +411,8 @@ namespace GHelper.Ally
                 if (failed && settings.IsHandleCreated)
                     settings.BeginInvoke(() =>
                     {
-                        if (generation != epoch) return;
-                        if (autoTDP) ToggleAutoTDP();
-                        else
-                        {
-                            TrackFixedLimit(0);
-                            Program.modeControl.SetPower();
-                        }
+                        if (generation != epoch || !autoTDP) return;
+                        ToggleAutoTDP();
                         Program.toast.RunToast("Power adjustment failed · restoring profile");
                     });
             }
@@ -465,7 +438,6 @@ namespace GHelper.Ally
         {
             lock (PowerGate)
             {
-                if (fixedLimit > 0) TrackFixedLimit(0);
                 if (!autoTDP) return;
                 autoTDP = false;
                 generation++;
@@ -501,7 +473,6 @@ namespace GHelper.Ally
                     pulse.Reset();
                     pulseAllowance = 15;
                     budget.Reset();
-                    fixedLimit = 0;
                     nextSample = 0;
                     tdpCurrent = -1;
                     autoTDP = true;

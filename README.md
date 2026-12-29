@@ -7,13 +7,13 @@
 
 Windows x64 gaming shell for ASUS ROG Ally and Ally X. This release includes local Axiom voice and chat, customizable atmosphere effects, simultaneous trailers and controller navigation.
 
-## Download WinXotic Genesis 2.1.2
+## Download WinXotic Genesis 2.1.3
 
-**[2.1.2 · Pulse](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/tag/v2.1.2)** · 29 December 2026 · Unsigned
+**[2.1.3 · Pulse](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/tag/v2.1.3)** · 29 December 2026 · Unsigned
 
-[Installer](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.1.2/WinXotic-Genesis-Setup-v2.1.2.exe) · [Portable ZIP](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.1.2/WinXotic-Genesis-Portable-v2.1.2.zip) · [Checksums](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.1.2/SHA256SUMS.txt) · [Previous stable release](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/tag/v2.0.0-stable-20261218)
+[Installer](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.1.3/WinXotic-Genesis-Setup-v2.1.3.exe) · [Portable ZIP](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.1.3/WinXotic-Genesis-Portable-v2.1.3.zip) · [Checksums](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.1.3/SHA256SUMS.txt) · [Previous stable release](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/tag/v2.0.0-stable-20261218)
 
-[Release notes](RELEASE-v2.1.2.md) · [Validation](docs/PULSE-VALIDATION.md) · [Tracker](TRACKER.md) · [Handoff](HANDOFF.md) · [Changelog](CHANGELOG.md)
+[Release notes](RELEASE-v2.1.3.md) · [Validation](docs/PULSE-VALIDATION.md) · [Tracker](TRACKER.md) · [Handoff](HANDOFF.md) · [Changelog](CHANGELOG.md)
 
 Back up your user folders before upgrading. Select a local chat model in Axiom → Runtime. Missing chat weights require an initial download. Cold replies and frame pacing under load remain open issues. See the release notes for installation and rollback.
 
@@ -22,7 +22,7 @@ Back up your user folders before upgrading. Select a local chat model in Axiom �
 
 Open **Performance → Silent · Balanced · Turbo · Pulse** on an Ally. Pulse starts at 15 W and adapts to demand. Its standard range is 8–25 W on battery or 8–30 W on AC. Pulse settings offer an optional 12–35 W total-device battery target, disabled by default. Choose a fixed profile to leave Pulse. TDP is the requested limit, APU is measured chip power and Device includes the rest of the handheld.
 
-Silent, Balanced and Turbo treat their wattages as APU ceilings and soft battery targets. When measured FPS has headroom and total draw is above target, WinXotic can reduce the allowance 1 W at a time down to 6 W. It restores performance when frames fall behind or telemetry is unavailable. Total draw can exceed the selected target.
+Silent, Balanced and Turbo keep the selected APU limits throughout gameplay. Only Pulse adjusts power automatically. Actual chip use can fall below the limit and total device draw can exceed it.
 
 **Background Activity → Gaming priority** defers WinXotic downloads and pauses Axiom standby when Suspend AI while gaming is enabled. Tracked games, supported fullscreen games and recognized game executables can trigger it. Select optional apps individually to request a normal close at game start. Apps may stay in the tray. Closing a communications app can interrupt calls.
 
@@ -56,7 +56,7 @@ In Atmosphere Hub, enter a city and press Enter or choose Look up city. Apply at
 2. Run Setup or extract the full portable ZIP into a new directory. Use one copy at a time. Both variants use local per-user data.
 3. Open Axiom → Runtime. Chat weights require an initial download unless already present. Choose Gemma 4 E4B (about 4.98 GB) or Qwen3 4B (about 2.50 GB). Automatic mode considers available local weights, memory and battery. Kokoro, Whisper and keyword files are included.
 
-See the [release notes](RELEASE-v2.1.2.md) for upgrade and rollback instructions.
+See the [release notes](RELEASE-v2.1.3.md) for upgrade and rollback instructions.
 
 ## Validation on Ally X
 
