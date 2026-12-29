@@ -1,5 +1,9 @@
 # WinXotic build instructions
 
+## Pulse · 29 December 2026
+
+Build the 2.1.0 bridge with the Windows SDK GameInput headers and x64 import library. Use Build-Exotic.ps1 and scripts/Package-WinXotic.ps1. Generate SHA256SUMS.txt for both unsigned assets after packaging.
+
 ## 2.1.0-alpha.5
 
 Use Build-Exotic.ps1 for the application. Run dotnet run --project tests/DriverCenter -c Release for offline comparison and status tests. This test does not launch setup.

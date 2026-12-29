@@ -1,5 +1,9 @@
 # WinXotic testing
 
+## Pulse · 29 December 2026
+
+See [Pulse validation](docs/PULSE-VALIDATION.md). Run HudReadings with --pulse and --ally-limits. Run ShelfFocus with a local synthetic 20-second MP4 containing video and silent stereo audio.
+
 ## Alpha 5 controls and update checks
 
 The Driver Center passed 23 checks. Live catalog testing verified an ASUS executable and a single-installer ZIP against the ASUS checksum and Windows signature trust. No setup or firmware flash ran. The Ally power harness exercised 138 profile edits. Display tests covered seven layout cases and six simulated save and rollback paths. Live display switching and final visual acceptance remain open.

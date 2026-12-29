@@ -1,5 +1,9 @@
 # Changelog
 
+## Pulse · 29 December 2026
+
+Performance gains Pulse beside Turbo. Fixed Ally profiles align boost limits. Side Hub activation requests exclusive GameInput focus. Simultaneous previews retain one audio owner. Sensor and shelf refresh have additional lifetime guards.
+
 ## 2.1.0-alpha.5
 
 - Open Settings → Drivers & Firmware for automatic checks. Green indicates current, blue pending, red a confirmed newer version and gray an uncertain comparison. Supported ASUS packages download in the hub. Run setup opens the verified vendor installer.

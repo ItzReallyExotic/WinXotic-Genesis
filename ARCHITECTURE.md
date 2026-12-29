@@ -1,5 +1,9 @@
 # WinXotic architecture
 
+## Pulse · 29 December 2026
+
+AllyControl samples workload, PulsePolicy chooses a bounded limit and PowerGate serializes APU writes with mode changes. The Windows SDK GameInput client uses process foreground policy. RecentTrailerShelf retains one audible owner.
+
 ## 2.1.0-alpha.5
 
 Updates loads the two ASUS feeds on open. UpdatesController compares the present-device inventory and MCU registry values. AsusPackage verifies and stages one installer and UpdatePublisher checks Windows trust. ScreenNavigation hosts paged results. PreviewCosmicResolution validates Windows mode and visible geometry before and after persistence.

@@ -1,5 +1,9 @@
 # WinXotic roadmap
 
+## Pulse · 29 December 2026
+
+Check physical input isolation in games using different input APIs, capture a Longshot load trace and compare battery rundown under a controlled workload.
+
 ## 2.1.0-alpha.5
 
 Verify update center navigation and display switching in a future interactive session. Validate the vendor setup handoff only during a separately authorized real update.

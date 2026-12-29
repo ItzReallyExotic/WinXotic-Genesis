@@ -1,5 +1,9 @@
 # WinXotic dependencies
 
+## Pulse · 29 December 2026
+
+2.1.0 uses GameInput.h and gameinput.lib from the Windows SDK, tested with 10.0.28000.0. The native bridge uses the in-box GameInput runtime.
+
 ## 2.1.0-alpha.5
 
 The center reuses the existing ASUS model feeds, Windows Configuration Manager, System.Management and WinVerifyTrust. Downloads use HttpClient and the built-in ZIP reader. No new runtime service.

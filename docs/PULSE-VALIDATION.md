@@ -1,0 +1,53 @@
+# Pulse validation · ROG Ally X RC72LA · 29 December 2026
+
+Runtime source 717e367e5b4dd28c166e37a0188d8dfbcf2aab30, based on Alpha 5 (439901e). The release tag includes this report. Windows x64, .NET 10, Windows SDK 10.0.28000.0. Build-Exotic and Package-WinXotic completed. Zero managed build warnings and errors. Unsigned packages. All 763 ZIP entries matched SHA-256 of their corresponding payload files.
+
+## Device observations
+
+- Backed up the previous installation and verified its files. The first setup attempt rolled back when a running process held a DLL. Setup succeeded after closing both processes. The final concurrent-trailer revision changed the installed README and managed DLL. Verified those two replacements and compared every other payload file. The rebuilt installer itself did not run a second time.
+- Confirmed foreground Side Hub, successful Windows GameInput policy call and four adjacent buttons. Twelve Home and Performance round trips with a 45-second four-worker CPU workload completed with a responsive app. The log recorded nine players closing on each return to Performance. No game was launched by the test.
+- With Pulse selected on battery the final run logged accepted sustained requests of 15, 14, 13 and 12 W. Balanced restored A3, A0 and C1 to 17 W. These are accepted writes. The Ally reported a configured target without independent hardware readback.
+- ShelfFocus ran nine simultaneous synthetic MP4s with silent audio tracks. Checked player positions and mute state for simulated hover, directional selection, fast switching, loss of focus, mute and teardown. The focused player was the only unmuted one. No physical pad was used.
+- Old build and companion averaged about 0.43% aggregate machine CPU over 20 idle seconds. One battery sample showed 11.7 W total device discharge. This cannot isolate application draw. Multiple visible video decoders still consume power.
+
+## Open verification
+
+No matching crash report identified the Longshot exit. Prior versions recorded shelf cancellation and fullscreen panel errors. The panel already had null guards in Alpha 5. Current changes address shelf lifetime, stale focus and sensor overlap. Recheck with a long game session. Test physical controller delivery in titles that poll independently of foreground GameInput. Verify sustained APU draw with an external readback and compare battery sessions at matched brightness and load. The optional SYSTEM boot charge-limit task returned access denied on this device. Both ordinary startup entries were present before the upgrade. No permissions were changed.
+
+## Passed regression runs
+
+The following fixtures ran on this Ally. Sidebar and navigation fixtures required updated references, the tray test required its own executable, and the interruption fixture required the existing FFmpeg directory on PATH. These results cover selected scenarios, not every product feature.
+
+- ConsoleHome --edges
+- ConsoleHome --return-race
+- DriverCenter
+- FullscreenRoute --tabs
+- GamepadIsolation
+- HudReadings --ally-limits
+- HudReadings --battery
+- HudReadings --display-fit
+- HudReadings --gpu
+- HudReadings --layout
+- HudReadings --media
+- HudReadings --pulse
+- HudReadings --route-fit
+- OfflineTrailers --interruption
+- OverlayIsolation
+- PowerControls --recovery
+- PowerControls --sessions
+- Recovery
+- RomDiscovery --playlist
+- RomDiscovery --titles
+- SaveSync --conflicts
+- SaveSync --rollback
+- ScalingTarget --guards
+- ScalingTarget --handoff
+- ScalingTarget --settings
+- ScreenOff --streams
+- Sidebar --clock
+- Streaming --origins
+- Streaming --profiles
+- StreamingRoute --toggles
+- TrayInstance
+- ZeroRegression
+- ShelfFocus with synthetic media

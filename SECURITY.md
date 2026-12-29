@@ -1,5 +1,9 @@
 # WinXotic security
 
+## Pulse · 29 December 2026
+
+2.1.0 is unsigned. Verify hashes before installation. Foreground controller handling uses the Windows SDK. No controller filter driver or game injection is included. The optional boot charge task may fail without administrative permissions.
+
 ## 2.1.0-alpha.5
 
 Only explicit user actions fetch and launch setup. Packages require HTTPS on approved ASUS hosts, the ASUS catalog SHA-256 and a Windows-trusted, timestamped ASUS signature. No automatic redirects, scripts or arbitrary archive extraction. Setup eligibility and file integrity are checked again before launch. Firmware setup requires AC power.

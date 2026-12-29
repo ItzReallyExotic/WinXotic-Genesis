@@ -1,5 +1,9 @@
 # WinXotic completion register
 
+## Pulse · 29 December 2026
+
+See [2.1.0 device results](docs/PULSE-VALIDATION.md). Longshot, battery attribution and universal controller isolation remain open.
+
 ## 2.1.0-alpha.4 · 21 December 2026
 
 Prerelease only. The automated series and its unresolved issues are recorded in the validation report. The prior stable release remains available.

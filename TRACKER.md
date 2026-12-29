@@ -1,5 +1,9 @@
 # WinXotic Genesis tracker
 
+## Pulse · 29 December 2026
+
+Pulse, foreground gamepad policy, fixed limits and concurrent preview audio shipped in the 2.1.0 build. Open items include cross-API input leakage, long-load diagnosis and battery attribution.
+
 ## 2.1.0-alpha.5
 
 RC72LA live comparison found 11 current components, no confirmed updates and one ambiguous Bosch entry. Actual installation, restart, live mode switching and final visual checks remain untested.

@@ -1,5 +1,9 @@
 # WinXotic recovery
 
+## Pulse · 29 December 2026
+
+Exit the tray and Axiom agent before replacing files. Restore the previous version and per-user configuration from a private backup if necessary. The foreground policy ends with the process. Select a fixed profile to reset Pulse.
+
 ## 2.1.0-alpha.5
 
 Display changes request the prior mode if readback or layout verification fails. Driver setup remains a separate ASUS process once launched. Closing WinXotic does not cancel an active installer. Recheck versions after restart.
