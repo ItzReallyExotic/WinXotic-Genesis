@@ -58,18 +58,36 @@ public partial class SettingsForm
     [DllImport("ExoticAdlxBridge.dll", CallingConvention = CallingConvention.Cdecl)]
     private static extern int WinXoticGamepadFocus([MarshalAs(UnmanagedType.I1)] bool enable);
 
-    private void InitializeHudOverlayGuard()
+    private IntPtr returnWindow;
+    private uint returnOwner;
+    private void ReturnHudFocus()
+    {
+        if (returnWindow == IntPtr.Zero || !HudIsWindowVisible(returnWindow)) return;
+        HudGetWindowThreadProcessId(returnWindow, out uint owner);
+        if (owner == 0 || owner != returnOwner) return;
+        IntPtr current = HudGetForegroundWindow();
+        HudGetWindowThreadProcessId(current, out uint active);
+        if (current != IntPtr.Zero && active != Environment.ProcessId) return;
+        HudSetForegroundWindow(returnWindow);
+    }
+
+    private void SetHudInput(bool enabled)
     {
         try
         {
-            int result = WinXoticGamepadFocus(true);
-            Logger.WriteLine($"GameInput foreground policy 0x{result:X8}");
-            if (result >= 0) Disposed += (_, _) => WinXoticGamepadFocus(false);
+            int result = WinXoticGamepadFocus(enabled);
+            Logger.WriteLine($"GameInput foreground policy enabled={enabled} 0x{result:X8}");
         }
         catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
         {
             Logger.WriteLine("Foreground gamepad policy unavailable: " + ex.GetType().Name);
         }
+    }
+
+    private void InitializeHudOverlayGuard()
+    {
+        VisibleChanged += (_, _) => SetHudInput(Visible);
+        Disposed += (_, _) => SetHudInput(false);
         try
         {
             if (foregroundHook == IntPtr.Zero)
@@ -154,6 +172,16 @@ public partial class SettingsForm
 
     internal void PrepareHudShow(bool passive)
     {
+        if (!Visible)
+        {
+            IntPtr previous = HudGetForegroundWindow();
+            HudGetWindowThreadProcessId(previous, out uint pid);
+            if (pid != Environment.ProcessId)
+            {
+                returnWindow = previous;
+                returnOwner = pid;
+            }
+        }
         if (passive) EnterPassiveOverlay();
         else ExitPassiveOverlay();
     }

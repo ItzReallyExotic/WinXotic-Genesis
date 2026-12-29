@@ -1820,8 +1820,11 @@ namespace GHelper
             try { hudControllerTimer?.Stop(); } catch { }
             try { fullscreenLibrary?.SuppressHudReturn(); }
             catch (Exception ex) { Logger.WriteLine("Fullscreen suppress failed: " + ex.GetType().Name); }
+            ReturnHudFocus();
             try { Hide(); }
             catch (Exception ex) { Logger.Capture("HUD hide failed", ex); }
+            if (IsHandleCreated && !Disposing && !IsDisposed)
+                BeginInvoke(() => { if (!Visible && !IsDisposed) ReturnHudFocus(); });
             try { GHelper.UI.ScreenNavigation.DismissOwnedRoutes(this); }
             catch (Exception ex) { Logger.WriteLine("Route close failed: " + ex.GetType().Name); }
             consoleHome = null;
