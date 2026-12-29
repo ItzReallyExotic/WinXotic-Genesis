@@ -18,6 +18,17 @@ namespace GHelper.Input
             var task = Task.Run(() => { while (Listen()) { } });
         }
 
+        private void Dispatch(int key)
+        {
+            if (cancellationTokenSource.IsCancellationRequested) return;
+            try { _handler(key); }
+            catch (InvalidOperationException ex)
+            {
+                // A UI dispatch failure is independent of the USB stream.
+                Logger.Capture("Controller dispatch", ex);
+            }
+        }
+
         private bool Listen()
         {
 
@@ -61,11 +72,11 @@ namespace GHelper.Input
                     if (data.Length > 1 && data[0] == AsusHid.INPUT_ID && data[1] > 0 && data[1] != 236)
                     {
                         Logger.WriteLine($"Key: {data[1]}");
-                        _handler(data[1]);
+                        Dispatch(data[1]);
                     }
                     else if (isAlly && data.Length > 1 && data[0] == AsusHid.INPUT_ID && data[1] == 0)
                     {
-                        _handler(0);
+                        Dispatch(0);
                     }
                 }
 

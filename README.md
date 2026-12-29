@@ -7,13 +7,13 @@
 
 Windows x64 gaming shell for ASUS ROG Ally and Ally X. This release includes local Axiom voice and chat, customizable atmosphere effects, simultaneous trailers and controller navigation.
 
-## Download WinXotic Genesis 2.1.0
+## Download WinXotic Genesis 2.1.1
 
-**[2.1.0 · Pulse](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/tag/v2.1.0)** · 29 December 2026 · Unsigned
+**[2.1.1 · Pulse](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/tag/v2.1.1)** · 29 December 2026 · Unsigned
 
-[Installer](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.1.0/WinXotic-Genesis-Setup-v2.1.0.exe) · [Portable ZIP](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.1.0/WinXotic-Genesis-Portable-v2.1.0.zip) · [Checksums](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.1.0/SHA256SUMS.txt) · [Previous stable release](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/tag/v2.0.0-stable-20261218)
+[Installer](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.1.1/WinXotic-Genesis-Setup-v2.1.1.exe) · [Portable ZIP](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.1.1/WinXotic-Genesis-Portable-v2.1.1.zip) · [Checksums](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.1.1/SHA256SUMS.txt) · [Previous stable release](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/tag/v2.0.0-stable-20261218)
 
-[Release notes](RELEASE-v2.1.0.md) · [Validation](docs/PULSE-VALIDATION.md) · [Tracker](TRACKER.md) · [Handoff](HANDOFF.md) · [Changelog](CHANGELOG.md)
+[Release notes](RELEASE-v2.1.1.md) · [Validation](docs/PULSE-VALIDATION.md) · [Tracker](TRACKER.md) · [Handoff](HANDOFF.md) · [Changelog](CHANGELOG.md)
 
 Back up your user folders before upgrading. Select a local chat model in Axiom → Runtime. Missing chat weights require an initial download. Cold replies and frame pacing under load remain open issues. See the release notes for installation and rollback.
 
@@ -52,7 +52,7 @@ In Atmosphere Hub, enter a city and press Enter or choose Look up city. Apply at
 2. Run Setup or extract the full portable ZIP into a new directory. Use one copy at a time. Both variants use local per-user data.
 3. Open Axiom → Runtime. Chat weights require an initial download unless already present. Choose Gemma 4 E4B (about 4.98 GB) or Qwen3 4B (about 2.50 GB). Automatic mode considers available local weights, memory and battery. Kokoro, Whisper and keyword files are included.
 
-See the [release notes](RELEASE-v2.1.0.md) for upgrade and rollback instructions.
+See the [release notes](RELEASE-v2.1.1.md) for upgrade and rollback instructions.
 
 ## Validation on Ally X
 

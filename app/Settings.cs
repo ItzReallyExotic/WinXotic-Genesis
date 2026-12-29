@@ -1901,9 +1901,13 @@ namespace GHelper
 
         private void SettingsForm_FormClosing(object? sender, FormClosingEventArgs e)
         {
-            if (e.CloseReason == CloseReason.UserClosing)
+            // A direct WM_CLOSE (including Process.CloseMainWindow) arrives as
+            // TaskManagerClosing. The tray loop has no main form and would survive
+            // disposal of its sole hotkey target. Keep that handle alive on hide.
+            if (e.CloseReason is CloseReason.UserClosing or CloseReason.TaskManagerClosing)
             {
                 e.Cancel = true;
+                Logger.WriteLine($"Side Hub close to tray ({e.CloseReason})");
                 HideAll();
             }
         }
