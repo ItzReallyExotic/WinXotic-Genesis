@@ -49,6 +49,20 @@ namespace GHelper.Ally
         private int pulseAllowance = PulsePolicy.StartWatts;
         private Overlay.EtwFpsMonitor? pulseFrames;
         private int pulsePid;
+        private string? memoryKey;
+        private (bool ac, int goal, int refresh) context;
+        internal string ForgetPulseMinimum()
+        {
+            lock (PowerGate)
+            {
+                if (!autoTDP || memoryKey == null) return "Start Pulse with a game in focus first.";
+                if (!PulseMemory.Save(PulseMemory.Folder, memoryKey, 0)) return "Could not reset Pulse memory.";
+                pulse.LoadMinimum(0);
+                budget.Reset();
+                pulseStatus = "Learning";
+                return "Pulse will relearn the current game.";
+            }
+        }
         private bool reportedMissing;
         private volatile string pulseStatus = "Learning";
         internal string PulseStatus => pulseStatus;
@@ -412,20 +426,37 @@ namespace GHelper.Ally
                 lock (PowerGate)
                 {
                     if (epoch != generation || !MayAdjustTdp() || watts != ActiveBudget) return;
-                    if (ownMenu && tdpCurrent > 0) return;
-                    if (!ownMenu && pulsePid != front)
+                    // The menu is never a game. Wait for the actual game before applying
+                    // a startup limit so a saved floor isn't briefly undercut.
+                    if (ownMenu) return;
+                    int ceiling = PulseCeiling();
+                    var current = (SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Online,
+                        goal is >= 30 and <= 120 ? goal : 0, refresh);
+                    if (pulsePid != front || current != context)
                     {
                         pulsePid = front;
-                        pulse.Reset();
+                        context = current;
+                        var pulseGame = PulseMemory.Identify(front);
+                        memoryKey = pulseGame == null ? null : PulseMemory.Key(pulseGame, context.ac, goal, refresh);
+                        int saved = memoryKey == null ? 0 : PulseMemory.Read(PulseMemory.Folder, memoryKey, ceiling);
+                        pulse.LoadMinimum(saved);
                         budget.Reset();
-                        pulseAllowance = PulsePolicy.StartWatts;
+                        pulseAllowance = Math.Min(ceiling, pulse.Initial);
+                        if (saved > 0) Logger.WriteLine($"Pulse restored {saved} W minimum");
                     }
-                    if (!ownMenu)
-                        pulseAllowance = pulse.Next(pulseAllowance, PulseCeiling(), apu, cpu, usage, fps, goal, tail, refresh);
+                    int priorMinimum = pulse.Minimum;
+                    pulseAllowance = pulse.Next(pulseAllowance, ceiling, apu, cpu, usage, fps, goal, tail, refresh);
+                    if (pulse.Minimum > priorMinimum && memoryKey != null)
+                    {
+                        bool stored = PulseMemory.Save(PulseMemory.Folder, memoryKey, pulse.Minimum);
+                        Logger.WriteLine($"Pulse minimum {pulse.Minimum} W, saved={stored}");
+                    }
                     if (pulse.Goal > 0) protectFps = pulse.Goal;
                     int target = budget.Apply(pulseAllowance, watts, draw, tail > 1350f / Math.Max(1, protectFps) ? 0 : fps,
                         protectFps, usage, cpu, apu);
-                    pulseStatus = pulse.Status + (tail > 0 ? $" · p95 {tail:F1} ms" : "");
+                    target = pulse.Protect(target, ceiling);
+                    pulseStatus = pulse.Status + (pulse.Minimum > 0 ? $" · Min {pulse.Minimum} W" :
+                        tail > 0 ? $" · p95 {tail:F1} ms" : "");
                     if (target != tdpCurrent || pulse.Status.StartsWith("No FPS") && pulsePid != 0 && !reportedMissing)
                     {
                         Logger.WriteLine($"Pulse {pulseStatus}, GPU {usage}%, APU {apu:F1} W, limit {target} W");
@@ -510,7 +541,8 @@ namespace GHelper.Ally
                 lock (PowerGate)
                 {
                     generation++;
-                    pulse.Reset();
+                    pulse.LoadMinimum(0);
+                    memoryKey = null;
                     pulseAllowance = PulsePolicy.StartWatts;
                     budget.Reset();
                     nextSample = 0;

@@ -1,4 +1,6 @@
 using GHelper.Helpers;
+using System.IO;
+using GHelper.Ally;
 using GHelper.Battery;
 using System.Diagnostics;
 using GHelper.UI;
@@ -35,17 +37,40 @@ internal sealed class Harness : Form
             Check(7,60,13);
             Check(1,60,12);
             Check(1,59,13,p95:32);
-            Check(30,60,13);
+            Check(150,60,13);
+            if (policy.Minimum != 13 || policy.Protect(6,25) != 13) throw new Exception("Failed cut not protected");
+            string game = @"C:\Games\Title\versions\0123456789abcdef\game.exe";
+            var key = PulseMemory.Key(game,false,60,60);
+            string folder = Directory.CreateTempSubdirectory("wx-pulse-").FullName;
+            try
+            {
+                if (!PulseMemory.Save(folder,key,policy.Minimum)) throw new Exception("Save failed");
+                if (PulseMemory.Key(game.Replace("0123456789abcdef","abcdef9876543210").ToLowerInvariant(),false,60,60) != key)
+                    throw new Exception("Game update lost memory");
+                foreach(string other in new[]{PulseMemory.Key(game,true,60,60), PulseMemory.Key(game,false,40,60),
+                    PulseMemory.Key(game,false,60,120), PulseMemory.Key(game.Replace("Title","Other"),false,60,60)})
+                    if (PulseMemory.Read(folder,other,25)!=0) throw new Exception("Profile isolation");
+                policy = new PulsePolicy();
+                policy.LoadMinimum(PulseMemory.Read(folder,key,25));
+                w = policy.Initial;
+                Check(200,60,13);
+                Check(20,0,13);
+                if(!PulseMemory.Save(folder,key,0) || PulseMemory.Read(folder,key,25)!=0) throw new Exception("Forget");
+                File.WriteAllText(Path.Combine(folder,key+".watts"), "999");
+                if(PulseMemory.Read(folder,key,25)!=0) throw new Exception("Out of bounds");
+                Console.WriteLine("PASS persistent minimum, 350 stable samples, budget floor, game and mode isolation, reset");
+            }
+            finally { Directory.Delete(folder,true); }
             Check(3,42,14);
             Check(3,42,13);
             Check(12,42,13);
-            policy.Reset(); Check(3,40,14); Check(3,58,14);
+            policy.LoadMinimum(0); Check(3,40,14); Check(3,58,14);
             Check(7,0,13);
-            policy.Reset(); Check(10,43,13,goal:0); Check(2,43,12,goal:0);
+            policy.LoadMinimum(0); Check(10,43,13,goal:0); Check(2,43,12,goal:0);
             Check(1,35,13,goal:0);
-            policy.Reset(); Check(100,60,8);
+            policy.LoadMinimum(0); Check(100,60,8);
             Check(3,0,13);
-            policy.Reset(); Check(50,60,13,p95:35);
+            policy.LoadMinimum(0); Check(50,60,13,p95:35);
             Console.WriteLine("PASS low start, learned target, saturated GPU, no FPS, pacing, trial cuts and no-gain rollback");
             Console.WriteLine("Pulse demand, target, missing data, hysteresis and source bounds passed");
             return 0;

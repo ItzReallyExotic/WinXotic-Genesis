@@ -900,7 +900,10 @@ public partial class SettingsForm
         watts.SelectedIndex = PulseBudgetIndex;
         watts.SelectedIndexChanged += (_, _) => SelectPulseBudget(watts.SelectedIndex);
         watts.VisibleChanged += (_, _) => { if (watts.Visible) watts.SelectedIndex = PulseBudgetIndex; };
-        return CosmicStack(buttonAutoTDP, target, watts);
+        return CosmicStack(buttonAutoTDP, target, watts, CosmicControl("Reset game minimum", () =>
+        {
+            if (Program.allyControl != null) Program.toast.RunToast(Program.allyControl.ForgetPulseMinimum());
+        }));
     }
 
     private void InitializeCosmicFrameControls()

@@ -42,6 +42,14 @@ internal sealed class BatteryBudget
 internal sealed class PulsePolicy
 {
     internal const int StartWatts = 13;
+    internal int Minimum { get; private set; }
+    internal int Initial => Minimum > 0 ? Minimum : StartWatts;
+    internal void LoadMinimum(int watts)
+    {
+        Reset();
+        Minimum = watts is >= 8 and <= 30 ? watts : 0;
+    }
+    internal int Protect(int target, int ceiling) => Math.Min(ceiling, Math.Max(Minimum, target));
     private int high, low, quiet, cooldown, retry, settle, referenceWatts, missing;
     private float referenceFps;
     private int learned, count, priorGoal;
@@ -58,7 +66,7 @@ internal sealed class PulsePolicy
     internal int Next(int watts, int ceiling, float? apu, int? cpu, int? gpu, float fps, int goal,
         float p95 = 0, int refresh = 60)
     {
-        int floor = Math.Min(8, ceiling);
+        int floor = Math.Min(Math.Max(8, Minimum), ceiling);
         watts = Math.Clamp(watts, floor, ceiling);
         if (goal != priorGoal) { Reset(); priorGoal = goal; }
         bool measured = apu is > 0 and <= 100;
@@ -72,7 +80,7 @@ internal sealed class PulsePolicy
             high = low = settle = referenceWatts = 0;
             if (++missing < 3) return watts;
             if (missing >= 15) learned = count = Goal = 0;
-            if (missing >= 5 && watts > StartWatts) return watts - 1;
+            if (missing >= 5 && watts > Math.Max(StartWatts, floor)) return watts - 1;
             if ((busy || constrained) && watts < StartWatts)
                 return Math.Min(ceiling, StartWatts);
             if (spare || (cpu is >= 0 and < 15 && gpu is >= 0 and < 15 && !constrained))
@@ -112,6 +120,8 @@ internal sealed class PulsePolicy
             {
                 cooldown = 45;
                 int restore = referenceWatts;
+                // A later combat spike should not permanently raise an established baseline.
+                if (Minimum == 0) Minimum = Math.Min(restore, ceiling);
                 referenceWatts = settle = 0;
                 return Math.Min(ceiling, restore);
             }
@@ -133,7 +143,7 @@ internal sealed class PulsePolicy
         referenceWatts = watts;
         referenceFps = fps;
         high = low = 0;
-        settle = 3;
+        settle = raise ? 3 : 6;
         return watts + (raise ? 1 : -1);
     }
 }

@@ -1246,6 +1246,8 @@ public partial class SettingsForm
                     AppConfig.Set("cosmic_target_fps", value);
                     status = value == 0 ? "Target FPS follows the FPS limit." : $"Pulse target set to {value} FPS.";
                 }),
+            Act("Reset game minimum", IconPower, "Relearn the active Pulse game's minimum for these settings",
+                () => status = Program.allyControl?.ForgetPulseMinimum() ?? "Pulse unavailable."),
             Act("Open fan and power tuning", IconTools, "Open the full fan and power editor", () =>
             {
                 FansToggle();
