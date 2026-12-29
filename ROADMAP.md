@@ -1,6 +1,6 @@
 # WinXotic roadmap
 
-## Pulse 2.1.1 · 29 December 2026
+## Pulse 2.1.2 · 29 December 2026
 
 Check physical input isolation in games using different input APIs, capture a Longshot load trace and compare battery rundown under a controlled workload.
 

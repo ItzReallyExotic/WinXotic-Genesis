@@ -1,3 +1,12 @@
+# Pulse 2.1.2 on Ally X
+
+Runtime commit 7f117c1c4bd7927febde46f8d9f36c80d84ac283. The tag adds validation and release documentation. Build-Exotic completed with zero warnings and errors. The same 32 regression cases and ShelfFocus with its synthetic video fixture ran on this version.
+
+The Side Hub releases its GameInput request when hidden and returns focus to the previous window if WinXotic still owns focus. On the Ally X, Windows reported Longshot in the foreground after three Home closes and one Performance close. The game remained open. This verifies foreground handoff only. Physical gamepad isolation across all input APIs is unconfirmed.
+
+In the preceding 2.1.1 test, 12 Home and Performance round trips completed with Longshot open. Pulse applied 15, 17, 19 and 21 W before returning to Balanced at 17 W on all three limits. Gaming priority activated and the agent logged Axiom standby paused. The menu remained responsive, but Windows retained a hidden child button as foreground after closing Performance. That candidate was held back and the fix retested above. The power policy is unchanged.
+All 33 final checks passed. GameInput returned success on four enable and disable cycles. Longshot retained foreground ownership for all 45 subsequent samples. Hidden WinXotic and Axiom together averaged 0.067% of total logical CPU capacity over that short interval. No frame-time trace was collected. A brief dip before power recovery is possible. No live budget reduction was observed during the Longshot sample.
+
 # Pulse 2.1.1 on Ally X
 
 Runtime source 09d8f53f39c04a2f66da92c35117122db45c5f2f. The final tag adds release documentation. The earlier 2.1.0 candidate was held after a Windows close request disposed the menu handle and broke subsequent listener callbacks. The corrected handler survived three direct close and reopen cycles. There is no crash dump tying this to the original Longshot report.

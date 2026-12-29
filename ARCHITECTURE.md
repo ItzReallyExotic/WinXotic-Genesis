@@ -1,6 +1,6 @@
 # WinXotic architecture
 
-## Pulse 2.1.1 · 29 December 2026
+## Pulse 2.1.2 · 29 December 2026
 
 AllyControl samples workload, PulsePolicy chooses a bounded limit and PowerGate serializes APU writes with mode changes. The Windows SDK GameInput client uses process foreground policy. RecentTrailerShelf retains one audible owner. BatteryBudget applies reversible APU reductions. GamingPriority checks game state every five seconds and signals the Axiom agent.
 
