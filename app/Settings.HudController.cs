@@ -64,7 +64,7 @@ public partial class SettingsForm
         }
 
         Activated += (_, _) => StartPolling();
-        Deactivate += (_, _) => { input.Stop(); heldDirection = 0; };
+        Deactivate += (_, _) => { input.Stop(); heldDirection = 0; recentShelf?.ClearAudioFocus(); };
         VisibleChanged += (_, _) =>
         {
             if (!Visible)

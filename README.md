@@ -22,7 +22,7 @@ Back up your user folders before upgrading. Select a local chat model in Axiom �
 
 Open **Performance → Silent · Balanced · Turbo · Pulse** on an Ally. Pulse starts at 15 W and adjusts the APU limit as demand changes. It uses a range of 8–25 W on battery or 8–30 W on AC. Choose a fixed profile to leave Pulse. TDP is the requested limit, APU is measured chip power and Device includes the rest of the handheld.
 
-The Side Hub takes foreground focus and requests Windows GameInput exclusivity. Some games can still read other input paths in the background. Pause gameplay before opening the menu if that happens. On battery, Recently Played decodes only the focused tile.
+The Side Hub takes foreground focus and requests Windows GameInput exclusivity. Some games can still read other input paths in the background. Pause gameplay before opening the menu if that happens. Recently Played keeps all visible trailers playing on battery and AC. Only the hovered or controller-selected game can play audio.
 
 ## Side Hub sizing and trailer focus
 
@@ -30,7 +30,7 @@ Side Hub icons fit the rail. Use Previous and Next for additional games or contr
 
 ## Ally X update · 21 December 2026
 
-On AC power, Home keeps simultaneous trailers and transparent Atmosphere effects. Recomp auto-import can fill missing covers and trailers for installed games. The Ally X TDP target follows the active power profile when hardware readings are unavailable. [Rendering investigation and test limits](docs/ALLY-RENDER-AUDIT.md)
+Home keeps simultaneous trailers and transparent Atmosphere effects. Recomp auto-import can fill missing covers and trailers for installed games. The Ally X TDP target follows the active power profile when hardware readings are unavailable. [Rendering investigation and test limits](docs/ALLY-RENDER-AUDIT.md)
 
 ## Weather location
 
