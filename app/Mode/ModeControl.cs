@@ -92,6 +92,8 @@ namespace GHelper.Mode
 
         public void AutoPerformance(bool powerChanged = false)
         {
+            // Pulse reads the live power source on each sample. Keep it through AC transitions.
+            if (powerChanged && Program.allyControl?.IsAutoTdpActive == true) return;
             int mode = AppConfig.Get("performance_" + Program.PerformanceKey());
             Logger.WriteLine($"{Program.currentSource} Performance Mode: {Modes.GetName(mode == -1 ? Modes.SavedMode() : mode)}");
 
@@ -150,6 +152,7 @@ namespace GHelper.Mode
 
             if (!Modes.Exists(mode)) mode = 0;
 
+            Program.allyControl?.StopPulse();
             settings.ShowMode(mode);
 
             if (persist) Modes.SetCurrent(mode);
@@ -339,7 +342,8 @@ namespace GHelper.Mode
                 Thread.Sleep(500);
             }
 
-            if (applyPower) SetPower(launchAsAdmin);
+            if (applyPower || (AppConfig.ContainsModel("RC72LA") && Modes.GetCurrent() is >= 0 and <= 2))
+                SetPower(launchAsAdmin);
 
             Thread.Sleep(500);
             SetGPUPower();
@@ -353,10 +357,21 @@ namespace GHelper.Mode
 
         public void SetModeLabel()
         {
+            if (Program.allyControl?.IsAutoTdpActive == true)
+            {
+                settings.SetModeLabel(Properties.Strings.PerformanceMode + ": Pulse · Adaptive");
+                return;
+            }
             settings.SetModeLabel(Properties.Strings.PerformanceMode + ": " + Modes.GetCurrentName() + (customFans ? "+" : "") + ((customPower > 0) ? " " + customPower + "W" : ""));
         }
 
         public bool SetRyzenPower(bool init = false)
+        {
+            lock (Ally.AllyControl.PowerGate)
+                return Program.allyControl?.IsAutoTdpActive != true && WriteRyzenPower(init);
+        }
+
+        private bool WriteRyzenPower(bool init)
         {
             if (init) _ryzenPower = true;
 
@@ -373,6 +388,7 @@ namespace GHelper.Mode
             if (limit_total > AsusACPI.MaxTotal) return false;
             if (limit_total < AsusACPI.MinTotal) return false;
 
+            if (AppConfig.IsAlly() && Modes.GetCurrent() is >= 0 and <= 2) limit_slow = limit_fast = limit_total;
             smu.SetAllLimits(limit_total, limit_fast, limit_slow,
                 out SmuStatus stapm, out SmuStatus fast, out SmuStatus slow);
             if (init) Logger.WriteLine($"STAPM: {limit_total}W {stapm} | SLOW: {limit_slow}W {slow} | FAST: {limit_fast}W {fast}");
@@ -388,6 +404,8 @@ namespace GHelper.Mode
             if (!AppConfig.IsApplyPower() && AppConfig.ContainsModel("RC72LA") &&
                 UI.TdpReading.AllyXProfileTarget(Modes.GetCurrentBase(), SystemInformation.PowerStatus.PowerLineStatus) is int nominal)
                 return new(nominal, nominal, nominal);
+            if (Modes.GetCurrent() is >= 0 and <= 2)
+                return AllyLimits.Load(total, total, total, AsusACPI.MinTotal, AsusACPI.MaxTotal);
             int slow = AppConfig.GetMode("limit_slow", total);
             return AllyLimits.Load(total, slow, AppConfig.GetMode("limit_fast", slow), AsusACPI.MinTotal, AsusACPI.MaxTotal);
         }
@@ -397,6 +415,8 @@ namespace GHelper.Mode
             if (profile != Modes.GetCurrent() || !AppConfig.IsAlly()) return "Profile changed";
             if (limits != AllyLimits.Load(limits.Sustained, limits.Slow, limits.Fast, AsusACPI.MinTotal, AsusACPI.MaxTotal))
                 return "Invalid power limits";
+            Program.allyControl?.StopPulse();
+            if (profile is >= 0 and <= 2) limits = new(limits.Sustained, limits.Sustained, limits.Sustained);
             int edit = Interlocked.Increment(ref editRevision);
             bool enable = !AppConfig.IsApplyPower();
             AppConfig.SetIntegers(limits.ForProfile(profile));
@@ -441,6 +461,15 @@ namespace GHelper.Mode
             int limit_fast = edit?.Fast ?? AppConfig.GetMode("limit_fast");
 
             if (limit_slow < 0 || allAMD) limit_slow = limit_total;
+            if (AppConfig.IsAlly() && Modes.GetCurrent() is >= 0 and <= 2)
+            {
+                if (!AppConfig.IsApplyPower() && AppConfig.ContainsModel("RC72LA"))
+                {
+                    if (UI.TdpReading.AllyXProfileTarget(Modes.GetCurrentBase(), SystemInformation.PowerStatus.PowerLineStatus) is not int nominal) return false;
+                    limit_total = nominal;
+                }
+                limit_slow = limit_fast = limit_total;
+            }
 
             if (limit_total > AsusACPI.MaxTotal) return false;
             if (limit_total < AsusACPI.MinTotal) return false;
@@ -456,6 +485,9 @@ namespace GHelper.Mode
 
             if (edit.HasValue && (profile != Modes.GetCurrent() || !AppConfig.IsApplyPower())) return false;
             bool applied = false;
+            lock (Ally.AllyControl.PowerGate)
+            {
+            if (Program.allyControl?.IsAutoTdpActive == true) return false;
             // SPL and SPPT
             if (Program.acpi.IsSupported(AsusACPI.PPT_APUA0))
             {
@@ -487,6 +519,8 @@ namespace GHelper.Mode
                 applied &= Program.acpi.DeviceSet(AsusACPI.PPT_APUC1, limit_fast, "PowerLimit C1") == 1;
             }
 
+            if (!applied) customPower = 0;
+            }
             SetModeLabel();
             return applied;
 
@@ -749,6 +783,11 @@ namespace GHelper.Mode
 
         public void ShutdownReset()
         {
+            if (Program.allyControl?.IsAutoTdpActive == true)
+            {
+                Program.allyControl.StopPulse();
+                Program.acpi.SetPerformanceMode(Modes.GetCurrentBase());
+            }
             if (!AppConfig.IsShutdownReset()) return;
             Program.acpi.DeviceSet(AsusACPI.PerformanceMode,AsusACPI.PerformanceBalanced, "Mode Reset");
         }

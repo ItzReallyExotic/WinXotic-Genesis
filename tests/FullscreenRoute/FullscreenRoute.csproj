@@ -9,4 +9,5 @@
   <ItemGroup>
     <Compile Include="../../app/Library/LibraryScrollSurfaces.cs;../../app/Fullscreen/CarouselPhysics.cs;../../app/UI/ScreenNavigation.cs;../../app/UI/ControllerNavigation.cs;../../app/UI/HudSidebarButton.cs;../../app/UI/HiddenScrollbars.cs;../../app/UI/Slider.cs"/>
   </ItemGroup>
+  <ItemGroup><Compile Include="../../app/UI/RouteLayout.cs"/></ItemGroup>
 </Project>

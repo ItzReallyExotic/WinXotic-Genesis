@@ -55,8 +55,7 @@ public partial class SettingsForm
         int heldDirection = 0;
         long nextDirection = 0;
 
-        // Poll whenever the HUD is visible. Passive (non-activating) HUD windows never receive
-        // Activated, so visibility is the reliable lifetime signal for controller input.
+        // Re-arm on activation so a held button cannot activate a menu item.
         void StartPolling()
         {
             if (IsDisposed || Disposing || !Visible) return;
@@ -65,6 +64,7 @@ public partial class SettingsForm
         }
 
         Activated += (_, _) => StartPolling();
+        Deactivate += (_, _) => { input.Stop(); heldDirection = 0; };
         VisibleChanged += (_, _) =>
         {
             if (!Visible)
@@ -81,7 +81,7 @@ public partial class SettingsForm
         };
         input.Tick += (_, _) =>
         {
-            if (IsDisposed || Disposing || !Visible)
+            if (IsDisposed || Disposing || !Visible || !ContainsFocus)
             {
                 input.Stop();
                 return;

@@ -1,6 +1,14 @@
 // Route hosts are real WinForms controls. Exclude hardware input, production settings and artwork.
 namespace GHelper.UI
 {
+    class Fans : Form { internal int SliderHeight => Height; }
+    class Handheld : Form { }
+    class Matrix : Form { }
+    class Slash : Form { }
+    class Extra : Form { }
+    class AsusHeadsetSettings : Form { }
+    class AsusKeyboardSettings : Form { }
+    class AsusMouseSettings : Form { }
     class SettingsForm : Form
     {
         public bool PassiveOverlay => false;

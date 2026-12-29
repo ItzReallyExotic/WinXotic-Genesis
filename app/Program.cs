@@ -619,6 +619,7 @@ namespace GHelper
         static void OnExit(object sender, EventArgs e)
         {
             WinXoticHealth.Report("Application lifecycle", "Healthy", "Shutdown started");
+            if (allyControl?.IsAutoTdpActive == true) modeControl.ShutdownReset();
             try { SideHubVisibility?.Dispose(); } catch { }
             SideHubVisibility = null;
             // Closing or quitting WinXotic never stops the independent Axiom background agent.

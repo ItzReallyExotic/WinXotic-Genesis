@@ -32,6 +32,9 @@ internal sealed class RecentTrailerShelf : IDisposable
     private readonly System.Windows.Forms.Timer settle = new() { Interval = 85 };
     private bool disposed;
     private Tile? audible;
+    private Tile? requested;
+    private bool battery;
+    private long nextPowerCheck;
     // WPF can synthesize move/leave when a video source or host changes.
     // Only physical movement may take audio focus from a controller.
     private readonly System.Windows.Forms.Timer pointer = new() { Interval = 65 };
@@ -40,6 +43,11 @@ internal sealed class RecentTrailerShelf : IDisposable
 
     private void TrackPointer()
     {
+        if (Environment.TickCount64 >= nextPowerCheck)
+        {
+            nextPowerCheck = Environment.TickCount64 + 2000;
+            if (battery != (SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Offline)) Queue();
+        }
         var point = Cursor.Position;
         if (point == previousPoint || disposed) return;
         previousPoint = point;
@@ -115,11 +123,12 @@ internal sealed class RecentTrailerShelf : IDisposable
             previousPoint = Cursor.Position;
             pointer.Start();
         }
+        battery = SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Offline;
         Rectangle visible = viewport.RectangleToScreen(viewport.ClientRectangle);
         foreach (var tile in tiles.ToArray())
         {
             var c = tile.Cover;
-            if (c.IsDisposed || !c.Visible || !c.Enabled || !c.IsHandleCreated ||
+            if ((battery && tile != (requested ?? audible)) || c.IsDisposed || !c.Visible || !c.Enabled || !c.IsHandleCreated ||
                 !visible.IntersectsWith(c.RectangleToScreen(c.ClientRectangle)))
             {
                 Close(tile);
@@ -236,7 +245,12 @@ internal sealed class RecentTrailerShelf : IDisposable
         pointerOwnsFocus = input == "pointer" && selected != null;
         if (ReferenceEquals(selected, audible)) return;
         Silence();
-        if (selected != null && selected.Player == null && !disposed) Sync();
+        if (selected != null && selected.Player == null && !disposed)
+        {
+            requested = selected;
+            try { Sync(); }
+            finally { requested = null; }
+        }
         if (selected?.Player == null || !selected.Cover.Visible || !selected.Cover.Enabled) return;
         Logger.WriteLine($"Shelf focus {input} tile={tiles.IndexOf(selected)} paired={selected.Full != null}");
         audible = selected;
@@ -323,6 +337,7 @@ internal sealed class RecentTrailerShelf : IDisposable
             audible = null;
             if (tile.Player is { } player) player.IsMuted = true;
             ReleaseFocus(tile);
+            if (battery) Queue();
             Logger.WriteLine("Shelf audio released");
         }
     }

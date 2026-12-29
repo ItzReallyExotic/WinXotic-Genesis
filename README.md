@@ -5,7 +5,24 @@
 
 # WinXotic Genesis
 
-Windows x64 gaming shell for ASUS ROG Ally and Ally X. This prerelease includes local Axiom voice and chat, customizable atmosphere effects, simultaneous trailers and controller navigation.
+Windows x64 gaming shell for ASUS ROG Ally and Ally X. This release includes local Axiom voice and chat, customizable atmosphere effects, simultaneous trailers and controller navigation.
+
+## Download WinXotic Genesis 2.1.0
+
+**[2.1.0 · Pulse](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/tag/v2.1.0)** · 29 December 2026 · Unsigned
+
+[Installer](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.1.0/WinXotic-Genesis-Setup-v2.1.0.exe) · [Portable ZIP](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.1.0/WinXotic-Genesis-Portable-v2.1.0.zip) · [Checksums](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.1.0/SHA256SUMS.txt) · [Previous stable release](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/tag/v2.0.0-stable-20261218)
+
+[Release notes](RELEASE-v2.1.0.md) · [Validation](docs/PULSE-VALIDATION.md) · [Tracker](TRACKER.md) · [Handoff](HANDOFF.md) · [Changelog](CHANGELOG.md)
+
+Back up your user folders before upgrading. Select a local chat model in Axiom → Runtime. Missing chat weights require an initial download. Cold replies and frame pacing under load remain open issues. See the release notes for installation and rollback.
+
+
+## Pulse
+
+Open **Performance → Silent · Balanced · Turbo · Pulse** on an Ally. Pulse starts at 15 W and adjusts the APU limit as demand changes. It uses a range of 8–25 W on battery or 8–30 W on AC. Choose a fixed profile to leave Pulse. TDP is the requested limit, APU is measured chip power and Device includes the rest of the handheld.
+
+The Side Hub takes foreground focus and requests Windows GameInput exclusivity. Some games can still read other input paths in the background. Pause gameplay before opening the menu if that happens. On battery, Recently Played decodes only the focused tile.
 
 ## Side Hub sizing and trailer focus
 
@@ -13,21 +30,11 @@ Side Hub icons fit the rail. Use Previous and Next for additional games or contr
 
 ## Ally X update · 21 December 2026
 
-Home keeps simultaneous trailers and transparent Atmosphere effects. Recomp auto-import can fill missing covers and trailers for installed games. The Ally X TDP target follows the active power profile when hardware readings are unavailable. [Rendering investigation and test limits](docs/ALLY-RENDER-AUDIT.md)
+On AC power, Home keeps simultaneous trailers and transparent Atmosphere effects. Recomp auto-import can fill missing covers and trailers for installed games. The Ally X TDP target follows the active power profile when hardware readings are unavailable. [Rendering investigation and test limits](docs/ALLY-RENDER-AUDIT.md)
 
 ## Weather location
 
 In Atmosphere Hub, enter a city and press Enter or choose Look up city. Apply atmosphere enables the live scene. The saved city remains available when another preset is selected.
-
-## Download
-
-**[2.1.0-alpha.5 prerelease](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/tag/v2.1.0-alpha.5)** · 21 December 2026 · Unsigned
-
-[Installer](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.1.0-alpha.5/WinXotic-Genesis-Setup-v2.1.0-alpha.5.exe) · [Portable ZIP](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.1.0-alpha.5/WinXotic-Genesis-Portable-v2.1.0-alpha.5.zip) · [Checksums](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.1.0-alpha.5/SHA256SUMS.txt) · [Previous stable release](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/tag/v2.0.0-stable-20261218)
-
-[Release notes](RELEASE-v2.1.0-alpha.5.md) · [Validation](docs/ALLY-RENDER-AUDIT.md) · [Tracker](TRACKER.md) · [Handoff](HANDOFF.md) · [Changelog](CHANGELOG.md)
-
-Back up your user folders before upgrading. Select a local chat model in Axiom → Runtime. Missing chat weights require an initial download. Cold replies and frame pacing under load remain open issues. See the release notes for installation and rollback.
 
 ## What changed
 
@@ -45,7 +52,7 @@ Back up your user folders before upgrading. Select a local chat model in Axiom �
 2. Run Setup or extract the full portable ZIP into a new directory. Use one copy at a time. Both variants use local per-user data.
 3. Open Axiom → Runtime. Chat weights require an initial download unless already present. Choose Gemma 4 E4B (about 4.98 GB) or Qwen3 4B (about 2.50 GB). Automatic mode considers available local weights, memory and battery. Kokoro, Whisper and keyword files are included.
 
-See the [release notes](RELEASE-v2.1.0-alpha.5.md) for upgrade and rollback instructions.
+See the [release notes](RELEASE-v2.1.0.md) for upgrade and rollback instructions.
 
 ## Validation on Ally X
 

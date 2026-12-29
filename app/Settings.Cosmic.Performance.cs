@@ -69,7 +69,7 @@ public partial class SettingsForm
         AddHudAction(ris, HudFilter.Gpu | HudFilter.Scaling, HudGlyph.Scale, true);
         if (AppConfig.IsAlly())
         {
-            AddHudSection(CreateCosmicTdpControls(), HudPage.Quick, HudGlyph.Frames, "Dynamic TDP", HudFilter.Frames | HudFilter.System);
+            AddHudSection(CreateCosmicTdpControls(), HudPage.Quick, HudGlyph.Frames, "Pulse settings", HudFilter.Frames | HudFilter.System);
             buttonOverlayAlly.Text = "Performance Overlay";
             AddHudAction(buttonOverlayAlly, HudFilter.Frames, HudGlyph.Frames);
         }

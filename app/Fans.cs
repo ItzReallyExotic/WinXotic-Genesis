@@ -1200,6 +1200,7 @@ namespace GHelper
 
             if (AppConfig.IsAlly())
                 (limit_total, limit_slow, limit_fast) = ModeControl.ReadAllyLimits();
+            if (AppConfig.IsAlly()) trackSlow.Enabled = trackFast.Enabled = Modes.GetCurrent() is < 0 or > 2;
             trackTotal.Value = limit_total;
             trackSlow.Value = limit_slow;
             trackCPU.Value = limit_cpu;
@@ -1249,6 +1250,8 @@ namespace GHelper
 
         private void TrackTotal_Scroll(object? sender, EventArgs e)
         {
+            if (AppConfig.IsAlly() && Modes.GetCurrent() is >= 0 and <= 2)
+                trackFast.Value = trackSlow.Value = trackTotal.Value;
             if (trackTotal.Value > trackSlow.Value) trackSlow.Value = trackTotal.Value;
             if (trackTotal.Value > trackFast.Value) trackFast.Value = trackTotal.Value;
             if (trackTotal.Value < trackCPU.Value) trackCPU.Value = trackTotal.Value;

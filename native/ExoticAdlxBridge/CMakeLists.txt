@@ -7,10 +7,12 @@ endif()
 
 add_library(ExoticAdlxBridge SHARED
     ExoticAdlxBridge.cpp
+    GamepadFocus.cpp
     "${ADLX_SDK_ROOT}/SDK/ADLXHelper/Windows/Cpp/ADLXHelper.cpp"
     "${ADLX_SDK_ROOT}/SDK/Platform/Windows/WinAPIs.cpp"
 )
 
+target_link_libraries(ExoticAdlxBridge PRIVATE gameinput)
 target_include_directories(ExoticAdlxBridge PRIVATE "${ADLX_SDK_ROOT}")
 target_compile_features(ExoticAdlxBridge PRIVATE cxx_std_17)
 target_compile_definitions(ExoticAdlxBridge PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)

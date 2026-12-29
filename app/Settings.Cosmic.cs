@@ -345,11 +345,18 @@ public partial class SettingsForm
             QueueHudLayout();
         }
 
+        void CancelArtwork()
+        {
+            var old = Interlocked.Exchange(ref artwork, null);
+            if (old == null) return;
+            try { old.Cancel(); }
+            finally { old.Dispose(); }
+        }
+
         async void RefreshShelf()
         {
-            if (!section.Visible || hudPage != page) return;
-            artwork?.Cancel();
-            artwork?.Dispose();
+            if (section.IsDisposed || section.Disposing || !section.Visible || hudPage != page) return;
+            CancelArtwork();
             artwork = new CancellationTokenSource();
             var token = artwork.Token;
             var library = new GameLibrary();
@@ -363,7 +370,8 @@ public partial class SettingsForm
                 played = await Task.Run(() =>
                 {
                     var games = library.Games().ToArray();
-                    var known = games.ToDictionary(game => game.ImportIdentity, StringComparer.OrdinalIgnoreCase);
+                    var known = games.DistinctBy(game => game.ImportIdentity, StringComparer.OrdinalIgnoreCase)
+                        .ToDictionary(game => game.ImportIdentity, StringComparer.OrdinalIgnoreCase);
                     var states = library.States();
                     var map = new Dictionary<string, (LibraryGame Game, DateTimeOffset Played, bool InLibrary)>(StringComparer.OrdinalIgnoreCase);
                     foreach (var game in games)
@@ -485,6 +493,7 @@ public partial class SettingsForm
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
             catch (InvalidOperationException) when (section.IsDisposed || !section.IsHandleCreated) { }
+            catch (Exception ex) { Logger.Capture("Shelf refresh", ex); }
         }
         refreshHomeGames += RefreshShelf;
         section.VisibleChanged += (_, _) =>
@@ -492,9 +501,7 @@ public partial class SettingsForm
             if (section.Visible) RefreshShelf();
             else
             {
-                artwork?.Cancel();
-                artwork?.Dispose();
-                artwork = null;
+                CancelArtwork();
                 if (recompiled) refreshRecompArtwork = null;
                 previews?.Stop();
             }
@@ -519,11 +526,12 @@ public partial class SettingsForm
                 ShowPage(start - batchSize);
                 next += batchSize;
             }
+            if (covers.IsDisposed || covers.Controls.Count == 0 || next < 0) return false;
             var destination = covers.Controls[Math.Min(next, covers.Controls.Count - 1)];
-            destination.Controls.OfType<Button>().Single().Focus();
+            destination.Controls.OfType<Button>().FirstOrDefault()?.Focus();
             return true;
         };
-        section.Disposed += (_, _) => { previews?.Dispose(); artwork?.Cancel(); artwork?.Dispose(); };
+        section.Disposed += (_, _) => { refreshHomeGames -= RefreshShelf; CancelArtwork(); previews?.Dispose(); };
         AddHudSection(section, page, HudGlyph.Controller, recompiled ? "Installed recompilations" : "Recently played", fullWidth: true);
         var surface = section.Parent!;
         shelfLayouts[page] = (surface, available =>
@@ -805,7 +813,7 @@ public partial class SettingsForm
         else if (status.Line == PowerLineStatus.Online) compactBattery = $"Battery {level} · Plugged in";
         else compactBattery = $"Battery {level}";
         string compactPower;
-        if (watts.HasValue) compactPower = $"Power {watts.Value:F1} W";
+        if (watts.HasValue) compactPower = $"Device {watts.Value:F1} W";
         else if (status.Line == PowerLineStatus.Online && rate is > 0 and <= 250)
             compactPower = $"Power charging {rate.Value:F1} W";
         else if (status.Line == PowerLineStatus.Online) compactPower = "Power plugged in";
@@ -862,12 +870,13 @@ public partial class SettingsForm
     private Panel CreateCosmicTdpControls()
     {
         int[] rates = [30, 40, 45, 50, 60, 75, 90, 120];
-        var target = new RComboBox { DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Dynamic TDP target FPS" };
+        var target = new RComboBox { DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Pulse target FPS" };
         target.Items.Add("Follow FPS limit");
         target.Items.AddRange(rates.Cast<object>().ToArray());
         target.SelectedIndex = Array.IndexOf(rates, AppConfig.Get("cosmic_target_fps", 0)) + 1;
         target.SelectedIndexChanged += (_, _) =>
             AppConfig.Set("cosmic_target_fps", target.SelectedItem is int value ? value : 0);
+        buttonAutoTDP.Text = "Pulse";
         buttonAutoTDP.Height = HudPixels(28);
         return CosmicStack(buttonAutoTDP, target);
     }

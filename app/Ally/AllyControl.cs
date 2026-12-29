@@ -44,11 +44,10 @@ namespace GHelper.Ally
 
         static int _autoCount = 0;
 
-        static int _upCount = 0;
-        static int _downCount = 0;
-
-        static int tdpMin = 6;
-        static int tdpStable = tdpMin;
+        private readonly PulsePolicy pulse = new();
+        internal static readonly object PowerGate = new();
+        private int generation;
+        private long nextSample;
         static volatile int tdpCurrent = -1;
 
         static volatile bool autoTDP = false;
@@ -316,55 +315,20 @@ namespace GHelper.Ally
 
             if (timer is null)
             {
-                timer = new System.Timers.Timer(300);
+                timer = new System.Timers.Timer(500);
                 timer.Elapsed += Timer_Elapsed;
                 Logger.WriteLine("Ally timer");
             }
         }
 
-        private int GetMaxTDP()
-        {
-            int tdp = AppConfig.GetMode("limit_total");
-            if (tdp > 0) return tdp;
-            switch (Modes.GetCurrentBase())
-            {
-                case 1:
-                    return 25;
-                case 2:
-                    return 10;
-                default:
-                    return 15;
-            }
-        }
-
-        private int GetTDP()
-        {
-            if (tdpCurrent < 0) tdpCurrent = GetMaxTDP();
-            return tdpCurrent;
-        }
-
-        private void SetTDP(int tdp, string log)
-        {
-            if (tdp < tdpStable) tdp = tdpStable;
-
-            int max = GetMaxTDP();
-            if (tdp > max) tdp = max;
-
-            if (tdp == tdpCurrent) return;
-            if (!MayAdjustTdp()) return;
-
-            Program.acpi.DeviceSet(AsusACPI.PPT_APUA0, tdp, log);
-            Program.acpi.DeviceSet(AsusACPI.PPT_APUA3, tdp, null);
-            Program.acpi.DeviceSet(AsusACPI.PPT_APUC1, tdp, null);
-
-            tdpCurrent = tdp;
-            GHelper.Mode.TdpTelemetry.Invalidate();
-        }
+        private static int PulseCeiling() => Math.Min(AsusACPI.MaxTotal,
+            SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Online ? 30 : 25);
 
         private void Timer_Elapsed(object? sender, System.Timers.ElapsedEventArgs e)
         {
             if (Interlocked.Exchange(ref timerRunning, 1) != 0) return;
             try { SampleControllerAndPower(); }
+            catch (Exception ex) { Logger.WriteLine("Ally monitoring: " + ex.GetType().Name); }
             finally { Volatile.Write(ref timerRunning, 0); }
         }
 
@@ -374,47 +338,46 @@ namespace GHelper.Ally
         private void SampleControllerAndPower()
         {
             if (!autoTDP && _mode != ControllerMode.Auto) return;
-
+            int epoch = Volatile.Read(ref generation);
             float fps = amdControl.GetFPS();
-            int? usage = 0;
-
-            int targetFps = autoTDP ? AppConfig.Get("cosmic_target_fps", 0) : 0;
-            if (targetFps is < 30 or > 120) targetFps = fpsLimit;
-            if (MayAdjustTdp() && targetFps is >= 30 and <= 120 && float.IsFinite(fps) && fps > 0)
+            int? usage = fps > 0 || autoTDP ? amdControl.GetiGpuUse() : null;
+            if (MayAdjustTdp() && Environment.TickCount64 >= nextSample)
             {
-                int power = amdControl.GetiGpuPower();
-                //Debug.WriteLine($"{power}: {fps}");
-
-                if (fps <= Math.Min(targetFps * 0.9, targetFps - 4)) _upCount++;
-                else _upCount = 0;
-
-                if (fps >= Math.Min(targetFps * 0.95, targetFps - 2)) _downCount++;
-                else _downCount = 0;
-
-                var tdp = GetTDP();
-                if (_upCount >= 1)
+                nextSample = Environment.TickCount64 + 850;
+                int goal = AppConfig.Get("cosmic_target_fps", 0);
+                if (goal is < 30 or > 120) goal = fpsLimit;
+                var apu = HardwareControl.SampleApuPower();
+                var cpu = HardwareControl.GetCPUUsage();
+                bool failed = false;
+                lock (PowerGate)
                 {
-                    _downCount = 0;
-                    _upCount = 0;
-                    SetTDP(tdp + 1, $"AutoTDP+ [{power}]{fps}");
+                    if (epoch != generation || !MayAdjustTdp()) return;
+                    int target = pulse.Next(tdpCurrent < 0 ? 15 : tdpCurrent, PulseCeiling(), apu, cpu, usage, fps, goal);
+                    if (target != tdpCurrent)
+                    {
+                        try
+                        {
+                            bool ok = Program.acpi.DeviceSet(AsusACPI.PPT_APUA3, target, "Pulse SPL") == 1;
+                            ok &= Program.acpi.DeviceSet(AsusACPI.PPT_APUA0, target, null) == 1;
+                            ok &= Program.acpi.DeviceSet(AsusACPI.PPT_APUC1, target, null) == 1;
+                            failed = !ok;
+                            if (ok) tdpCurrent = target;
+                            TdpTelemetry.Invalidate();
+                        }
+                        catch (Exception ex) { failed = true; Logger.Capture("Pulse limits", ex); }
+                    }
                 }
-
-                if (_downCount >= 8 && power >= 0 && power < tdp)
-                {
-                    _upCount = 0;
-                    _downCount--;
-                    SetTDP(tdp - 1, $"AutoTDP- [{power}]{fps}");
-                }
-            }
-
-            else
-            {
-                _upCount = _downCount = 0;
+                if (failed && settings.IsHandleCreated)
+                    settings.BeginInvoke(() =>
+                    {
+                        if (generation != epoch || !autoTDP) return;
+                        ToggleAutoTDP();
+                        Program.toast.RunToast("Pulse unavailable · restoring profile");
+                    });
             }
 
             if (_mode == ControllerMode.Auto)
             {
-                if (fps > 0) usage = amdControl.GetiGpuUse();
                 ControllerMode newMode = (fps > 0 && usage > 15) ? ControllerMode.Gamepad : ControllerMode.Mouse;
 
                 if (_applyMode != newMode) _autoCount++;
@@ -430,19 +393,52 @@ namespace GHelper.Ally
 
         }
 
+        internal void StopPulse()
+        {
+            lock (PowerGate)
+            {
+                if (!autoTDP) return;
+                autoTDP = false;
+                generation++;
+                tdpCurrent = -1;
+                TdpTelemetry.Invalidate();
+            }
+            if (_mode != ControllerMode.Auto) { timer.Stop(); amdControl.StopFPS(); }
+            if (!settings.IsDisposed && !settings.Disposing && settings.IsHandleCreated)
+            {
+                try { settings.BeginInvoke(() => { if (!settings.IsDisposed) settings.VisualiseAutoTDP(autoTDP); }); }
+                catch (InvalidOperationException) when (settings.IsDisposed || !settings.IsHandleCreated) { }
+            }
+        }
+
         public void ToggleAutoTDP()
         {
-            autoTDP = !autoTDP;
-            tdpCurrent = -1;
-            GHelper.Mode.TdpTelemetry.Invalidate();
-
-            if (!autoTDP)
+            if (autoTDP)
             {
+                StopPulse();
                 Program.modeControl.SetPerformanceMode();
             }
-
+            else
+            {
+                if (!AppConfig.IsAlly() || BackgroundActivity.Streaming ||
+                    AppConfig.Get("cosmic_screen_off_applied_mode", -1) >= 0)
+                {
+                    Program.toast.RunToast("Pulse unavailable during streaming or screen-off mode");
+                    return;
+                }
+                lock (PowerGate)
+                {
+                    generation++;
+                    pulse.Reset();
+                    nextSample = 0;
+                    tdpCurrent = -1;
+                    autoTDP = true;
+                    TdpTelemetry.Invalidate();
+                }
+                if (_mode != ControllerMode.Auto) amdControl.StartFPS();
+                timer.Start();
+            }
             settings.VisualiseAutoTDP(autoTDP);
-
         }
 
         public void Init()
@@ -498,7 +494,7 @@ namespace GHelper.Ally
 
         internal bool IsAutoTdpActive => autoTDP;
 
-        internal int CurrentTdpLimit => tdpCurrent >= 0 ? tdpCurrent : GetMaxTDP();
+        internal int CurrentTdpLimit => tdpCurrent;
 
         internal void SetControllerMode(ControllerMode mode)
         {
@@ -808,8 +804,12 @@ namespace GHelper.Ally
             amdControl.StopFPS();
             ApplyMode(mode, init);
 
-            amdControl.StartFPS();
-            timer.Start();
+            if (mode == ControllerMode.Auto || autoTDP)
+            {
+                amdControl.StartFPS();
+                timer.Start();
+            }
+            else timer.Stop();
 
             settings.VisualiseController(mode);
         }

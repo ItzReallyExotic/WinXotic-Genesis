@@ -123,8 +123,19 @@ namespace GHelper.Library
         public static string MergeScan(EmulatorScan scan)=>throw new NotSupportedException();
     }
     static class LibraryLauncher {public static LibraryAction[] Actions(LibraryGame game)=>[];}
+    static class RecompiledGameDiscovery
+    {
+        internal record Project(string Title, string Cover);
+        public static Project? Lookup(string path) => null;
+    }
+    static class TrailerImporter
+    {
+        public static Task<(bool Success,string Message)> ImportLocalAsync(GameLibrary library,LibraryGame game,string source,bool replace,object progress,CancellationToken token) => throw new NotSupportedException();
+        public static Task<(bool Success,string Message)> ImportAutoAsync(GameLibrary library,LibraryGame game,Func<string,Task<bool>> confirm,bool replace,object progress,CancellationToken token) => throw new NotSupportedException();
+    }
     static class CosmicArtwork
     {
+        public static Task SaveAsync(string path,Kind kind,string url,CancellationToken token,bool replace) => throw new NotSupportedException();
         public enum Kind { Cover }
         public static string Slots(string game,Kind kind)=>"";
     }

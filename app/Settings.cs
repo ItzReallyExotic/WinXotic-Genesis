@@ -652,6 +652,8 @@ namespace GHelper
         {
             Logger.WriteLine($"Auto TDP: {status}");
             buttonAutoTDP.Activated = status;
+            ShowMode(Modes.GetCurrent());
+            Program.modeControl.SetModeLabel();
         }
 
         private void SettingsForm_LostFocus(object? sender, EventArgs e)
@@ -1934,7 +1936,25 @@ namespace GHelper
             gpuControl.KillGPUApps();
         }
 
+        private long nextPeripheralCheck;
+        private int sampling;
         public async void RefreshSensors(bool force = false)
+        {
+            if (IsDisposed || Disposing || !IsHandleCreated) return;
+            if (InvokeRequired)
+            {
+                try { BeginInvoke(() => RefreshSensors(force)); }
+                catch (InvalidOperationException) when (!IsHandleCreated || Disposing || IsDisposed) { }
+                return;
+            }
+            if (Interlocked.Exchange(ref sampling, 1) != 0) return;
+            try { await SampleSensorsAsync(force); }
+            catch (ObjectDisposedException) when (IsDisposed || Disposing) { }
+            catch (Exception ex) { Logger.Capture("Sensor refresh", ex); }
+            finally { Volatile.Write(ref sampling, 0); }
+        }
+
+        private async Task SampleSensorsAsync(bool force)
         {
             int throttle = (!Visible && sensorsAlways) ? 6000 : 2000;
             if (!force && Math.Abs(DateTimeOffset.Now.ToUnixTimeMilliseconds() - lastRefresh) < throttle) return;
@@ -1960,7 +1980,12 @@ namespace GHelper
                 measuredApu = wantApu ? HardwareControl.SampleApuPower() : null;
                 tdp = TdpTelemetry.Read();
             });
-            if (Visible) _ = Task.Run((Action)PeripheralsProvider.RefreshBatteryForAllDevices);
+            if (IsDisposed || Disposing || !IsHandleCreated) return;
+            if (Visible && Environment.TickCount64 >= nextPeripheralCheck)
+            {
+                nextPeripheralCheck = Environment.TickCount64 + 30000;
+                _ = Task.Run((Action)PeripheralsProvider.RefreshBatteryForAllDevices);
+            }
 
             if (HardwareControl.cpuTemp > 0)
                 cpuTemp = ": " + TempHelper.FormatTemp((double)HardwareControl.cpuTemp);
@@ -1992,6 +2017,7 @@ namespace GHelper
             if (Program.settingsForm.IsHandleCreated)
                 Program.settingsForm.BeginInvoke(delegate
                 {
+                    if (IsDisposed || Disposing) return;
                     labelCPUFan.Text = "CPU" + cpuTemp + "  " + cpuFan;
                     labelGPUFan.Text = "GPU" + gpuTemp + "  " + gpuFan;
 
@@ -2008,7 +2034,7 @@ namespace GHelper
                     if (!batteryMouseOver && !batteryFullMouseOver) labelCharge.Text = charge;
                 });
 
-            if (Program.trayIcon is not null) Program.trayIcon.Text = trayTip;
+            if (Program.trayIcon is not null) Program.trayIcon.Text = trayTip.Length <= 127 ? trayTip : trayTip[..127];
         }
 
         public void LabelFansResult(string text)
@@ -2069,7 +2095,8 @@ namespace GHelper
             buttonTurbo.Activated = false;
             buttonFans.Activated = false;
 
-            switch (mode)
+            buttonPulse.Activated = Program.allyControl?.IsAutoTdpActive == true;
+            if (!buttonPulse.Activated) switch (mode)
             {
                 case AsusACPI.PerformanceSilent:
                     buttonSilent.Activated = true;

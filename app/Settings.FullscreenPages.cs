@@ -1097,7 +1097,7 @@ public partial class SettingsForm
             }),
             Value("Current profile", IconPower, "Active performance profile", () =>
             {
-                try { return Modes.GetCurrentName(); } catch { return "Unavailable"; }
+                try { return allyControl.IsAutoTdpActive ? "Pulse" : Modes.GetCurrentName(); } catch { return "Unavailable"; }
             }));
         return page;
     }
@@ -1207,26 +1207,26 @@ public partial class SettingsForm
     private FeaturePage DynamicTdpPage()
     {
         string[] options = ["Follow FPS limit", "30", "40", "45", "50", "60", "75", "90", "120"];
-        string status = AppConfig.IsAlly() ? "Auto TDP adjusts power to hold the target frame rate." : "Auto TDP requires a supported AMD handheld device.";
+        string status = AppConfig.IsAlly() ? "Pulse adapts to APU demand and uses the FPS target when available." : "Pulse requires a supported AMD handheld device.";
         var page = new FeaturePage
         {
-            Title = "Dynamic TDP", Subtitle = "Automatic power adjustment for a target frame rate",
+            Title = "Pulse", Subtitle = "Automatic power adjustment for a target frame rate",
             Status = () => status
         };
         page.Add(
-            Toggle("Auto TDP", IconFrames, "Adjust power automatically for the target frame rate", () => buttonAutoTDP.Activated,
+            Toggle("Pulse", IconFrames, "Adjust power automatically for the target frame rate", () => buttonAutoTDP.Activated,
                 value =>
                 {
-                    if (!AppConfig.IsAlly()) { status = "Auto TDP requires a supported AMD handheld device."; return; }
+                    if (!AppConfig.IsAlly()) { status = "Pulse requires a supported AMD handheld device."; return; }
                     try
                     {
                         if (buttonAutoTDP.Activated != value) allyControl.ToggleAutoTDP();
                         RefreshSensors(true);
-                        status = value ? "Auto TDP enabled." : "Auto TDP disabled.";
+                        status = allyControl.IsAutoTdpActive ? "Pulse enabled." : "Pulse disabled.";
                     }
-                    catch (Exception ex) { status = "Auto TDP change failed: " + ex.Message; }
+                    catch (Exception ex) { status = "Pulse change failed: " + ex.Message; }
                 }, () => AppConfig.IsAlly(), "Enabled", "Disabled"),
-            Choice("Target FPS", IconFrames, "Frame rate Auto TDP should hold", () => options,
+            Choice("Target FPS", IconFrames, "Frame rate Pulse should hold", () => options,
                 () =>
                 {
                     int target = AppConfig.Get("cosmic_target_fps", 0);
@@ -1238,7 +1238,7 @@ public partial class SettingsForm
                 {
                     int value = index <= 0 ? 0 : int.TryParse(options[Math.Clamp(index, 1, options.Length - 1)], out int parsed) ? parsed : 0;
                     AppConfig.Set("cosmic_target_fps", value);
-                    status = value == 0 ? "Target FPS follows the FPS limit." : $"Auto TDP target set to {value} FPS.";
+                    status = value == 0 ? "Target FPS follows the FPS limit." : $"Pulse target set to {value} FPS.";
                 }),
             Act("Open fan and power tuning", IconTools, "Open the full fan and power editor", () =>
             {

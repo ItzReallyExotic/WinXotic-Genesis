@@ -5,6 +5,7 @@ namespace GHelper
 {
     public partial class SettingsForm
     {
+        private readonly RButton buttonPulse = new() { Text = "Pulse", AccessibleName = "Pulse", Dock = DockStyle.Fill };
         private Color HudAccent => CosmicAccent;
         private static readonly Color HudBackground = Color.FromArgb(17, 19, 28);
         private static readonly Color HudRail = Color.FromArgb(23, 25, 36);
@@ -218,10 +219,20 @@ namespace GHelper
             labelCPUFan.Font = CosmicTypography.Instrument;
             labelPerf.Font = new Font(Font.FontFamily, 9, FontStyle.Bold);
             tablePerf.Controls.Remove(buttonFans);
-            tablePerf.ColumnCount = 3;
+            int profileCount = AppConfig.IsAlly() ? 4 : 3;
+            tablePerf.ColumnCount = profileCount;
+            if (profileCount == 4)
+            {
+                tablePerf.Controls.Add(buttonPulse, 3, 0);
+                buttonPulse.Margin = buttonTurbo.Margin;
+                buttonPulse.BorderColor = HudAccent;
+                buttonPulse.Click += (_, _) => { if (!allyControl.IsAutoTdpActive) allyControl.ToggleAutoTDP(); };
+                toolTip.SetToolTip(buttonPulse, "Adapt APU power to game and desktop demand");
+                StyleHudButton(buttonPulse, HudGlyph.None, false, true);
+            }
             tablePerf.ColumnStyles.Clear();
-            for (int i = 0; i < 3; i++)
-                tablePerf.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / 3));
+            for (int i = 0; i < profileCount; i++)
+                tablePerf.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / profileCount));
             foreach (RButton button in new[] { buttonSilent, buttonBalanced, buttonTurbo })
                 StyleHudButton(button, HudGlyph.None, false, true);
 

@@ -10,7 +10,7 @@ internal readonly record struct AllyLimits(int Sustained, int Slow, int Fast)
     }
 
     internal AllyLimits ChangeTotal(int watts) =>
-        new(watts, Math.Max(watts, Slow), Math.Max(watts, Fast));
+        new(watts, watts, watts);
 
     internal Dictionary<string, int> ForProfile(int profile) => new()
     {

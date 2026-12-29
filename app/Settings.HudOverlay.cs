@@ -4,9 +4,7 @@ using GHelper.UI;
 
 namespace GHelper;
 
-// HUD foreground tracking and passive (non-activating) overlay behavior.
-// Keeps a game in the foreground so Lossless Scaling continues to target the game,
-// while the HUD stays usable with controller, touch and mouse input.
+// Capture the scaling target before activating the interactive Side Hub.
 public partial class SettingsForm
 {
     private const int GwlExStyle = -20;
@@ -57,8 +55,21 @@ public partial class SettingsForm
 
     protected override bool ShowWithoutActivation => passiveOverlay;
 
+    [DllImport("ExoticAdlxBridge.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int WinXoticGamepadFocus([MarshalAs(UnmanagedType.I1)] bool enable);
+
     private void InitializeHudOverlayGuard()
     {
+        try
+        {
+            int result = WinXoticGamepadFocus(true);
+            Logger.WriteLine($"GameInput foreground policy 0x{result:X8}");
+            if (result >= 0) Disposed += (_, _) => WinXoticGamepadFocus(false);
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
+        {
+            Logger.WriteLine("Foreground gamepad policy unavailable: " + ex.GetType().Name);
+        }
         try
         {
             if (foregroundHook == IntPtr.Zero)
@@ -120,17 +131,8 @@ public partial class SettingsForm
         return name.Length > 0 && !ShellProcesses.Contains(name);
     }
 
-    internal bool ShouldOpenHudPassive()
-    {
-        IntPtr foreground = HudGetForegroundWindow();
-        if (IsExternalGameWindow(foreground)) return true;
-        if (!IsLosslessScalingRunning() || !IsExternalGameWindow(trackedGameWindow)) return false;
-        // Only keep passive mode when one of our own windows holds focus over the tracked game.
-        // If the desktop or shell is foreground, open a normal focusable Side Hub.
-        if (foreground == IntPtr.Zero) return false;
-        HudGetWindowThreadProcessId(foreground, out uint foregroundPid);
-        return foregroundPid == (uint)Environment.ProcessId;
-    }
+    // Scaling captures its target before Show. Interactive menus must take focus.
+    internal bool ShouldOpenHudPassive() => false;
 
     internal bool IsLosslessScalingRunning()
     {

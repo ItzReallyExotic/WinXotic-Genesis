@@ -10,6 +10,28 @@ internal sealed class Harness : Form
     [STAThread]
     static int Main(string[] args)
     {
+        if (args.Contains("--pulse"))
+        {
+            var policy = new GHelper.Ally.PulsePolicy();
+            int w = 15;
+            void Run(int n, float? draw, int? cpu, int? gpu, int fps, int expected, int max = 25)
+            {
+                for (int i=0; i<n; i++) w = policy.Next(w, max, draw, cpu, gpu, fps, 60);
+                if (w != expected) throw new Exception($"Expected {expected}, got {w}");
+            }
+            Run(1, 14, 20, 95, 37, 15);
+            Run(1, 14, 20, 95, 37, 17);
+            Run(40, 15, 90, 0, 0, 25);
+            Run(20, 24, 95, 0, 0, 30, 30);
+            Run(1, null, null, null, 0, 25);
+            Run(20, null, null, null, 0, 25);
+            Run(100, 4, 5, 0, 0, 8);
+            Run(10, 8, 10, 99, 60, 8);
+            Run(10, 8, 10, 99, 40, 18);
+            Run(4, 12, 10, 50, 60, 17);
+            Console.WriteLine("Pulse demand, target, missing data, hysteresis and source bounds passed");
+            return 0;
+        }
         if (args.Contains("--ally-limits"))
         {
             var stale = GHelper.Mode.AllyLimits.Load(25, 8, 8, 5, 50);
@@ -19,7 +41,7 @@ internal sealed class Harness : Form
             {
                 var limits = stale.ChangeTotal(watts);
                 var patch = limits.ForProfile(profile);
-                if (limits.Sustained > limits.Slow || limits.Slow > limits.Fast ||
+                if (limits.Sustained != limits.Slow || limits.Slow != limits.Fast ||
                     patch.Count != 4 || patch[$"auto_apply_power_{profile}"] != 1 ||
                     patch[$"limit_total_{profile}"] != watts || patch[$"limit_fast_{profile}"] != limits.Fast ||
                     patch[$"limit_slow_{profile}"] != limits.Slow)

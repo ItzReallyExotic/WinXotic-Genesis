@@ -773,6 +773,7 @@ public static class HardwareControl
     private static long _cpuLastIdle, _cpuLastKernel, _cpuLastUser, _cpuLastTick;
     private static bool _cpuUsageBaseline;
 
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.Synchronized)]
     public static int? GetCPUUsage()
     {
         if (!GetSystemTimes(out long idle, out long kernel, out long user)) return null;

@@ -7,6 +7,7 @@ namespace GHelper;
 
 public partial class SettingsForm : RForm
 {
+    private int HudPixels(int units) => (int)Math.Round(units * DeviceDpi / 96.0);
     private readonly Panel rail=new() {Dock=DockStyle.Fill,AutoScroll=true};
     private SettingsForm()
     {
