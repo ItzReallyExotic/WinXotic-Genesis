@@ -1,3 +1,8 @@
+# Pulse 2.1.6 on Ally X
+
+Runtime commit e16564625e2c09f774ad97ed240ffcc5d096b938. The tag adds release documentation. The Release build completed without warnings or errors and all 33 regression checks passed. HudReadings --pulse verified a rejected trial cut, 350 steady readings across a save and reload, missing FPS, extra power on demand, separate game and power contexts, invalid records, a budget below the floor and explicit reset.
+
+On the Ally X, an existing 13 W result from prior Longshot testing was saved locally for battery, automatic FPS and 60 Hz. On switching to Pulse and returning to Longshot, WinXotic logged restoration of that minimum and a successful 13 W write. No lower request appeared in the following 65 seconds. The harness reported one unresponsive sample during package compilation, then the tray responded and Longshot held focus. Saving after a simulated regression and loading a real saved record were tested separately. No per-game records are shipped.
 # Pulse 2.1.5 on Ally X
 
 Runtime source dc62f9efec11c57afaf828d476381d8542f0b5e4. Release commit adds documentation. Build-Exotic had zero warnings and errors. All 33 checks listed below passed, including a real nonzero child exit and helper relaunch, capped retries, no-FPS saturation, frame pacing regressions, learned targets and rejection of ineffective power increases.

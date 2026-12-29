@@ -1,10 +1,12 @@
 # Changelog
 
-## Pulse 2.1.5 · 29 December 2026
+## Pulse 2.1.6 · 29 December 2026
 
 Performance gains Pulse beside Turbo. Fixed Ally profiles align boost limits. Side Hub activation requests exclusive GameInput focus. Simultaneous previews retain one audio owner. Sensor and shelf refresh have additional lifetime guards.
 
-Pulse starts at 13 W. Auto follows an FPS limit or uses the median of five samples, bounded by the refresh rate. When supported, Windows ETW provides per-process frame intervals and Pulse watches the 95th percentile for uneven delivery. AMD FPS is the fallback. Pulse tests 1 W cuts after eight stable samples, reverses a cut when delivery deteriorates, and rejects extra power if measured FPS fails to improve. Without FPS it can step down on light load and return to 13 W under demand. Pulse cannot promise a particular frame rate or total discharge.
+Pulse remembers the working allowance when a 1 W trial cut causes a frame rate or pacing regression during the next six samples. It uses that value as a minimum and starting point across sessions. Temporary demand can raise the allowance. Battery budgeting respects the minimum. The actual APU reading can still fall below it when idle.
+
+Without a saved minimum, Pulse starts at 13 W. Auto follows an FPS limit or uses the median of five samples, bounded by the refresh rate. When supported, Windows ETW provides per-process frame intervals and Pulse watches the 95th percentile for uneven delivery. AMD FPS is the fallback. Pulse tests 1 W cuts after eight stable samples, reverses a cut when delivery deteriorates, and rejects extra power if measured FPS fails to improve. Without FPS it can step down on light load and return to 13 W under demand. Pulse cannot promise a particular frame rate or total discharge.
 
 Automatic tray recovery is enabled by default. A helper waits on the tray process without polling. An abnormal exit can trigger two background restarts with short delays. Two minutes of stable operation resets the counter. Use Quit to exit intentionally. Forced termination may trigger recovery. A hung process or an exit that also kills the helper requires a manual restart.
 

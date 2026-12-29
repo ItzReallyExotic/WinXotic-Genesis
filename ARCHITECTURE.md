@@ -1,10 +1,12 @@
 # WinXotic architecture
 
-## Pulse 2.1.5 · 29 December 2026
+## Pulse 2.1.6 · 29 December 2026
 
 AllyControl samples workload, PulsePolicy chooses a bounded limit and PowerGate serializes APU writes with mode changes. The Windows SDK GameInput client uses process foreground policy. RecentTrailerShelf retains one audible owner. Only Pulse uses BatteryBudget, which applies reversible APU reductions. GamingPriority checks game state every five seconds and signals the Axiom agent. TrayRecovery holds a process handle through exit and launches a replacement through the existing single-instance gate.
 
-Pulse starts at 13 W. Auto follows an FPS limit or uses the median of five samples, bounded by the refresh rate. When supported, Windows ETW provides per-process frame intervals and Pulse watches the 95th percentile for uneven delivery. AMD FPS is the fallback. Pulse tests 1 W cuts after eight stable samples, reverses a cut when delivery deteriorates, and rejects extra power if measured FPS fails to improve. Without FPS it can step down on light load and return to 13 W under demand. Pulse cannot promise a particular frame rate or total discharge.
+Pulse remembers the working allowance when a 1 W trial cut causes a frame rate or pacing regression during the next six samples. It uses that value as a minimum and starting point across sessions. Temporary demand can raise the allowance. Battery budgeting respects the minimum. The actual APU reading can still fall below it when idle.
+
+Without a saved minimum, Pulse starts at 13 W. Auto follows an FPS limit or uses the median of five samples, bounded by the refresh rate. When supported, Windows ETW provides per-process frame intervals and Pulse watches the 95th percentile for uneven delivery. AMD FPS is the fallback. Pulse tests 1 W cuts after eight stable samples, reverses a cut when delivery deteriorates, and rejects extra power if measured FPS fails to improve. Without FPS it can step down on light load and return to 13 W under demand. Pulse cannot promise a particular frame rate or total discharge.
 
 ## 2.1.0-alpha.5
 

@@ -1,8 +1,8 @@
 # WinXotic build instructions
 
-## Pulse 2.1.5 · 29 December 2026
+## Pulse 2.1.6 · 29 December 2026
 
-Build the 2.1.5 bridge with the Windows SDK GameInput headers and x64 import library. Use Build-Exotic.ps1 and scripts/Package-WinXotic.ps1. Generate SHA256SUMS.txt for both unsigned assets after packaging.
+Build the 2.1.6 bridge with the Windows SDK GameInput headers and x64 import library. Use Build-Exotic.ps1 and scripts/Package-WinXotic.ps1. Generate SHA256SUMS.txt for both unsigned assets after packaging.
 
 ## 2.1.0-alpha.5
 

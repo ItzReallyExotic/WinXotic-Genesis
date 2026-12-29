@@ -1,8 +1,10 @@
 # WinXotic security
 
-## Pulse 2.1.5 · 29 December 2026
+## Pulse 2.1.6 · 29 December 2026
 
-2.1.5 is unsigned. Verify hashes before installation. Foreground controller handling uses the Windows SDK. No controller filter driver or game injection is included. The optional boot charge task may fail without administrative permissions. Optional background close requests are per-app, user-enabled and limited to the same Windows session. The watcher checks the tray session, path and process start time. It restarts only its own executable and creates no service.
+2.1.6 is unsigned. Verify hashes before installation. Foreground controller handling uses the Windows SDK. No controller filter driver or game injection is included. The optional boot charge task may fail without administrative permissions. Optional background close requests are per-app, user-enabled and limited to the same Windows session. The watcher checks the tray session, path and process start time. It restarts only its own executable and creates no service.
+
+Records use a local hash of the executable path, AC or battery, target FPS setting and display refresh rate. Games sharing a host executable may share a record. With Pulse active, use Pulse settings → Reset game minimum to relearn the current combination after graphics changes. If the path is inaccessible or storage fails, protection can still apply within the current session.
 
 ## 2.1.0-alpha.5
 
