@@ -1043,7 +1043,7 @@ public partial class SettingsForm
                 }));
         }
         page.Add(
-            Slider("Total power limit", IconPower, "Configured total APU power limit", AsusACPI.MinTotal, AsusACPI.MaxTotal, 1,
+            Slider("Total power limit", IconPower, "APU limit and battery draw target. Gameplay takes priority.", AsusACPI.MinTotal, AsusACPI.MaxTotal, 1,
                 () => AppConfig.IsAlly() ? ModeControl.ReadAllyLimits().Sustained :
                     Math.Clamp(AppConfig.GetMode("limit_total", AsusACPI.DefaultTotal), AsusACPI.MinTotal, AsusACPI.MaxTotal),
                 async value =>
@@ -1226,6 +1226,12 @@ public partial class SettingsForm
                     }
                     catch (Exception ex) { status = "Pulse change failed: " + ex.Message; }
                 }, () => AppConfig.IsAlly(), "Enabled", "Disabled"),
+            Choice("Pulse battery budget", IconPower, "Whole-device target on battery. Gameplay takes priority.",
+                () => PulseBudgets, () => PulseBudgetIndex, index =>
+                {
+                    SelectPulseBudget(index);
+                    status = PulseBudgets[PulseBudgetIndex];
+                }),
             Choice("Target FPS", IconFrames, "Frame rate Pulse should hold", () => options,
                 () =>
                 {
@@ -1568,6 +1574,9 @@ public partial class SettingsForm
             Title = "Background Activity", Subtitle = "Downloads, gaming priority and save sync pause",
             Status = () => status
         };
+        foreach (var (name, label) in GamingPriority.Optional)
+            page.Add(Toggle("Close " + label, IconTools, "Normal close on game start. Calls and playback may stop.",
+                () => AppConfig.Is("game_close_" + name), value => AppConfig.Set("game_close_" + name, value ? 1 : 0)));
         page.Add(
             Toggle("Pause background downloads", IconTools, "Temporarily pause trailer and media downloads", () => AppConfig.Is("exotic_downloads_paused"),
                 value => { AppConfig.Set("exotic_downloads_paused", value ? 1 : 0); status = value ? "Background downloads paused." : "Background downloads resumed."; }),

@@ -42,7 +42,8 @@ internal static class BackgroundActivity
         Current is { } session && session.IsPlayStation == playStation ? session : null;
     internal static bool PlayStation => Current is { IsPlayStation: true };
     internal static bool Streaming => Current != null;
-    internal static bool Gameplay => Library.MediaDependencies.Gameplay || Streaming;
+    internal static bool DetectedGame { get; set; }
+    internal static bool Gameplay => DetectedGame || Library.MediaDependencies.Gameplay || Streaming;
     internal static bool DownloadsDeferred => AppConfig.Is("exotic_downloads_paused") ||
         (AppConfig.IsNotFalse("exotic_gaming_priority") && Gameplay);
 

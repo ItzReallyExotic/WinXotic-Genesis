@@ -179,6 +179,9 @@ public static class AxiomAgentRuntime
                 case "stop":
                     service.Stop();
                     return new AxiomAgentResponse(true, Snapshot: Snapshot(service));
+                case "gaming_priority":
+                    service.GamePriority(request.Flag == true);
+                    return new AxiomAgentResponse(true);
                 case "game_start":
                     service.EndForGame();
                     return new AxiomAgentResponse(true);

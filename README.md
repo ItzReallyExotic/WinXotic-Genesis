@@ -20,7 +20,11 @@ Back up your user folders before upgrading. Select a local chat model in Axiom �
 
 ## Pulse
 
-Open **Performance → Silent · Balanced · Turbo · Pulse** on an Ally. Pulse starts at 15 W and adjusts the APU limit as demand changes. It uses a range of 8–25 W on battery or 8–30 W on AC. Choose a fixed profile to leave Pulse. TDP is the requested limit, APU is measured chip power and Device includes the rest of the handheld.
+Open **Performance → Silent · Balanced · Turbo · Pulse** on an Ally. Pulse starts at 15 W and adapts to demand. Its standard range is 8–25 W on battery or 8–30 W on AC. Pulse settings offer an optional 12–35 W total-device battery target, disabled by default. Choose a fixed profile to leave Pulse. TDP is the requested limit, APU is measured chip power and Device includes the rest of the handheld.
+
+Silent, Balanced and Turbo treat their wattages as APU ceilings and soft battery targets. When measured FPS has headroom and total draw is above target, WinXotic can reduce the allowance 1 W at a time down to 6 W. It restores performance when frames fall behind or telemetry is unavailable. Total draw can exceed the selected target.
+
+**Background Activity → Gaming priority** defers WinXotic downloads and pauses Axiom standby when Suspend AI while gaming is enabled. Tracked games, supported fullscreen games and recognized game executables can trigger it. Select optional apps individually to request a normal close at game start. Apps may stay in the tray. Closing a communications app can interrupt calls.
 
 The Side Hub takes foreground focus and requests Windows GameInput exclusivity. Some games can still read other input paths in the background. Pause gameplay before opening the menu if that happens. Recently Played keeps all visible trailers playing on battery and AC. Only the hovered or controller-selected game can play audio.
 
@@ -39,7 +43,7 @@ In Atmosphere Hub, enter a city and press Enter or choose Look up city. Apply at
 ## What changed
 
 - Open Settings → Drivers & Firmware for automatic checks. Green indicates current, blue pending, red a confirmed newer version and gray an uncertain comparison. Supported ASUS packages download in the hub. Run setup opens the verified vendor installer.
-- Ally power sliders apply and remember limits per profile. Restore stock power clears the override without resetting fan curves.
+- The main Ally slider stores the chosen target per profile. Boost limits follow that target on fixed profiles. Restore stock power clears the override without resetting fan curves.
 - The resolution selector saves automatically after Windows mode and layout checks. Removed duplicate Peripherals and GPU Mode cards.
 
 - **Axiom** prepares local chat and speech in standby when memory and battery allow. It can speak the opening sentence while preparing the rest. The Companion Hub groups controls under Personality, General, Voice, Memory and Runtime.

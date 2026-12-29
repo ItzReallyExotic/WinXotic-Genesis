@@ -45,6 +45,54 @@ namespace GHelper.Ally
         static int _autoCount = 0;
 
         private readonly PulsePolicy pulse = new();
+        private readonly BatteryBudget budget = new();
+        private volatile int fixedLimit;
+        private int pulseAllowance = 15;
+        private int fixedProfile = -1;
+        private int screenFps;
+        private long nextScreenCheck;
+        private int BudgetFps(int target)
+        {
+            if (target is >= 30 and <= 120) return target;
+            if (Environment.TickCount64 >= nextScreenCheck)
+            {
+                nextScreenCheck = Environment.TickCount64 + 15000;
+                try { screenFps = Display.ScreenNative.GetRefreshRate(Display.ScreenNative.FindLaptopScreen()); }
+                catch (Exception) { screenFps = 0; }
+            }
+            return screenFps;
+        }
+        private bool measuring;
+        internal const string BudgetKey = "pulse_battery_watts";
+        internal static int BudgetWatts => AppConfig.Get(BudgetKey, 0) is int watts && watts is >= 12 and <= 35 ? watts : 0;
+        internal int ActiveBudget => SystemInformation.PowerStatus.PowerLineStatus != PowerLineStatus.Offline ? 0 :
+            autoTDP ? BudgetWatts : fixedLimit;
+        internal bool Adjusting => autoTDP || fixedLimit > 0;
+        private void RefreshMonitoring()
+        {
+            bool enabled = _mode == ControllerMode.Auto || Adjusting;
+            if (enabled != measuring)
+            {
+                if (enabled) amdControl.StartFPS(); else amdControl.StopFPS();
+                measuring = enabled;
+            }
+            timer.Enabled = enabled;
+        }
+
+        internal void TrackFixedLimit(int watts)
+        {
+            lock (PowerGate)
+            {
+                if (autoTDP || timer == null) return;
+                fixedLimit = watts;
+                fixedProfile = Modes.GetCurrent();
+                generation++;
+                tdpCurrent = watts > 0 ? watts : -1;
+                budget.Reset();
+                RefreshMonitoring();
+                TdpTelemetry.Invalidate();
+            }
+        }
         internal static readonly object PowerGate = new();
         private int generation;
         private long nextSample;
@@ -332,32 +380,47 @@ namespace GHelper.Ally
             finally { Volatile.Write(ref timerRunning, 0); }
         }
 
-        private static bool MayAdjustTdp() => autoTDP && !BackgroundActivity.Streaming &&
+        private bool MayAdjustTdp() => Adjusting && !BackgroundActivity.Streaming &&
             AppConfig.Get("cosmic_screen_off_applied_mode", -1) < 0;
 
         private void SampleControllerAndPower()
         {
-            if (!autoTDP && _mode != ControllerMode.Auto) return;
+            if (!Adjusting && _mode != ControllerMode.Auto) return;
+            if (!autoTDP && fixedLimit > 0 && _mode != ControllerMode.Auto &&
+                !BackgroundActivity.Gameplay && tdpCurrent == fixedLimit) return;
+            if (_mode != ControllerMode.Auto && Environment.TickCount64 < nextSample) return;
             int epoch = Volatile.Read(ref generation);
             float fps = amdControl.GetFPS();
             int? usage = fps > 0 || autoTDP ? amdControl.GetiGpuUse() : null;
             if (MayAdjustTdp() && Environment.TickCount64 >= nextSample)
             {
                 nextSample = Environment.TickCount64 + 850;
-                int goal = AppConfig.Get("cosmic_target_fps", 0);
+                int goal = autoTDP ? AppConfig.Get("cosmic_target_fps", 0) : 0;
                 if (goal is < 30 or > 120) goal = fpsLimit;
-                var apu = HardwareControl.SampleApuPower();
-                var cpu = HardwareControl.GetCPUUsage();
+                int watts = ActiveBudget;
+                int protectFps = watts > 0 && fps > 0 ? BudgetFps(goal) : 0;
+                decimal? draw = null;
+                if (watts > 0 && float.IsFinite(fps) && fps > 0)
+                {
+                    try { draw = -Program.acpi.GetBatteryDischarge(); }
+                    catch (Exception) { draw = null; }
+                }
+                var apu = autoTDP || draw > 0 ? HardwareControl.SampleApuPower() : null;
+                var cpu = autoTDP || draw > 0 ? HardwareControl.GetCPUUsage() : null;
                 bool failed = false;
                 lock (PowerGate)
                 {
-                    if (epoch != generation || !MayAdjustTdp()) return;
-                    int target = pulse.Next(tdpCurrent < 0 ? 15 : tdpCurrent, PulseCeiling(), apu, cpu, usage, fps, goal);
+                    if (epoch != generation || !MayAdjustTdp() || watts != ActiveBudget) return;
+                    if (!autoTDP && fixedProfile != Modes.GetCurrent()) return;
+                    if (autoTDP)
+                        pulseAllowance = pulse.Next(pulseAllowance, PulseCeiling(), apu, cpu, usage, fps, goal);
+                    int allowance = autoTDP ? pulseAllowance : fixedLimit;
+                    int target = budget.Apply(allowance, watts, draw, fps, protectFps, usage, cpu, apu);
                     if (target != tdpCurrent)
                     {
                         try
                         {
-                            bool ok = Program.acpi.DeviceSet(AsusACPI.PPT_APUA3, target, "Pulse SPL") == 1;
+                            bool ok = Program.acpi.DeviceSet(AsusACPI.PPT_APUA3, target, autoTDP ? "Pulse SPL" : "Battery budget SPL") == 1;
                             ok &= Program.acpi.DeviceSet(AsusACPI.PPT_APUA0, target, null) == 1;
                             ok &= Program.acpi.DeviceSet(AsusACPI.PPT_APUC1, target, null) == 1;
                             failed = !ok;
@@ -370,9 +433,14 @@ namespace GHelper.Ally
                 if (failed && settings.IsHandleCreated)
                     settings.BeginInvoke(() =>
                     {
-                        if (generation != epoch || !autoTDP) return;
-                        ToggleAutoTDP();
-                        Program.toast.RunToast("Pulse unavailable · restoring profile");
+                        if (generation != epoch) return;
+                        if (autoTDP) ToggleAutoTDP();
+                        else
+                        {
+                            TrackFixedLimit(0);
+                            Program.modeControl.SetPower();
+                        }
+                        Program.toast.RunToast("Power adjustment failed · restoring profile");
                     });
             }
 
@@ -397,13 +465,14 @@ namespace GHelper.Ally
         {
             lock (PowerGate)
             {
+                if (fixedLimit > 0) TrackFixedLimit(0);
                 if (!autoTDP) return;
                 autoTDP = false;
                 generation++;
                 tdpCurrent = -1;
                 TdpTelemetry.Invalidate();
             }
-            if (_mode != ControllerMode.Auto) { timer.Stop(); amdControl.StopFPS(); }
+            RefreshMonitoring();
             if (!settings.IsDisposed && !settings.Disposing && settings.IsHandleCreated)
             {
                 try { settings.BeginInvoke(() => { if (!settings.IsDisposed) settings.VisualiseAutoTDP(autoTDP); }); }
@@ -430,13 +499,15 @@ namespace GHelper.Ally
                 {
                     generation++;
                     pulse.Reset();
+                    pulseAllowance = 15;
+                    budget.Reset();
+                    fixedLimit = 0;
                     nextSample = 0;
                     tdpCurrent = -1;
                     autoTDP = true;
                     TdpTelemetry.Invalidate();
                 }
-                if (_mode != ControllerMode.Auto) amdControl.StartFPS();
-                timer.Start();
+                RefreshMonitoring();
             }
             settings.VisualiseAutoTDP(autoTDP);
         }
@@ -801,15 +872,9 @@ namespace GHelper.Ally
             _mode = mode;
             AppConfig.Set("controller_mode", (int)mode);
 
-            amdControl.StopFPS();
             ApplyMode(mode, init);
 
-            if (mode == ControllerMode.Auto || autoTDP)
-            {
-                amdControl.StartFPS();
-                timer.Start();
-            }
-            else timer.Stop();
+            RefreshMonitoring();
 
             settings.VisualiseController(mode);
         }

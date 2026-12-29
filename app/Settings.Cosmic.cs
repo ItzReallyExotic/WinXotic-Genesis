@@ -116,7 +116,8 @@ public partial class SettingsForm
         AddHudSection(CosmicStack(
             ActivityToggle("Pause background downloads", "exotic_downloads_paused"),
             ActivityToggle("Gaming priority", "exotic_gaming_priority", defaultOn: true),
-            ActivityToggle("Pause save synchronization", ExoticSaveSync.Paused)),
+            ActivityToggle("Pause save synchronization", ExoticSaveSync.Paused),
+            CosmicStack(GamingPriority.Optional.Select(item => ActivityToggle("Close " + item.Label + " on game start", "game_close_" + item.Name)).ToArray())),
             HudPage.Quick, HudGlyph.Tools, "Background Activity", HudFilter.System);
         AddHudSection(CosmicStack(
             ActivityToggle("Automatic Save Sync", ExoticSaveSync.Enabled),
@@ -819,6 +820,15 @@ public partial class SettingsForm
         else if (status.Line == PowerLineStatus.Online) compactPower = "Power plugged in";
         else compactPower = "Power --";
         UpdateHudTelemetry(compactBattery, compactPower, charging);
+        if (onBattery && Program.allyControl is { ActiveBudget: > 0 } managed)
+        {
+            var profile = managed.IsAutoTdpActive ? "Pulse" : Modes.GetCurrentName();
+            string detail = !watts.HasValue ? "Draw unavailable" : watts > managed.ActiveBudget + .5
+                ? "Above target · Gameplay priority" : "On target";
+            labelPerf.Text = $"{profile} · Device target {managed.ActiveBudget} W · {detail}";
+            panelPerformance.AccessibleName = labelPerf.Text;
+        }
+        else if (Program.allyControl?.IsAutoTdpActive == true) labelPerf.Text = "Pulse · Adaptive";
         var lines = new List<string>(9);
         var design = Battery.BatteryIntelligence.EnergyWh(HardwareControl.designCapacity);
         var health = Battery.BatteryIntelligence.HealthPercent(full, design);
@@ -843,7 +853,9 @@ public partial class SettingsForm
             lines.Add($"Windows estimate {seconds / 60} min");
         if (design.HasValue && health.HasValue)
             lines.Add($"Design {design:F1} Wh · health {health:F0}%");
-        if (configuredTdp > 0) lines.Add($"Configured profile TDP {configuredTdp} W");
+        if (Program.allyControl is { ActiveBudget: > 0 } control)
+            lines.Add($"Device target {control.ActiveBudget} W · gameplay takes priority");
+        else if (configuredTdp > 0) lines.Add($"Configured profile TDP {configuredTdp} W");
         if (budget.HasValue && onBattery)
         {
             lines.Add($"Target budget {budget:F1} W system draw");
@@ -867,6 +879,11 @@ public partial class SettingsForm
         }
     }
 
+    private static readonly string[] PulseBudgets = ["No battery budget", .. Enumerable.Range(12, 24).Select(w => $"Device target · {w} W")];
+    private static int PulseBudgetIndex => Math.Max(0, Ally.AllyControl.BudgetWatts - 11);
+    private static void SelectPulseBudget(int index) =>
+        AppConfig.Set(Ally.AllyControl.BudgetKey, index is >= 1 and <= 24 ? index + 11 : 0);
+
     private Panel CreateCosmicTdpControls()
     {
         int[] rates = [30, 40, 45, 50, 60, 75, 90, 120];
@@ -878,7 +895,12 @@ public partial class SettingsForm
             AppConfig.Set("cosmic_target_fps", target.SelectedItem is int value ? value : 0);
         buttonAutoTDP.Text = "Pulse";
         buttonAutoTDP.Height = HudPixels(28);
-        return CosmicStack(buttonAutoTDP, target);
+        var watts = new ControllerComboBox { DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Pulse battery budget" };
+        watts.Items.AddRange(PulseBudgets);
+        watts.SelectedIndex = PulseBudgetIndex;
+        watts.SelectedIndexChanged += (_, _) => SelectPulseBudget(watts.SelectedIndex);
+        watts.VisibleChanged += (_, _) => { if (watts.Visible) watts.SelectedIndex = PulseBudgetIndex; };
+        return CosmicStack(buttonAutoTDP, target, watts);
     }
 
     private void InitializeCosmicFrameControls()

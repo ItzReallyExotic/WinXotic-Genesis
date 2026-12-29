@@ -26,6 +26,46 @@ public sealed partial class IntelligenceService
     private volatile bool microphoneSessionActive;
     private volatile bool conversationActive;
     private volatile bool backgroundHostSuppressed;
+    private volatile bool gamePaused;
+    private long lastGameSignal;
+    private readonly object gamingGate = new();
+
+    internal void GamePriority(bool on)
+    {
+        lock (gamingGate)
+        {
+            on &= IntelligenceSettings.SuspendDuringGame;
+            lastGameSignal = Environment.TickCount64;
+            if (gamePaused == on) return;
+            gamePaused = on;
+            if (on)
+            {
+                _ = ReleaseGamePauseAsync();
+                StopConversation("Paused during gameplay");
+                UnloadModel();
+                Logger.WriteLine("Gaming priority: Axiom standby paused");
+            }
+            else
+            {
+                if (BackgroundHostActive) StartConversation();
+                Logger.WriteLine("Gaming priority: Axiom game pause cleared");
+            }
+        }
+    }
+
+    // An unexpected tray exit must not leave the independent agent paused.
+    private async Task ReleaseGamePauseAsync()
+    {
+        while (gamePaused)
+        {
+            await Task.Delay(8000).ConfigureAwait(false);
+            lock (gamingGate)
+            {
+                if (gamePaused && Environment.TickCount64 - lastGameSignal > 22000)
+                    GamePriority(false);
+            }
+        }
+    }
     private volatile bool bargeInCalibrating;
     private long activeUtteranceStartTick;
     private sealed record GamePrompt(string Title, long Deadline, Func<CancellationToken,Task<ChatMessage>>? Approved = null);
@@ -159,7 +199,7 @@ public sealed partial class IntelligenceService
     public bool IsAwaitingWakeWord => (microphoneSessionActive && !conversationActive) || (remoteListening && !remoteConversationActive);
     public bool MicrophoneEnabled => IntelligenceSettings.MicrophoneEnabled;
     public bool BackgroundHostSuppressed => backgroundHostSuppressed;
-    public bool BackgroundHostActive => IntelligenceSettings.HandsFree && IntelligenceSettings.WakeWord && IntelligenceSettings.BackgroundHost && !backgroundHostSuppressed && IntelligenceSettings.Enabled && IntelligenceSettings.VoiceCommands && IntelligenceSettings.MicrophoneEnabled;
+    public bool BackgroundHostActive => IntelligenceSettings.HandsFree && IntelligenceSettings.WakeWord && IntelligenceSettings.BackgroundHost && !gamePaused && !backgroundHostSuppressed && IntelligenceSettings.Enabled && IntelligenceSettings.VoiceCommands && IntelligenceSettings.MicrophoneEnabled;
     public string? LastTranscript { get; private set; }
     public string? LastInterpretedText { get; private set; }
     public long LastTranscriptionMs { get; private set; }
@@ -245,7 +285,7 @@ public sealed partial class IntelligenceService
     // Starts continuous listening without blocking the caller (for example the UI thread).
     public void StartConversation()
     {
-        if (AxiomBridge.RemoteActive) return;
+        if (AxiomBridge.RemoteActive || gamePaused) return;
         Initialize();
         EnsureConversationSupervisor();
         if (backgroundHostSuppressed)
@@ -1088,7 +1128,7 @@ public sealed partial class IntelligenceService
     // existing single service, microphone capture and Whisper pipeline; no second runtime is created.
     public void StartBackgroundHost()
     {
-        if (AxiomBridge.RemoteActive) return;
+        if (AxiomBridge.RemoteActive || gamePaused) return;
         Initialize();
         EnsureConversationSupervisor();
         if (!BackgroundHostActive)
@@ -1199,7 +1239,7 @@ public sealed partial class IntelligenceService
 
     private bool ShouldKeepListening =>
         IntelligenceSettings.HandsFree && IntelligenceSettings.WakeWord &&
-        !backgroundHostSuppressed &&
+        !gamePaused && !backgroundHostSuppressed &&
         IntelligenceSettings.Enabled &&
         IntelligenceSettings.VoiceCommands &&
         IntelligenceSettings.MicrophoneEnabled &&

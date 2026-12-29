@@ -12,6 +12,18 @@ internal sealed class Harness : Form
     {
         if (args.Contains("--pulse"))
         {
+            var soft = new GHelper.Ally.BatteryBudget();
+            int Limit(float fps=60, int gpu=60, decimal? draw=25, int budget=17) =>
+                soft.Apply(17, budget, draw, fps, 60, gpu, 50, 17);
+            for (int i=0;i<4;i++) if (Limit()!=17) throw new Exception("Premature reduction");
+            if (Limit()!=16 || Limit(55)!=17) throw new Exception("FPS recovery");
+            for (int i=0;i<45;i++) if (Limit()!=17) throw new Exception("Cooldown");
+            for (int i=0;i<60;i++)
+                if (Limit(0)!=17 || Limit(gpu:97)!=17 || Limit(draw:null)!=17 || Limit(budget:0)!=17)
+                    throw new Exception("Gameplay guard");
+            for (int i=0;i<100;i++) Limit();
+            if (Limit()!=6 || Limit(budget:0)!=17) throw new Exception("Minimum and AC recovery");
+            Console.WriteLine("PASS budget pressure, FPS recovery, missing data, cooldown, floor and disabled state");
             var policy = new GHelper.Ally.PulsePolicy();
             int w = 15;
             void Run(int n, float? draw, int? cpu, int? gpu, int fps, int expected, int max = 25)

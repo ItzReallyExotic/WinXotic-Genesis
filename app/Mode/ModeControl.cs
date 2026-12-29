@@ -520,6 +520,10 @@ namespace GHelper.Mode
             }
 
             if (!applied) customPower = 0;
+            if (AppConfig.IsAlly())
+                Program.allyControl?.TrackFixedLimit(applied && !allAMD &&
+                    SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Offline
+                    ? limit_total : 0);
             }
             SetModeLabel();
             return applied;
@@ -783,7 +787,7 @@ namespace GHelper.Mode
 
         public void ShutdownReset()
         {
-            if (Program.allyControl?.IsAutoTdpActive == true)
+            if (Program.allyControl?.Adjusting == true)
             {
                 Program.allyControl.StopPulse();
                 Program.acpi.SetPerformanceMode(Modes.GetCurrentBase());

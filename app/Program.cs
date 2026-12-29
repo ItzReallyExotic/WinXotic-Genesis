@@ -367,6 +367,7 @@ namespace GHelper
                 Application.Idle += OpenHudAtStartup;
             }
             var ui = SynchronizationContext.Current as WindowsFormsSynchronizationContext ?? new WindowsFormsSynchronizationContext();
+            using var gamingPriority = new GamingPriority();
             instance.Listen(ui, () => SideHubVisibility?.Open("activation"),
                 () => settingsForm.OpenFullscreenLibrary());
             Application.Run();
@@ -619,7 +620,7 @@ namespace GHelper
         static void OnExit(object sender, EventArgs e)
         {
             WinXoticHealth.Report("Application lifecycle", "Healthy", "Shutdown started");
-            if (allyControl?.IsAutoTdpActive == true) modeControl.ShutdownReset();
+            if (allyControl?.Adjusting == true) modeControl.ShutdownReset();
             try { SideHubVisibility?.Dispose(); } catch { }
             SideHubVisibility = null;
             // Closing or quitting WinXotic never stops the independent Axiom background agent.

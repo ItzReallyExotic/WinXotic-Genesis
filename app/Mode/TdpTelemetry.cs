@@ -47,7 +47,7 @@ internal static class TdpTelemetry
     internal static int? ReadConfigured()
     {
         int configured = AppConfig.GetMode("limit_total");
-        if (AppConfig.IsAlly() && Program.allyControl is { IsAutoTdpActive: true } ally)
+        if (AppConfig.IsAlly() && Program.allyControl is { Adjusting: true } ally)
         {
             int current = ally.CurrentTdpLimit;
             if (current > 0) return current;
