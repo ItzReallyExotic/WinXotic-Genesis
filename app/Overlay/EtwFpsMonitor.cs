@@ -394,6 +394,29 @@ namespace GHelper.Overlay
         }
 
         // FPS averaged over the last second of frames; 0 when nothing rendered in the last second.
+        internal (float Fps, float P95) ReadPacing()
+        {
+            int filled = _framesFilled;
+            int head = _frameHead;
+            if (filled < 10) return default;
+            long newest = _frameTimes[(head - 1 + RollingWindowSize) % RollingWindowSize];
+            long freq = Stopwatch.Frequency;
+            if (Stopwatch.GetTimestamp() - newest > freq) return default;
+            Span<float> intervals = stackalloc float[RollingWindowSize];
+            long last = newest;
+            int count = 0;
+            for (int i = 2; i <= filled; i++)
+            {
+                long tick = _frameTimes[(head - i + RollingWindowSize) % RollingWindowSize];
+                if (newest - tick > freq || tick >= last) break;
+                intervals[count++] = 1000f * (last - tick) / freq;
+                last = tick;
+            }
+            if (count < 8 || newest - last < freq / 2) return default;
+            intervals[..count].Sort();
+            return ((float)((double)count * freq / (newest - last)), intervals[(count * 95 - 1) / 100]);
+        }
+
         public double SampleFps()
         {
             int filled = _framesFilled;

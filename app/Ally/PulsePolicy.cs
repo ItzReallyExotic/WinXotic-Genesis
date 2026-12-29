@@ -41,26 +41,99 @@ internal sealed class BatteryBudget
 
 internal sealed class PulsePolicy
 {
-    private int high, low;
-    internal void Reset() => high = low = 0;
+    internal const int StartWatts = 13;
+    private int high, low, quiet, cooldown, retry, settle, referenceWatts, missing;
+    private float referenceFps;
+    private int learned, count, priorGoal;
+    private readonly int[] samples = new int[5];
+    internal int Goal { get; private set; }
+    internal string Status { get; private set; } = "Learning";
+    internal void Reset()
+    {
+        high = low = quiet = cooldown = retry = settle = referenceWatts = missing = 0;
+        learned = count = priorGoal = Goal = 0;
+        Status = "Learning";
+    }
 
-    internal int Next(int watts, int ceiling, float? apu, int? cpu, int? gpu, float fps, int goal)
+    internal int Next(int watts, int ceiling, float? apu, int? cpu, int? gpu, float fps, int goal,
+        float p95 = 0, int refresh = 60)
     {
         int floor = Math.Min(8, ceiling);
         watts = Math.Clamp(watts, floor, ceiling);
-        bool game = float.IsFinite(fps) && fps > 0 && goal is >= 30 and <= 120;
+        if (goal != priorGoal) { Reset(); priorGoal = goal; }
         bool measured = apu is > 0 and <= 100;
         bool busy = cpu is >= 65 and <= 100 || gpu is >= 90 and <= 100;
         bool constrained = measured && apu >= watts - 1;
-        bool needsMore = game ? fps < goal * .92 && (busy || constrained) :
-            busy || constrained;
         bool spare = measured && apu < watts - 2 && !busy;
-        bool needsLess = game ? fps >= goal * .98 && (spare || fps > goal * 1.08) :
-            spare || (!measured && cpu is >= 0 and < 15 && gpu is >= 0 and < 15);
-        high = needsMore ? high + 1 : 0;
-        low = !needsMore && needsLess ? low + 1 : 0;
-        if (high >= 2) { Reset(); return Math.Min(ceiling, watts + 2); }
-        if (low >= 4) { Reset(); return Math.Max(floor, watts - 1); }
-        return watts;
+        if (!float.IsFinite(fps) || fps is < 5 or > 500)
+        {
+            // A full power envelope alone says nothing about missed frames.
+            Status = "No FPS · demand only";
+            high = low = settle = referenceWatts = 0;
+            if (++missing < 3) return watts;
+            if (missing >= 15) learned = count = Goal = 0;
+            if (missing >= 5 && watts > StartWatts) return watts - 1;
+            if ((busy || constrained) && watts < StartWatts)
+                return Math.Min(ceiling, StartWatts);
+            if (spare || (cpu is >= 0 and < 15 && gpu is >= 0 and < 15 && !constrained))
+            {
+                if (++quiet >= 5) { quiet = 0; return Math.Max(floor, watts - 1); }
+            }
+            else quiet = 0;
+            return watts;
+        }
+        quiet = missing = 0;
+        if (goal is < 30 or > 120)
+        {
+            // Learn typical delivery at the low starting limit. Ignore isolated peaks.
+            if (learned == 0)
+            {
+                Status = "Learning FPS";
+                samples[count++] = (int)Math.Round(fps);
+                if (count < samples.Length) return watts;
+                Array.Sort(samples);
+                learned = Math.Clamp(samples[2], 30, refresh is >= 30 and <= 120 ? refresh : 60);
+            }
+            goal = learned;
+        }
+        Goal = goal;
+        bool uneven = p95 > 1350f / goal;
+        bool behind = fps < goal * .95f;
+        bool pressure = busy || constrained;
+        Status = $"{fps:F0}/{goal} FPS" + (uneven ? " · uneven" : "");
+        if (cooldown > 0) cooldown--;
+        if (retry > 0) retry--;
+
+        // Assess one change at a time. Reject a cut immediately on a pacing regression.
+        if (referenceWatts > 0)
+        {
+            bool cut = watts < referenceWatts;
+            if (cut && (behind || uneven))
+            {
+                cooldown = 45;
+                int restore = referenceWatts;
+                referenceWatts = settle = 0;
+                return Math.Min(ceiling, restore);
+            }
+            if (--settle > 0) return watts;
+            int previous = referenceWatts;
+            referenceWatts = 0;
+            if (!cut && fps < referenceFps + Math.Max(1, referenceFps * .02f))
+            {
+                retry = 20;
+                return Math.Clamp(previous, floor, ceiling);
+            }
+        }
+
+        high = behind && pressure ? high + 1 : 0;
+        low = !uneven && fps >= goal * .99f ? low + 1 : 0;
+        bool raise = high >= 3 && watts < ceiling && retry == 0;
+        bool trim = low >= 8 && cooldown == 0 && watts > floor;
+        if (!raise && !trim) return watts;
+        referenceWatts = watts;
+        referenceFps = fps;
+        high = low = 0;
+        settle = 3;
+        return watts + (raise ? 1 : -1);
     }
 }

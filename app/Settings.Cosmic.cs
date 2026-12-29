@@ -828,7 +828,7 @@ public partial class SettingsForm
             labelPerf.Text = $"{profile} · Device target {managed.ActiveBudget} W · {detail}";
             panelPerformance.AccessibleName = labelPerf.Text;
         }
-        else if (Program.allyControl?.IsAutoTdpActive == true) labelPerf.Text = "Pulse · Adaptive";
+        else if (Program.allyControl?.IsAutoTdpActive == true) labelPerf.Text = "Pulse · " + Program.allyControl.PulseStatus;
         var lines = new List<string>(9);
         var design = Battery.BatteryIntelligence.EnergyWh(HardwareControl.designCapacity);
         var health = Battery.BatteryIntelligence.HealthPercent(full, design);
@@ -888,7 +888,7 @@ public partial class SettingsForm
     {
         int[] rates = [30, 40, 45, 50, 60, 75, 90, 120];
         var target = new RComboBox { DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Pulse target FPS" };
-        target.Items.Add("Follow FPS limit");
+        target.Items.Add("Auto · FPS limit or learn");
         target.Items.AddRange(rates.Cast<object>().ToArray());
         target.SelectedIndex = Array.IndexOf(rates, AppConfig.Get("cosmic_target_fps", 0)) + 1;
         target.SelectedIndexChanged += (_, _) =>

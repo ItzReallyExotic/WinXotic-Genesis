@@ -7,13 +7,13 @@
 
 Windows x64 gaming shell for ASUS ROG Ally and Ally X. This release includes local Axiom voice and chat, customizable atmosphere effects, simultaneous trailers and controller navigation.
 
-## Download WinXotic Genesis 2.1.4
+## Download WinXotic Genesis 2.1.5
 
-**[2.1.4 · Pulse](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/tag/v2.1.4)** · 29 December 2026 · Unsigned
+**[2.1.5 · Pulse](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/tag/v2.1.5)** · 29 December 2026 · Unsigned
 
-[Installer](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.1.4/WinXotic-Genesis-Setup-v2.1.4.exe) · [Portable ZIP](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.1.4/WinXotic-Genesis-Portable-v2.1.4.zip) · [Checksums](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.1.4/SHA256SUMS.txt) · [Previous stable release](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/tag/v2.0.0-stable-20261218)
+[Installer](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.1.5/WinXotic-Genesis-Setup-v2.1.5.exe) · [Portable ZIP](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.1.5/WinXotic-Genesis-Portable-v2.1.5.zip) · [Checksums](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.1.5/SHA256SUMS.txt) · [Previous stable release](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/tag/v2.0.0-stable-20261218)
 
-[Release notes](RELEASE-v2.1.4.md) · [Validation](docs/PULSE-VALIDATION.md) · [Tracker](TRACKER.md) · [Handoff](HANDOFF.md) · [Changelog](CHANGELOG.md)
+[Release notes](RELEASE-v2.1.5.md) · [Validation](docs/PULSE-VALIDATION.md) · [Tracker](TRACKER.md) · [Handoff](HANDOFF.md) · [Changelog](CHANGELOG.md)
 
 Back up your user folders before upgrading. Select a local chat model in Axiom → Runtime. Missing chat weights require an initial download. Cold replies and frame pacing under load remain open issues. See the release notes for installation and rollback.
 
@@ -24,7 +24,7 @@ A separate helper waits for the tray process to exit. After an abnormal exit it 
 
 ## Pulse
 
-Open **Performance → Silent · Balanced · Turbo · Pulse** on an Ally. Pulse starts at 15 W and adapts to demand. Its standard range is 8–25 W on battery or 8–30 W on AC. Pulse settings offer an optional 12–35 W total-device battery target, disabled by default. Choose a fixed profile to leave Pulse. TDP is the requested limit, APU is measured chip power and Device includes the rest of the handheld.
+Open **Performance → Silent · Balanced · Turbo · Pulse** on an Ally. Pulse starts at 13 W and tests 1 W changes against FPS and available frame timing. Auto follows the frame limit or learns a target from five readings. Without FPS it can save power at idle and recover to 13 W under load. Its standard range is 8–25 W on battery or 8–30 W on AC. Pulse settings offer an optional 12–35 W total-device battery target, disabled by default. Choose a fixed profile to leave Pulse. TDP is the requested limit, APU is measured chip power and Device includes the rest of the handheld.
 
 Silent, Balanced and Turbo keep the selected APU limits throughout gameplay. Only Pulse adjusts power automatically. Actual chip use can fall below the limit and total device draw can exceed it.
 
@@ -60,7 +60,7 @@ In Atmosphere Hub, enter a city and press Enter or choose Look up city. Apply at
 2. Run Setup or extract the full portable ZIP into a new directory. Use one copy at a time. Both variants use local per-user data.
 3. Open Axiom → Runtime. Chat weights require an initial download unless already present. Choose Gemma 4 E4B (about 4.98 GB) or Qwen3 4B (about 2.50 GB). Automatic mode considers available local weights, memory and battery. Kokoro, Whisper and keyword files are included.
 
-See the [release notes](RELEASE-v2.1.4.md) for upgrade and rollback instructions.
+See the [release notes](RELEASE-v2.1.5.md) for upgrade and rollback instructions.
 
 ## Validation on Ally X
 

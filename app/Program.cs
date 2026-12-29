@@ -208,6 +208,7 @@ namespace GHelper
             Logger.WriteLine("----------------------");
             Logger.WriteLine("App launched: " + AppConfig.GetModel() + " :" + Assembly.GetExecutingAssembly().GetName().Version.ToString() + CultureInfo.CurrentUICulture + (ProcessHelper.IsUserAdministrator() ? "." : ""));
 
+            var restoreGame = recovering ? SettingsForm.CaptureStartupFocus() : null;
             settingsForm = new SettingsForm();
             SideHubVisibility = new SideHubVisibilityController(settingsForm);
             modeControl = new ModeControl();
@@ -386,6 +387,18 @@ namespace GHelper
             using var gamingPriority = new GamingPriority();
             instance.Listen(ui, () => SideHubVisibility?.Open("activation"),
                 () => settingsForm.OpenFullscreenLibrary());
+            if (restoreGame != null)
+            {
+                restoreGame();
+                var timer = new System.Windows.Forms.Timer { Interval = 1000 };
+                int remaining = 4;
+                timer.Tick += (_, _) =>
+                {
+                    if (!settingsForm.Visible) restoreGame();
+                    if (settingsForm.Visible || --remaining == 0) timer.Dispose();
+                };
+                timer.Start();
+            }
             Application.Run();
         }
 

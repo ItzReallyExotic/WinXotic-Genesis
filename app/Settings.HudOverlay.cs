@@ -60,6 +60,21 @@ public partial class SettingsForm
 
     private IntPtr returnWindow;
     private uint returnOwner;
+    internal static Action CaptureStartupFocus()
+    {
+        var window = HudGetForegroundWindow();
+        HudGetWindowThreadProcessId(window, out uint pid);
+        return () =>
+        {
+            if (window == IntPtr.Zero || !HudIsWindowVisible(window)) return;
+            HudGetWindowThreadProcessId(window, out uint owner);
+            var current = HudGetForegroundWindow();
+            HudGetWindowThreadProcessId(current, out uint active);
+            if (owner == pid && active == Environment.ProcessId && !HudIsWindowVisible(current))
+                HudSetForegroundWindow(window);
+        };
+    }
+
     private void ReturnHudFocus()
     {
         if (returnWindow == IntPtr.Zero || !HudIsWindowVisible(returnWindow)) return;

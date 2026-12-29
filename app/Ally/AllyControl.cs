@@ -46,7 +46,16 @@ namespace GHelper.Ally
 
         private readonly PulsePolicy pulse = new();
         private readonly BatteryBudget budget = new();
-        private int pulseAllowance = 15;
+        private int pulseAllowance = PulsePolicy.StartWatts;
+        private Overlay.EtwFpsMonitor? pulseFrames;
+        private int pulsePid;
+        private bool reportedMissing;
+        private volatile string pulseStatus = "Learning";
+        internal string PulseStatus => pulseStatus;
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern uint GetWindowThreadProcessId(IntPtr window, out int process);
         private int screenFps;
         private long nextScreenCheck;
         private int BudgetFps(int target)
@@ -378,6 +387,17 @@ namespace GHelper.Ally
                 nextSample = Environment.TickCount64 + 850;
                 int goal = autoTDP ? AppConfig.Get("cosmic_target_fps", 0) : 0;
                 if (goal is < 30 or > 120) goal = fpsLimit;
+                GetWindowThreadProcessId(GetForegroundWindow(), out int front);
+                float tail = 0;
+                bool ownMenu = front == Environment.ProcessId || front == 0;
+                var monitor = pulseFrames;
+                if (!ownMenu && monitor != null)
+                {
+                    monitor.TargetPid = front;
+                    var pacing = monitor.ReadPacing();
+                    if (pacing.Fps > 0) { fps = pacing.Fps; tail = pacing.P95; }
+                }
+                int refresh = BudgetFps(0);
                 int watts = ActiveBudget;
                 int protectFps = watts > 0 && fps > 0 ? BudgetFps(goal) : 0;
                 decimal? draw = null;
@@ -392,8 +412,25 @@ namespace GHelper.Ally
                 lock (PowerGate)
                 {
                     if (epoch != generation || !MayAdjustTdp() || watts != ActiveBudget) return;
-                    pulseAllowance = pulse.Next(pulseAllowance, PulseCeiling(), apu, cpu, usage, fps, goal);
-                    int target = budget.Apply(pulseAllowance, watts, draw, fps, protectFps, usage, cpu, apu);
+                    if (ownMenu && tdpCurrent > 0) return;
+                    if (!ownMenu && pulsePid != front)
+                    {
+                        pulsePid = front;
+                        pulse.Reset();
+                        budget.Reset();
+                        pulseAllowance = PulsePolicy.StartWatts;
+                    }
+                    if (!ownMenu)
+                        pulseAllowance = pulse.Next(pulseAllowance, PulseCeiling(), apu, cpu, usage, fps, goal, tail, refresh);
+                    if (pulse.Goal > 0) protectFps = pulse.Goal;
+                    int target = budget.Apply(pulseAllowance, watts, draw, tail > 1350f / Math.Max(1, protectFps) ? 0 : fps,
+                        protectFps, usage, cpu, apu);
+                    pulseStatus = pulse.Status + (tail > 0 ? $" · p95 {tail:F1} ms" : "");
+                    if (target != tdpCurrent || pulse.Status.StartsWith("No FPS") && pulsePid != 0 && !reportedMissing)
+                    {
+                        Logger.WriteLine($"Pulse {pulseStatus}, GPU {usage}%, APU {apu:F1} W, limit {target} W");
+                        reportedMissing = pulse.Status.StartsWith("No FPS");
+                    }
                     if (target != tdpCurrent)
                     {
                         try
@@ -440,6 +477,9 @@ namespace GHelper.Ally
             {
                 if (!autoTDP) return;
                 autoTDP = false;
+                var old = pulseFrames;
+                pulseFrames = null;
+                if (old != null) _ = Task.Run(old.Dispose);
                 generation++;
                 tdpCurrent = -1;
                 TdpTelemetry.Invalidate();
@@ -471,10 +511,20 @@ namespace GHelper.Ally
                 {
                     generation++;
                     pulse.Reset();
-                    pulseAllowance = 15;
+                    pulseAllowance = PulsePolicy.StartWatts;
                     budget.Reset();
                     nextSample = 0;
                     tdpCurrent = -1;
+                    pulsePid = 0;
+                    reportedMissing = false;
+                    pulseStatus = "Learning";
+                    var monitor = new Overlay.EtwFpsMonitor();
+                    pulseFrames = monitor;
+                    _ = Task.Run(() =>
+                    {
+                        try { monitor.Start(); }
+                        catch (Exception ex) { Logger.WriteLine("Pulse using AMD FPS fallback: " + ex.Message); }
+                    });
                     autoTDP = true;
                     TdpTelemetry.Invalidate();
                 }

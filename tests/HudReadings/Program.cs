@@ -25,22 +25,28 @@ internal sealed class Harness : Form
             if (Limit()!=6 || Limit(budget:0)!=17) throw new Exception("Minimum and AC recovery");
             Console.WriteLine("PASS budget pressure, FPS recovery, missing data, cooldown, floor and disabled state");
             var policy = new GHelper.Ally.PulsePolicy();
-            int w = 15;
-            void Run(int n, float? draw, int? cpu, int? gpu, int fps, int expected, int max = 25)
+            int w = GHelper.Ally.PulsePolicy.StartWatts;
+            void Check(int n, int fps, int expected, int goal = 60, int gpu = 98, float p95 = 0)
             {
-                for (int i=0; i<n; i++) w = policy.Next(w, max, draw, cpu, gpu, fps, 60);
-                if (w != expected) throw new Exception($"Expected {expected}, got {w}");
+                for (int i=0;i<n;i++) w = policy.Next(w,25,w,30,gpu,fps,goal,p95);
+                if(w != expected) throw new Exception($"Pulse expected {expected}, got {w}");
             }
-            Run(1, 14, 20, 95, 37, 15);
-            Run(1, 14, 20, 95, 37, 17);
-            Run(40, 15, 90, 0, 0, 25);
-            Run(20, 24, 95, 0, 0, 30, 30);
-            Run(1, null, null, null, 0, 25);
-            Run(20, null, null, null, 0, 25);
-            Run(100, 4, 5, 0, 0, 8);
-            Run(10, 8, 10, 99, 60, 8);
-            Run(10, 8, 10, 99, 40, 18);
-            Run(4, 12, 10, 50, 60, 17);
+            Check(100,0,13);
+            Check(7,60,13);
+            Check(1,60,12);
+            Check(1,59,13,p95:32);
+            Check(30,60,13);
+            Check(3,42,14);
+            Check(3,42,13);
+            Check(12,42,13);
+            policy.Reset(); Check(3,40,14); Check(3,58,14);
+            Check(7,0,13);
+            policy.Reset(); Check(10,43,13,goal:0); Check(2,43,12,goal:0);
+            Check(1,35,13,goal:0);
+            policy.Reset(); Check(100,60,8);
+            Check(3,0,13);
+            policy.Reset(); Check(50,60,13,p95:35);
+            Console.WriteLine("PASS low start, learned target, saturated GPU, no FPS, pacing, trial cuts and no-gain rollback");
             Console.WriteLine("Pulse demand, target, missing data, hysteresis and source bounds passed");
             return 0;
         }
