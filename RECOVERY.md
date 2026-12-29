@@ -1,8 +1,10 @@
 # WinXotic recovery
 
-## Pulse 2.1.3 · 29 December 2026
+## Pulse 2.1.5 · 29 December 2026
 
 Exit the tray and Axiom agent before replacing files. Restore the previous version and per-user configuration from a private backup if necessary. The foreground policy ends when the Side Hub hides. Select a fixed profile to reset Pulse.
+
+Automatic tray recovery is enabled by default. A helper waits on the tray process without polling. An abnormal exit can trigger two background restarts with short delays. Two minutes of stable operation resets the counter. Use Quit to exit intentionally. Forced termination may trigger recovery. A hung process or an exit that also kills the helper requires a manual restart.
 
 ## 2.1.0-alpha.5
 

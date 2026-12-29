@@ -1,3 +1,10 @@
+# Pulse 2.1.5 on Ally X
+
+Runtime source dc62f9efec11c57afaf828d476381d8542f0b5e4. Release commit adds documentation. Build-Exotic had zero warnings and errors. All 33 checks listed below passed, including a real nonzero child exit and helper relaunch, capped retries, no-FPS saturation, frame pacing regressions, learned targets and rejection of ineffective power increases.
+
+The earlier recovery test exposed a lost Windows process handle. After retaining it, a forced exit of the hidden 2.1.5 tray returned code -1, the watcher launched a replacement, and the replacement had its own watcher. Hotkey initialization completed within six seconds of termination. Longshot held foreground focus at the check. UI Automation initially picked an untitled helper window. Targeting the titled Side Hub instead reopened Performance, selected Pulse and returned focus to Longshot. The harness reported one unresponsive sample during heavy packaging load. No extended soak test or confirmed root cause of the original crash. The helper handles process exits, not hangs.
+
+Pulse applied 13 W. Windows frame timing was available. It learned 41 FPS, tested 12 W at 44 FPS (p95 interval 24.1 ms), then recovered to 13 W at 36 FPS (30.3 ms). These readings include concurrent packaging and do not measure battery savings or promise a specific frame rate. ETW measures intervals between game process presentation events, not exact display latency. Availability varies by permissions and game. Older tests below describe earlier candidates and the old ramp policy, superseded by this build.
 # Pulse 2.1.3 on Ally X
 
 Runtime source 63c10e7497d1276b4fc2559443a27257186b975c. The release tag adds documentation. Earlier candidates below were held for further changes. Only Pulse now uses the automatic power controller. Battery budgeting is optional within Pulse and disabled by default. All three fixed profiles use the normal profile writer.

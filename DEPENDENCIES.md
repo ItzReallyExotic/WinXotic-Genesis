@@ -1,8 +1,8 @@
 # WinXotic dependencies
 
-## Pulse 2.1.3 · 29 December 2026
+## Pulse 2.1.5 · 29 December 2026
 
-2.1.3 uses GameInput.h and gameinput.lib from the Windows SDK, tested with 10.0.28000.0. The native bridge uses the in-box GameInput runtime.
+2.1.5 uses GameInput.h and gameinput.lib from the Windows SDK, tested with 10.0.28000.0. The native bridge uses the in-box GameInput runtime.
 
 ## 2.1.0-alpha.5
 

@@ -1,8 +1,12 @@
 # Changelog
 
-## Pulse 2.1.3 · 29 December 2026
+## Pulse 2.1.5 · 29 December 2026
 
 Performance gains Pulse beside Turbo. Fixed Ally profiles align boost limits. Side Hub activation requests exclusive GameInput focus. Simultaneous previews retain one audio owner. Sensor and shelf refresh have additional lifetime guards.
+
+Pulse starts at 13 W. Auto follows an FPS limit or uses the median of five samples, bounded by the refresh rate. When supported, Windows ETW provides per-process frame intervals and Pulse watches the 95th percentile for uneven delivery. AMD FPS is the fallback. Pulse tests 1 W cuts after eight stable samples, reverses a cut when delivery deteriorates, and rejects extra power if measured FPS fails to improve. Without FPS it can step down on light load and return to 13 W under demand. Pulse cannot promise a particular frame rate or total discharge.
+
+Automatic tray recovery is enabled by default. A helper waits on the tray process without polling. An abnormal exit can trigger two background restarts with short delays. Two minutes of stable operation resets the counter. Use Quit to exit intentionally. Forced termination may trigger recovery. A hung process or an exit that also kills the helper requires a manual restart.
 
 The Side Hub releases its GameInput request when hidden and returns focus to the previous window if WinXotic still owns focus. On the Ally X, Windows reported Longshot in the foreground after three Home closes and one Performance close. The game remained open. This verifies foreground handoff only. Physical gamepad isolation across all input APIs is unconfirmed.
 
