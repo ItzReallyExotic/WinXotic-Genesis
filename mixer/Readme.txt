@@ -1,4 +1,4 @@
-WinXotic Mixer 1.0.0 | Windows 11 x64
+WinXotic Mixer 1.0.1 | Windows 11 x64
 
 The standalone app includes the .NET runtime and runs independently of Genesis. Quit an existing instance before upgrading.
 

@@ -2,6 +2,13 @@ namespace GHelper;
 
 internal static class MixerMicrophone
 {
+    // Classic Bluetooth hands-free capture can switch stereo playback to mono call audio.
+    internal static bool CallAudio(string? association,string name) =>
+        association?.Contains(@"BTHENUM\",StringComparison.OrdinalIgnoreCase)==true ||
+        association?.Contains("BTHHF",StringComparison.OrdinalIgnoreCase)==true ||
+        name.Contains("Hands-Free",StringComparison.OrdinalIgnoreCase) ||
+        name.Contains("Hands Free AG",StringComparison.OrdinalIgnoreCase);
+
     internal static bool HasRoute(IReadOnlyDictionary<string,bool> routes)=>
         routes.GetValueOrDefault("Mic.1") || routes.GetValueOrDefault("Mic.2") || routes.GetValueOrDefault("Mic.3") || routes.GetValueOrDefault("Mic.4") || routes.GetValueOrDefault("Mic.5");
 

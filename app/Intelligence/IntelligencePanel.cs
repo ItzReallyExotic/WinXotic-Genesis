@@ -474,7 +474,7 @@ public sealed class IntelligencePanel : WC.UserControl
         microphoneCombo.SelectionChanged += (_,_) =>
         {
             if(loadingSettings || microphoneCombo.SelectedIndex < 0)return;
-            IntelligenceSettings.MicrophoneDevice = microphoneCombo.SelectedIndex - 1;
+            IntelligenceSettings.MicrophoneEndpoint = (microphoneCombo.SelectedItem as MicrophoneCapture.MicChoice)?.Id ?? "";
             QueueSync();
         };
         voicePage.Children.Add(microphoneCombo);
@@ -739,15 +739,21 @@ public sealed class IntelligencePanel : WC.UserControl
             if(microphoneCombo != null)
             {
                 microphoneCombo.Items.Clear();
-                microphoneCombo.Items.Add("Windows default");
+                microphoneCombo.Items.Add("Windows default · physical mic, no call audio");
+                var input = IntelligenceSettings.MicrophoneEndpoint;
+                int selected = 0;
                 try
                 {
-                    for(int index=0;index<NAudio.Wave.WaveInEvent.DeviceCount;index++)
-                        microphoneCombo.Items.Add(NAudio.Wave.WaveInEvent.GetCapabilities(index).ProductName);
+                    foreach(var item in MicrophoneCapture.Inputs())
+                    {
+                        int index = microphoneCombo.Items.Add(item);
+                        if(item.Id.Equals(input, StringComparison.OrdinalIgnoreCase)) selected = index;
+                    }
                 }
                 catch(Exception ex){Logger.Capture("Axiom audio devices",ex);}
-                var input = IntelligenceSettings.MicrophoneDevice;
-                microphoneCombo.SelectedIndex=input>=0 && input<microphoneCombo.Items.Count-1 ? input+1 : 0;
+                if(selected == 0 && !string.IsNullOrEmpty(input))
+                    selected = microphoneCombo.Items.Add(new MicrophoneCapture.MicChoice(input, "Saved mic unavailable · safe default only", -1));
+                microphoneCombo.SelectedIndex = selected;
             }
             SetCheck("welcome", IntelligenceSettings.Welcome); SetCheck("quiet", IntelligenceSettings.Quiet);
             SetSlider("historydays", IntelligenceSettings.HistoryDays);

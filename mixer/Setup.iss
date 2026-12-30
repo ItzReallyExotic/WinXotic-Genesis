@@ -1,7 +1,7 @@
 [Setup]
 AppId=WinXotic.Mixer
 AppName=WinXotic Mixer
-AppVersion=1.0.0
+AppVersion=1.0.1
 AppPublisher=WinXotic
 DefaultDirName={localappdata}\Programs\WinXotic Mixer
 DefaultGroupName=WinXotic Mixer
@@ -14,7 +14,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.20348
 OutputDir={#Dist}
-OutputBaseFilename=WinXotic-Mixer-Setup-1.0.0-x64
+OutputBaseFilename=WinXotic-Mixer-Setup-1.0.1-x64
 Compression=lzma2/fast
 SolidCompression=yes
 UninstallDisplayIcon={app}\WinXoticMixer.exe

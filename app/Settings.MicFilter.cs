@@ -29,18 +29,27 @@ public partial class SettingsForm
         MixerProfileStore.User.Write("wx_mic_device",id??"");
         preferredMic=id;
     }
-    private static int EndpointKind(MMDevice d)
+    internal static int EndpointKind(MMDevice d)
     {
         try{return Convert.ToInt32(d.Properties[PropertyKeys.PKEY_AudioEndpoint_FormFactor].Value);}
         catch(Exception){return -1;}
     }
-    private static bool IsMic(MMDevice d)=>d.DataFlow==DataFlow.Capture &&
+    internal static bool IsMic(MMDevice d)=>d.DataFlow==DataFlow.Capture &&
         MixerMicrophone.Input(d.FriendlyName,EndpointKind(d));
+    private static readonly PropertyKey EndpointAssociation = new(new Guid("b3f8fa53-0004-438e-9003-51a46e139bfc"),39);
+    internal static bool CallAudio(MMDevice input)
+    {
+        string? association=null;
+        try { association=input.Properties[EndpointAssociation].Value as string; }
+        catch(System.Runtime.InteropServices.COMException) { }
+        return MixerMicrophone.CallAudio(association,input.FriendlyName);
+    }
     private static string? ResolveMic(MMDeviceEnumerator system,string? preferred)
     {
         var sources=new List<(string Id,string Name)>();
         foreach(var d in system.EnumerateAudioEndPoints(DataFlow.Capture,DeviceState.Active))
-        using(d) if(IsMic(d))sources.Add((d.ID,d.FriendlyName));
+        using(d) if(IsMic(d) && (string.Equals(preferred,d.ID,StringComparison.OrdinalIgnoreCase)||!CallAudio(d)))
+            sources.Add((d.ID,d.FriendlyName));
         string? Default(Role role)
         {
             try{return CurrentDevice(system,DataFlow.Capture,role);}
@@ -79,9 +88,9 @@ public partial class SettingsForm
         string? preferred=filterInput;
         try
         {
-            preferred??=ResolveMic(devices,preferredMic);
+            preferred=voiceFilter!=null?filterInput:ResolveMic(devices,preferredMic);
             foreach(var d in devices.EnumerateAudioEndPoints(DataFlow.Capture,DeviceState.Active))
-            using(d){if(!IsMic(d))continue;source.Items.Add(d.FriendlyName);ids.Add(d.ID);}
+            using(d){if(!IsMic(d))continue;source.Items.Add((CallAudio(d)?"Call audio · ":"")+d.FriendlyName);ids.Add(d.ID);}
             foreach(var d in devices.EnumerateAudioEndPoints(DataFlow.Render,DeviceState.Active))
             using(d)
             {

@@ -6,6 +6,16 @@ var array=("a", "Microphone Array (Realtek(R) Audio)");
 var cable=("c", "CABLE Output (VB-Audio Virtual Cable)");
 var speakers=("s", "Stereo Mix (Realtek(R) Audio)");
 int checks=0;
+foreach(var (association,label,expected) in new[]{
+    (@"{1}.BTHENUM\{0000",cetra.Item2,true),
+    (@"bthhfenum\audio","Headset",true),
+    ("","Hands-Free AG Audio",true),
+    (@"{1}.HDAUDIO\FUNC",array.Item2,false),
+    (@"USB\VID","Wireless headset",false)})
+{
+    if(MixerMicrophone.CallAudio(association,label)!=expected)throw new Exception("Call audio classification");
+    checks++;
+}
 var headphones=("h","Headphones (ROG CETRA TRUE WIRELESS)");
 var onboard=("r","Speakers (Realtek(R) Audio)");
 var usb=("u","USB DAC");

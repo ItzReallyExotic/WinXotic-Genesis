@@ -1,5 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
+  <ItemGroup>
+    <Compile Include="../mixer/MixCreate/Adapter.cs;../mixer/MixCreate/Controller.cs;../mixer/MixCreate/Display.cs;../mixer/MixCreate/Protocol.cs;../mixer/MixCreate/Usb.cs" Link="MixCreate/%(Filename)%(Extension)" />
+  </ItemGroup>
+
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
@@ -28,7 +32,7 @@
     <OutputPath>bin\x64\$(Configuration)\</OutputPath>
     <IntermediateOutputPath>obj\x64\$(Configuration)\</IntermediateOutputPath>
     <AllowUnsafeBlocks>True</AllowUnsafeBlocks>
-    <Version>2.2.2</Version>
+    <Version>2.2.3</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <NoWarn>$(NoWarn);WFO1000</NoWarn>
   </PropertyGroup>

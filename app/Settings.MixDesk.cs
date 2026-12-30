@@ -151,6 +151,15 @@ public partial class SettingsForm
             selected=Math.Clamp(selected,0,all.Length-1);
             var key=all[selected];
             switch(command){
+                case "usboverflow":
+                    // A missed mute must never expose a live source. Preserve the
+                    // listener path, revoke mic consent and require manual recovery.
+                    Data.MicSends=0;
+                    foreach(var source in all)Data.MutedBuses[source]=source=="Mic"?63:Mask(source)|62;
+                    CommitSafety();
+                    if(Monitoring())ToggleMonitor();
+                    Notice("BEACN input overloaded · Sends muted · Review channels before unmuting");
+                    break;
                 case "overflow":
                     // Selection is indeterminate. Never guess an unmute.
                     midiOverflow=true;
@@ -199,6 +208,11 @@ public partial class SettingsForm
                 ("Style microphone…",()=>EditStrip("Mic")),
                 ("Refresh sessions",Rescan)
             };
+#if !MIXER_DESKTOP
+            if(Connections!=null)entries.Add(("Mixer connections…",Connections));
+            if(RestPanel!=null && !AppConfig.Is("mix_create_off"))entries.Add(("Rest BEACN display now",RestPanel));
+            if(ToggleDevice!=null)entries.Add((AppConfig.Is("mix_create_off")?"Enable BEACN Mix Create":"Disconnect BEACN Mix Create",ToggleDevice));
+#endif
             if(desktop!=null)entries.Insert(0,("Startup, tray and hotkeys…",desktop));
             Popup(entries,desktop==null?null:new Point(Math.Max(0,Width-235),0));
         }

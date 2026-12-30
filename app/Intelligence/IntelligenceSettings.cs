@@ -34,7 +34,8 @@ public static class IntelligenceSettings
     public static int Humor { get => Math.Clamp(AppConfig.Get("axiom_humor", 75),0,100); set => AppConfig.Set("axiom_humor", Math.Clamp(value,0,100)); }
     public static int Sarcasm { get => Math.Clamp(AppConfig.Get("axiom_sarcasm", 35),0,100); set => AppConfig.Set("axiom_sarcasm", Math.Clamp(value,0,100)); }
     public static string Personality { get => AppConfig.GetString("intelligence_personality", AxiomPersonalities.DefaultId); set => AppConfig.Set("intelligence_personality", value ?? AxiomPersonalities.DefaultId); }
-    public static int MicrophoneDevice { get => AppConfig.Get("intelligence_microphone_device", -1); set => AppConfig.Set("intelligence_microphone_device", value); }
+    // Legacy waveIn indices cannot be migrated safely after a device reorder.
+    public static string MicrophoneEndpoint { get => AppConfig.GetString("intelligence_microphone_endpoint", ""); set => AppConfig.Set("intelligence_microphone_endpoint", value); }
     public static int OutputDevice { get => AppConfig.Get("intelligence_output_device", -1); set => AppConfig.Set("intelligence_output_device", value); }
     public static int AutoUnloadSeconds { get => Math.Clamp(AppConfig.Get("intelligence_auto_unload_seconds", 180), 30, 3600); set => AppConfig.Set("intelligence_auto_unload_seconds", Math.Clamp(value, 30, 3600)); }
     public static string ModelChoice { get => AppConfig.GetString("axiom_local_model", "auto"); set => AppConfig.Set("axiom_local_model", value is "gemma" or "qwen" ? value : "auto"); }

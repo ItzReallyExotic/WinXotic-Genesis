@@ -723,14 +723,15 @@ public partial class SettingsForm
                 {
                     string current=Inputs.FirstOrDefault(c=>c.Key.StartsWith("mic:"))?.Name??"Waiting for microphone";
                     bool fallback=selected!=null && !Inputs.Any(c=>string.Equals(c.Key,"mic:"+selected,StringComparison.OrdinalIgnoreCase));
-                    entries.Add((selected==null?"✓  Auto · "+current:fallback?"Use automatic input · "+current:"Auto · Follow Windows",()=>Select(null)));
+                    entries.Add((selected==null?"✓  Auto · "+current:fallback?"Use automatic input · "+current:"Auto · Preserve stereo",()=>Select(null)));
                 }
                 foreach(var device in system.EnumerateAudioEndPoints(flow,DeviceState.Active))
                 using(device)
                 {
                     if(flow==DataFlow.Render ? !IsListeningDevice(device) : !IsMic(device))continue;
                     string id=device.ID;
-                    entries.Add(((selected==id?"✓  ":"")+device.FriendlyName,()=>Select(id)));
+                    string warning=flow==DataFlow.Capture && CallAudio(device)?"Call audio · ":"";
+                    entries.Add(((selected==id?"✓  ":"")+warning+device.FriendlyName,()=>Select(id)));
                 }
             }
             catch(Exception){Notice("Audio devices changed. Reopen the list.");}

@@ -381,6 +381,16 @@ public partial class SettingsForm
         desk.Standalone=true;
         desk.Expand=()=>MixerChrome.Toggle(this);
 #endif
+#if !MIXER_DESKTOP
+        desk.ToggleDevice=ToggleBeacn;
+        desk.Connections=ShowMixerConnections;
+        desk.RestPanel=()=>mixController?.RestDisplay();
+        if(side)BindBeacn(desk);
+        else {
+            workspaceDesk=desk;
+            desk.Disposed+=(_,_)=>{if(workspaceDesk==desk)workspaceDesk=null;};
+        }
+#endif
         void FitStrips()
         {
             if(!side || mixerColumns==Math.Min(8,desk.CountStrips))return;

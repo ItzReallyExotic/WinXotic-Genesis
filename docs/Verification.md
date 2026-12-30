@@ -1,13 +1,23 @@
-# WinXotic Genesis 2.2.2 and Mixer 1.0.0
+# WinXotic Genesis 2.2.3 and Mixer 1.0.1
 
-Source is included at the v2.2.2 tag. Windows x64, unsigned distribution.
+Windows x64, unsigned. Source is included at the v2.2.3 tag.
 
-The Streamlabs recording and physical controller tests used the earlier 2.2.2 candidate. Subsequent changes included listening device controls, desktop window behavior, linked faders, volume keys, power slider handling and the updater size limit. The clean Windows test below is still pending.
+## Mixer and controller validation
 
-## Final integration checks
+- The configured Ally used a BEACN Mix Create with firmware 1.2.1.84. Preview testing covered USB discovery with the HUD closed, Music knob and HUD updates in both directions, app labels, colored buttons, paging, manual black frame, continued audio and wake by page arrow. Timed dim and rest transitions, held buttons and overflow recovery were tested in simulation. Long-term image retention, desktop handoff, other firmware and physical sleep recovery are unverified.
+- The Cetra microphone used 16 kHz mono. The Ally user confirmed clear headphone playback through mute and unmute after selecting the Realtek array for WinXotic and Windows communications. Explicit headset mic selection and third-party software can still trigger call audio.
+- Axiom now saves stable physical mic IDs. Reselect any old device-number preference once. Its automatic mic path skips Bluetooth call inputs. A silent shared playback check resolved Cetra directly, with unchanged Windows defaults, volume, mute and mixer profiles. Third-party capture and acoustic pickup remain possible. A live speech and streaming combination was not tested.
+- Local discovery recognized BEACN, Voicemeeter and VB-CABLE. The Wave Link 3 query uses an [unofficial local protocol](https://github.com/Agash/WaveLink.Client/blob/main/PROTOCOL.md). A live Wave Link installation was unavailable. Discovery does not imply native control.
+- Candidate checks covered relative gain, mute isolation, 100 silent sessions, 30,000 simulated MIDI callbacks, backup recovery, IPC and window controls. Fresh Windows setup and driver reboot remain unverified.
+
+## Prior 2.2.2 baseline
+
+These checks describe the previous release. The Streamlabs recording was not repeated for this update.
+
+### Previous integration checks
 
 - Verified pointer-independent title controls for minimize, maximize, restore and close. The header drawing test checked continuity across the control area.
-- On the Ally, Windows selected the Mix Create headphone endpoint on USB connection. The previous build repeatedly failed to restore System. After the paired-role fix and a restart, both ordinary playback roles selected WinXotic System Sounds, communications stayed on the USB headphones, and the mixer resolved Cetra for listening and mic input. Direct BEACN control and LCD rendering are outside this release.
+- On the Ally, Windows selected the Mix Create headphone endpoint on USB connection. The previous build repeatedly failed to restore System. After the paired-role fix and a restart, both ordinary playback roles selected WinXotic System Sounds, communications stayed on the USB headphones, and the mixer resolved Cetra for listening and mic input. That build predated direct BEACN control.
 - Tested 36 simulated Windows default recovery checks, 32 versioned remote mute transfers and 30,000 synthetic MIDI callbacks. Verified overflow, stale event isolation and reconnect behavior. A physical MIDI controller remains untested.
 - Checked current-user pipe timeouts, incomplete and oversized requests, loopback authentication and one authorized command. Some local IPC clients disconnected during cold startup. Speech initialization subsequently completed. The cause of those disconnects remains unverified.
 - Tested shared System exclusions and dormant rules. A shared endpoint can combine unrelated producers. A new child process can start between scans and another application can write directly to a virtual destination. Use isolated sources and check the receiving application before streaming sensitive audio.

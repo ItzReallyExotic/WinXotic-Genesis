@@ -4,6 +4,7 @@ using System.Speech.Recognition;
 using System.Speech.Synthesis;
 using GHelper.Intelligence;
 using NAudio.Wave;
+using NAudio.CoreAudioApi;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -40,14 +41,56 @@ public sealed class MicrophoneCapture : IDisposable
     // Raised when Windows ends capture unexpectedly (device removed, driver reset, sleep, error).
     public event Action<string?>? CaptureStopped;
 
+    internal sealed record MicChoice(string Id, string Label, int Index)
+    {
+        public override string ToString() => Label;
+    }
+
+    [DllImport("winmm.dll")]
+    private static extern uint waveInMessage(nint device, uint message, nint first, nint second);
+
+    // mmddk.h DRV_QUERYFUNCTIONINSTANCEIDSIZE and DRV_QUERYFUNCTIONINSTANCEID.
+    // An index can change on every unplug. Query the endpoint ID without opening the mic.
+    private static string EndpointId(int index)
+    {
+        if (index < 0) return "";
+        var buffer = Marshal.AllocHGlobal(4096);
+        try
+        {
+            if (waveInMessage(index, 0x812, buffer, 0) != 0) return "";
+            int bytes = Marshal.ReadInt32(buffer);
+            if (bytes < 4 || bytes > 4096 || bytes % 2 != 0) return "";
+            if (waveInMessage(index, 0x811, buffer, bytes) != 0) return "";
+            return Marshal.PtrToStringUni(buffer, bytes / 2).TrimEnd('\0');
+        }
+        finally { Marshal.FreeHGlobal(buffer); }
+    }
+
+    internal static List<MicChoice> Inputs()
+    {
+        using var system = new MMDeviceEnumerator();
+        var choices = new List<MicChoice>();
+        int count = WaveInEvent.DeviceCount;
+        for (int i = 0; i < count; i++)
+        {
+            try
+            {
+                var id = EndpointId(i);
+                if (id.Length == 0) continue;
+                using var device = system.GetDevice(id);
+                if (device.State != DeviceState.Active || !SettingsForm.IsMic(device) || SettingsForm.CallAudio(device)) continue;
+                choices.Add(new(id, device.FriendlyName, i));
+            }
+            catch (COMException) { } // Removed during enumeration.
+        }
+        return choices;
+    }
+
     public static string[] Devices()
     {
         try
         {
-            int count = WaveInEvent.DeviceCount;
-            var names = new string[count];
-            for (int i = 0; i < count; i++) names[i] = WaveInEvent.GetCapabilities(i).ProductName;
-            return names;
+            return Inputs().Select(d => d.Label).ToArray();
         }
         catch { return []; }
     }
@@ -66,17 +109,14 @@ public sealed class MicrophoneCapture : IDisposable
                 StartVirtualMic(testWav);
                 return;
             }
-            int configured = IntelligenceSettings.MicrophoneDevice;
-            int count = WaveInEvent.DeviceCount;
-            // -1 is WAVE_MAPPER: it follows the Windows default input device, so headset
-            // switches and reconnect work without a manual device change.
-            int device = configured;
-            if (device < -1 || device >= count) device = -1;
-            if (device >= 0)
+            var inputs = Inputs();
+            var configured = IntelligenceSettings.MicrophoneEndpoint;
+            var selected = inputs.FirstOrDefault(d => d.Id.Equals(configured, StringComparison.OrdinalIgnoreCase));
+            if (selected != null && EndpointId(selected.Index) == selected.Id)
             {
                 try
                 {
-                    StartCore(device, recordToFile);
+                    StartCore(selected.Index, recordToFile);
                     return;
                 }
                 catch (Exception ex)
@@ -87,9 +127,13 @@ public sealed class MicrophoneCapture : IDisposable
                     CleanupFailedStart();
                 }
             }
-            if (count == 0 && device < 0)
-                throw new InvalidOperationException("No microphone input device is available.");
-            StartCore(-1, recordToFile);
+            // Never let WAVE_MAPPER silently open a Bluetooth call or virtual input.
+            using var system = new MMDeviceEnumerator();
+            using var normal = system.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Multimedia);
+            var fallback = inputs.FirstOrDefault(d => d.Id.Equals(normal.ID, StringComparison.OrdinalIgnoreCase));
+            if (fallback == null || EndpointId(fallback.Index) != fallback.Id)
+                throw new InvalidOperationException("Choose a physical microphone in Axiom settings to preserve stereo playback.");
+            StartCore(fallback.Index, recordToFile);
         }
     }
 
@@ -379,7 +423,42 @@ public sealed class SpeechService : IDisposable
     }
     private readonly object ackGate = new();
     private CancellationTokenSource? ackCts;
-    private WaveOutEvent? ackOutput;
+    private WasapiOut? ackOutput;
+
+    // Never follow WAVE_MAPPER to System, a broadcast bus or a stale device index.
+    // Resolve a physical destination for each clip and keep it until the clip ends.
+    internal static MMDevice PersonalOutput()
+    {
+        using var system = new MMDeviceEnumerator();
+        using var profile = System.Text.Json.JsonDocument.Parse(MixerProfileStore.User.Read("wx_mix_0", "{}"));
+        var root = profile.RootElement;
+        bool useB = root.TryGetProperty("UseB", out var b) && b.ValueKind == System.Text.Json.JsonValueKind.True;
+        string? Id(string key) => root.TryGetProperty(key,out var value) ? value.GetString() : null;
+        string? normal = null;
+        try { using var d = system.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia); normal = d.ID; }
+        catch (COMException) { }
+        foreach (var id in new[] { Id(useB ? "ListenerB" : "ListenerA"), Id(useB ? "ListenerA" : "ListenerB"), normal })
+        {
+            if (string.IsNullOrEmpty(id)) continue;
+            MMDevice? device = null;
+            try
+            {
+                device = system.GetDevice(id);
+                if (device.State == DeviceState.Active && device.DataFlow == DataFlow.Render &&
+                    MixerMicrophone.Output(device.FriendlyName, SettingsForm.EndpointKind(device)) &&
+                    MixerMicrophone.Hardware(device.DeviceFriendlyName) &&
+                    !MixerMicrophone.CallAudio(null, device.FriendlyName))
+                {
+                    var selected = device;
+                    device = null;
+                    return selected;
+                }
+            }
+            catch (COMException) { }
+            finally { device?.Dispose(); }
+        }
+        throw new InvalidOperationException("Choose physical headphones or speakers in Saved listening devices for Axiom.");
+    }
     private volatile bool wakeAckPlaying;
     private double wakeAckLevel;
     private long lastWakeAckEndTick;
@@ -641,11 +720,8 @@ public sealed class SpeechService : IDisposable
             double durationMs = reader.TotalTime.TotalMilliseconds;
             double rms = EstimateRms(reader);
             reader.Position = 0;
-            using var waveOut = new WaveOutEvent
-            {
-                DeviceNumber = IntelligenceSettings.OutputDevice,
-                DesiredLatency = 70
-            };
+            using var listener = PersonalOutput();
+            using var waveOut = new WasapiOut(listener, AudioClientShareMode.Shared, true, 70);
             waveOut.Init(VoiceOutput(reader,0.8f));
             long startTick;
             lock (ackGate)
@@ -711,7 +787,7 @@ public sealed class SpeechService : IDisposable
 
     public void StopWakeAcknowledgement()
     {
-        WaveOutEvent? device;
+        WasapiOut? device;
         lock (ackGate)
         {
             ackCts?.Cancel();
@@ -776,8 +852,14 @@ public sealed class SpeechService : IDisposable
                 try
                 {
                     using var stream = new MemoryStream(wav);
-                    using var player = new System.Media.SoundPlayer(stream);
-                    player.PlaySync();
+                    using var reader = new WaveFileReader(stream);
+                    using var listener = PersonalOutput();
+                    using var player = new WasapiOut(listener, AudioClientShareMode.Shared, true, 70);
+                    player.Init(reader);
+                    player.Play();
+                    long until = Environment.TickCount64 + 2000;
+                    while (player.PlaybackState == PlaybackState.Playing && Environment.TickCount64 < until)
+                        Thread.Sleep(15);
                 }
                 catch { }
             });
@@ -875,7 +957,8 @@ public sealed class SpeechService : IDisposable
                 double duration = all.Count / (double)(reader.WaveFormat.SampleRate * reader.WaveFormat.Channels);
                 var analyzer = new AudioReactiveAnalyzer();
                 reader.Position = 0;
-                using var waveOut = new WaveOutEvent { DeviceNumber = IntelligenceSettings.OutputDevice, DesiredLatency = 80 };
+                using var listener = PersonalOutput();
+                using var waveOut = new WasapiOut(listener, AudioClientShareMode.Shared, true, 80);
                 waveOut.Init(VoiceOutput(reader,1));
                 cts.Token.ThrowIfCancellationRequested();
                 PlaybackLevel = 0;
@@ -898,7 +981,7 @@ public sealed class SpeechService : IDisposable
                 double playbackDeadlineMs = duration * 1000.0 + 5000.0;
                 while (waveOut.PlaybackState == PlaybackState.Playing && !cts.IsCancellationRequested && sw.Elapsed.TotalMilliseconds < playbackDeadlineMs)
                 {
-                    long posBytes = waveOut.GetPosition();
+                    long posBytes = (long)(waveOut.GetPosition() * (double)reader.WaveFormat.AverageBytesPerSecond / waveOut.OutputWaveFormat.AverageBytesPerSecond);
                     int sampleIndex = (int)Math.Clamp(posBytes / 2 / channels, 0, Math.Max(0, all.Count - 1));
                     int start = Math.Max(0, sampleIndex - window / 2);
                     int len = Math.Min(window, all.Count - start);

@@ -11,6 +11,7 @@ namespace GHelper
         static void Main(string[] args)
         {
             if(RunMixerDefaultsGuard(args))return;
+            if(args.Contains("--panel-test") || args.Contains("--inspect") || args.Contains("--selftest")){LabTest(args);return;}
             if(RunAudioSetupWizard(args))return;
             using var single=new Mutex(true,@"Local\WinXotic.Mixer.Desktop",out bool first);
             bool startHidden=args.Contains("--tray",StringComparer.OrdinalIgnoreCase);
@@ -48,6 +49,7 @@ namespace GHelper
             if(startHidden)Opacity=0;
             MixerChrome.Attach(this,panel,Text,QuitMixer,()=>board?.MixMenu(DesktopSettings));
             InitializeDesktopControls(panel);
+            if(board!=null && Environment.GetCommandLineArgs().Contains("--mix-create")) BindBeacn(board);
             StartSystemWatch();
             // Some handheld shells force a maximized startup, overriding borderless bounds.
             Shown+=(_,_)=>BeginInvoke(()=>{

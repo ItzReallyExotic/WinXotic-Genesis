@@ -9,5 +9,5 @@ $iscc=Join-Path $env:LOCALAPPDATA 'Programs/Inno Setup 6/ISCC.exe'
 if(!(Test-Path $iscc)){$iscc=(Get-Command ISCC.exe).Source}
 & $iscc /Qp "/DDist=$folder" "/DPayload=$payload" "$PSScriptRoot/Setup.iss"
 if($LASTEXITCODE){throw 'Installer failed'}
-$setup=Get-Item "$folder/WinXotic-Mixer-Setup-1.0.0-x64.exe"
+$setup=Get-Item "$folder/WinXotic-Mixer-Setup-1.0.1-x64.exe"
 "$((Get-FileHash $setup).Hash)  $($setup.Name)"|Set-Content "$folder/SHA256SUMS.txt" -Encoding ascii
