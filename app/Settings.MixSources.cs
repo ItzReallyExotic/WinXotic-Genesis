@@ -12,9 +12,8 @@ public partial class SettingsForm
             int P(int n)=>Math.Max(1,(int)Math.Round(n*scale));
             int gap=P(5),pad=P(7),header=Math.Min(P(28),area.Height/5);
             if(area.Height<70 || area.Width<260)return;
-            bool compact=area.Width<700;
-            int appWidth=Math.Min(area.Height,area.Width*2/5);
-            int standard=(area.Width-appWidth-(compact?2:3)*gap)/(compact?2:3);
+            int standard=(area.Width-2*gap)/3;
+            int appWidth=area.Width-2*(standard+gap);
             var apps=Inputs.Where(c=>c.Key.StartsWith("app:") || c.Key=="cinema")
                 .OrderBy(c=>Group(c)!="Solo").ThenBy(Alias,StringComparer.CurrentCultureIgnoreCase).ToArray();
             void TextIn(string text,Rectangle r,Color color,Font font,bool center=false)
@@ -57,8 +56,8 @@ public partial class SettingsForm
             }
 
             int appX=area.X+2*(standard+gap);
-            var list=Section(appX,appWidth,"Applications",Highlights[5],P(48));
-            int cols=1;
+            var list=Section(appX,appWidth,"Applications",Highlights[5],apps.Length>4?P(48):0);
+            int cols=Math.Clamp((list.Width+gap)/P(180),1,3);
             int rows=Math.Max(4,(list.Height+gap)/P(21));
             drops.Add((list,"Solo"));
             int size=rows*cols,pages=Math.Max(1,(apps.Length+size-1)/size);
@@ -98,10 +97,6 @@ public partial class SettingsForm
                     .Select(s=>(s=="Solo"?"Unassign":Label(s),(Action)(()=>Assign(app.Key,s))))),app:app.Key);
             }
 
-            if(compact)return;
-            var other=Section(area.Right-standard,standard,"Other Sources",Highlights[2]);
-            Selector(other,0,"Personal listening device",ListenerChoice(Data.UseB).Label,"Listening device",Aqua,()=>ListenerMenu(Data.UseB));
-            Selector(other,1,"Microphone",Inputs.FirstOrDefault(c=>c.Key.StartsWith("mic:"))?.Name??"Choose microphone","Mic source",Highlights[0],()=>DeviceMenu(-1));
         }
     }
 }

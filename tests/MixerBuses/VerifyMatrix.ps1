@@ -7,6 +7,30 @@ $flags=[Reflection.BindingFlags]'NonPublic,Static'
 $g=$form.GetMethod('GainFor',$flags)
 $s=[Activator]::CreateInstance($form.GetNestedType('MixSnapshot','NonPublic'),$true)
 $scope=$form.GetNestedType('MixDesk','NonPublic').GetMethod('Scope',$flags)
+$write=$form.GetNestedType('MixDesk','NonPublic').GetMethod('WritePair',$flags)
+$count=0
+foreach($name in 'Mic','System','Chat','Music','Browser','Game','Aux','Alerts'){
+    foreach($linked in $true,$false){
+        foreach($right in $true,$false){
+            $pair=[Activator]::CreateInstance($form.GetNestedType('MixSnapshot','NonPublic'),$true)
+            if(!$linked){[void]$pair.Unlinked.Add($name)}
+            $pair.MicSends=3
+            $pair.Routes["$name.0"]=$true
+            $pair.Routes["$name.1"]=$true
+            $pair.Draft[$name]=.25
+            $pair.Draft["$name.aud"]=.75
+            $personal=$write.Invoke($null,@($pair,$name,$right,[single]0.375))
+            $mix=$g.Invoke($null,@($pair,$name,$true))
+            $leftGain=if($linked -or !$right){.375}else{.25}
+            $rightGain=if($linked -or $right){.375}else{.75}
+            if($personal -ne ($linked -or !$right) -or $mix.Live -ne $rightGain -or $mix.Personal -ne $leftGain){
+                throw "Bad pair $name linked=$linked right=$right"
+            }
+            $count++
+        }
+    }
+}
+"PASS $count linked and independent fader cases"
 $s.Draft['Game']=.25
 $s.Draft['Game.aud']=.8
 $s.Draft['Audience']=.5

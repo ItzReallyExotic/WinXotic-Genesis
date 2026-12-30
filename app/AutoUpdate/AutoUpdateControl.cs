@@ -219,7 +219,7 @@ public sealed class AutoUpdateControl
                     !asset.TryGetProperty("digest", out var value)) continue;
                 string digest = value.GetString() ?? "";
                 long size = asset.GetProperty("size").GetInt64();
-                if (size is <= 0 or > 250_000_000 || !Regex.IsMatch(digest, "^sha256:[0-9a-fA-F]{64}$")) continue;
+                if (size is <= 0 or > 1_500_000_000 || !Regex.IsMatch(digest, "^sha256:[0-9a-fA-F]{64}$")) continue;
                 candidates.Add(new(tag, version, preview, new Uri($"https://github.com/{Repository}/releases/tag/{tag}"),
                     assetUrl, digest[7..], size, file));
                 break;

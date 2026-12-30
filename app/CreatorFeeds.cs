@@ -219,6 +219,7 @@ internal sealed class CreatorFeeds : IDisposable
     internal bool HasVod=>players[1]!=null;
     internal bool HasVod2=>players[3]!=null;
     internal bool HasVod3=>players[4]!=null;
+    internal string? ListenerId { get; private set; }
     internal bool HasPersonal=>players[PersonalBus]!=null;
     private readonly MixerBus[] mixes=Enumerable.Range(0,FeedPair.Buses).Select(_=>new MixerBus()).ToArray();
     private readonly WasapiOut?[] players=new WasapiOut?[FeedPair.Buses];
@@ -404,6 +405,7 @@ internal sealed class CreatorFeeds : IDisposable
                 headphones=canMonitor;
                 MicLevel(micRequest);
                 (listener,next)=(next,listener);
+                ListenerId=id;
             }
             return true;
         }

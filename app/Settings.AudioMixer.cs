@@ -340,6 +340,9 @@ public partial class SettingsForm
             surface.Parent=panel;
             surface.BringToFront();
             window.Dispose();
+#if !MIXER_DESKTOP
+            if(side && !Visible && !Disposing && !IsDisposed)Program.SideHubVisibility?.Open("mixer-dock");
+#endif
             if(panel.Visible){Run(SyncProfile);Reload();desk.Redraw();desk.Focus();}else Release();
         }
         void ToggleDesk()
@@ -347,7 +350,7 @@ public partial class SettingsForm
             if(detached!=null){Redock();return;}
             FlushProfile();Run(SyncProfile);
             var area=Screen.FromControl(panel).WorkingArea;
-            var window=new Form { Text="WinXotic · Audio Mixer", ShowInTaskbar=true, TopMost=true, Icon=Icon,
+            var window=new Form { Text="WinXotic · Audio Mixer", ShowInTaskbar=true, TopMost=false, Icon=Icon,
                 MinimumSize=new Size(690,660),BackColor=HudSurface, StartPosition=FormStartPosition.Manual,
                 Bounds=new Rectangle(area.X+area.Width/12,area.Y+area.Height/18,area.Width*5/6,area.Height*8/9) };
             detached=window;
@@ -357,6 +360,13 @@ public partial class SettingsForm
             window.FormClosing+=(_,e)=>{if(e.CloseReason==CloseReason.UserClosing && detached==window){e.Cancel=true;window.BeginInvoke(Redock);}};
             MixerChrome.Attach(window,surface,"WinXotic Mixer",Redock);
             window.Show();
+#if !MIXER_DESKTOP
+            // The Hub has its own topmost policy. Release it while mixing on the desktop.
+            if(side && Visible){
+                Program.SideHubVisibility?.Close("mixer-expand");
+                BeginInvoke((Action)(()=>{if(detached==window && window.Visible)window.Activate();}));
+            }
+#endif
             desk.Redraw();desk.Focus();
         }
         dock.Click+=(_,_)=>Redock();
@@ -453,7 +463,7 @@ public partial class SettingsForm
                 var enumerator=new MMDeviceEnumerator();
                 resources.Add(enumerator);
                 CheckSystemPort();
-                var listener=systemListener??ListeningId(enumerator,state);
+                var listener=(feeds??systemOnly)?.ListenerId??ListeningId(enumerator,state);
                 var output=(feeds?.HasPersonal==true||SystemActive) && listener!=null ? enumerator.GetDevice(listener):enumerator.GetDefaultAudioEndpoint(DataFlow.Render,Role.Multimedia);
                 resources.Add(output);
                 try {live.Add(CurrentDevice(enumerator,DataFlow.Render,Role.Multimedia));}catch(Exception){}

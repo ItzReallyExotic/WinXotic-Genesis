@@ -18,6 +18,14 @@ The Ally and Ally X app includes the Side Hub, game library, power profiles and 
 2. Open **Mixer audio setup** for optional audio drivers. After restarting, choose **Apply WinXotic labels**. Keep a physical speaker or headset available. To set up VOD tracks, read the [audio guide](mixer/Readme.txt) before choosing a driver edition.
 3. Set up controller isolation before starting a game. Install the optional controller drivers only if needed. The Game tools menu lets you turn isolation off again.
 
+## Mixer controls
+
+Select **Saved listening devices** to switch between speakers and headphones. The Ally volume buttons adjust the active listening device. **Personal** and **Audience** select which mix you hear.
+
+Each channel has a left fader for Personal and a right fader for Audience. A cyan ∞ links the pair. Click it to separate the faders. Linking again matches Audience to Personal. Keep the microphone muted until you have checked its destinations.
+
+**Expand** opens a normal desktop window. **Dock** returns to the Side Hub. The Assignments tab changes Windows playback and recording defaults and lists active applications.
+
 ## Verification
 
 Tested on a configured Ally. A clean Windows installation and driver reboot have not been tested. See the [verification report](docs/Verification.md) and [release notes](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/tag/v2.2.2).

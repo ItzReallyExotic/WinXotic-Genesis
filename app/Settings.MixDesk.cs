@@ -91,16 +91,20 @@ public partial class SettingsForm
             }
             Redraw();
         }
+        private static bool WritePair(MixSnapshot state,string key,bool audience,float value)
+        {
+            bool linked=!state.Unlinked.Contains(key);
+            if(audience||linked)state.Draft[key+".aud"]=value;
+            if(!audience||linked)state.Draft[key]=value;
+            return !audience||linked;
+        }
         private void Level(string key,bool audience,float v)
         {
             v=Math.Clamp(v,0,1);
-            bool linked=!Data.Unlinked.Contains(key);
-            if(audience||linked)Data.Draft[key+".aud"]=v;
-            if(!audience||linked){
-                Data.Draft[key]=v;
-                if(!Studio(key)&&Members(key).Length>0)Set(key,v,null);
-            }
-            Commit();Redraw();
+            if(WritePair(Data,key,audience,v) && !Studio(key) && Members(key).Length>0)
+                Set(key,v,null);
+            else Commit();
+            Redraw();
         }
         internal void HardwareCommand(string command,int value)
         {
@@ -594,16 +598,21 @@ public partial class SettingsForm
                 if(mic){TextIn("⌄",new(r.Right-19,r.Y,17,r.Height),Aqua,keyFont);Add(r,"Mic input",()=>DeviceMenu(-1));}
                 else Add(r,"app "+input.Key,()=>{picked=picked==input.Key?null:input.Key;Redraw();},app:input.Key);
             }
-            int top=P(37),bottom=h-Math.Clamp(h/3,P(195),P(240)),master=bottom-P(65);
+            int top=P(37),bottom=h-Math.Clamp(h/3,P(195),P(240));
             var all=Strips;
             int gap=P(5);
             // Fill the full client width while keeping the paired faders narrow.
             int sideWidth=w;
             int start=0,stripWidth=w;
             int appHeight=!route?0:P(wide?34:30);
-            if(!wide)master-=appHeight+gap;
-            if(wide){bottom=h-Math.Clamp(h*28/100,P(196),P(226));master=bottom-P(60)-appHeight-gap;}
-            int deck=master-top-5;
+            if(wide)bottom=h-Math.Clamp(h*28/100,P(196),P(226));
+            bool roomy=wide && h>=P(675);
+            int deviceHeight=P(roomy?32:26), deviceGap=P(roomy?7:5);
+            int deviceBlock=2*deviceHeight+deviceGap;
+            int breathing=P(roomy?13:8);
+            int master=bottom-appHeight-gap-breathing-deviceBlock;
+            int captionTop=master-P(22);
+            int deck=captionTop-breathing-top-5;
             int plus=wide?P(41):Math.Clamp(w/13,34,P(90));
             int visible=Math.Min(all.Length,Math.Clamp((stripWidth-plus-gap)/(wide?81:Math.Max(75,(int)(77*DeviceDpi/96f))),5,8));
             perPage=visible;offset=Math.Clamp(offset,0,all.Length-visible);
@@ -711,15 +720,25 @@ public partial class SettingsForm
                     if(muted)g.DrawLine(pen,cx-10,cy-10,cx+10,cy+10);
                     Add(mute,"Mute "+id,()=>{if((Mask(name)&(audience?2:1))!=0)ToggleMute(name,audience?2:1);else ToggleRoute(name,audience?1:0);});
                 }
-                var link=new Rectangle(x+cw/2-P(14),end,P(28),P(20));
+                var link=new Rectangle(x+cw/2-P(28),end,P(56),P(21));
                 bool linked=!Data.Unlinked.Contains(name);
-                using(var pen=new Pen(linked?Aqua:Dim,2))
+                using(var pen=new Pen(linked?Aqua:Dim,P(2)))
                 {
                     int xx=link.Left+link.Width/2,yy=link.Top+link.Height/2;
-                    g.DrawEllipse(pen,xx-9,yy-3,8,6);g.DrawEllipse(pen,xx+1,yy-3,8,6);
-                    if(linked)g.DrawLine(pen,xx-4,yy,xx+4,yy);
+                    if(linked){
+                        g.DrawBezier(pen,xx,yy,xx-P(14),yy-P(17),xx-P(14),yy+P(17),xx,yy);
+                        g.DrawBezier(pen,xx,yy,xx+P(14),yy-P(17),xx+P(14),yy+P(17),xx,yy);
+                    }else{
+                        g.DrawEllipse(pen,xx-P(13),yy-P(4),P(8),P(8));
+                        g.DrawEllipse(pen,xx+P(5),yy-P(4),P(8),P(8));
+                    }
                 }
-                Add(link,"Link "+name,()=>{if(linked)Data.Unlinked.Add(name);else {Data.Unlinked.Remove(name);Data.Draft[name+".aud"]=gain;}Commit();Redraw();});
+                Add(link,"Link "+name,()=>{
+                    if(!Data.Unlinked.Remove(name))Data.Unlinked.Add(name);
+                    else WritePair(Data,name,false,gain);
+                    Commit();
+                    Notice(Label(name)+(Data.Unlinked.Contains(name)?" · Independent faders":" · Personal and Audience linked"));
+                });
                 HudDrawing.Surface(g,new(x+3,tray,cw-6,foot-tray),P(6),C(0x081029),Color.Transparent);
                 int slots=Math.Clamp((foot-tray-4)/rowHeight,1,4);
                 int last=Math.Max(0,(members.Length-1)/slots);
@@ -762,7 +781,7 @@ public partial class SettingsForm
                         bool audience=side==1;
                         bool selected=Data.Preview==audience;
                         string name=audience?"Audience":"Personal";
-                        var button=new Rectangle(w/2+(side-1)*half+2,master+P(4),half-4,P(44));
+                        var button=new Rectangle(w/2+(side-1)*half+2,master+(deviceBlock-P(44))/2,half-4,P(44));
                         var tone=audience?C(0xd5adff):Aqua;
                         if(selected){
                             Accent(button,tone,P(8),bright:true,listening:true);
@@ -774,21 +793,26 @@ public partial class SettingsForm
                         Add(button,"Listen "+name,()=>Listen(audience));
                     }
                 }
-                int rowTop=master;
+                int rowTop=master+(deviceBlock-P(54))/2;
                 float level=personal && output!=null?meters.GetValueOrDefault(output.Key).Level:Data.Draft.GetValueOrDefault("Audience",1);
-                int inset=personal?width/2:5;
+                int inset=personal?Math.Min(width-P(80),Math.Max(width/2,P(138))):P(12);
+                if(personal)
+                {
+                    inset=Math.Max(width/2,inset);
+                    TextIn("Saved listening devices",new(x+P(2),captionTop,width-P(4),P(19)),Aqua,wide?keyFont:small,true);
+                }
                 TextIn((personal?inset>P(133)?"Personal Mix":"Personal":"Audience Mix")+"  "+(int)Math.Round(level*100)+"%",new(x+inset,rowTop,width-inset,P(22)),Ink,wide?normal:small,true);
                 var r=new Rectangle(x,rowTop+P(22),width,P(32));
                 if(personal){
                     for(int n=0;n<2;n++){
                         bool b=n==1,active=Data.UseB==b;
                         var device=ListenerChoice(b);
-                        var slot=new Rectangle(x,master+n*P(27),inset-4,P(25));
-                        Box(slot,active?C(0x133456):Face,active?Aqua:Edge);
+                        var slot=new Rectangle(x,master+n*(deviceHeight+deviceGap),inset-P(10),deviceHeight);
+                        if(active)Accent(slot,Aqua,P(6));else Glass(slot);
                         string display=inset>P(245)?device.Label:device.Label.Contains("CETRA",StringComparison.OrdinalIgnoreCase)?"Cetra":device.Label.Contains("Realtek",StringComparison.OrdinalIgnoreCase)?"Realtek":device.Label;
-                        TextIn(display,new(x+5,slot.Y,slot.Width-25,slot.Height),active?Aqua:Ink,small,true);
+                        TextIn(display,new(x+P(7),slot.Y,slot.Width-24-P(7),slot.Height),Ink,roomy?normal:small,true);
                         TextIn("⌄",new(slot.Right-20,slot.Y,18,slot.Height),Ink,keyFont);
-                        Add(new(slot.X,slot.Y,slot.Width-24,slot.Height),b?"Alternate listening device":"Primary listening device",()=>ActivateListener(b));
+                        Add(new(slot.X,slot.Y,slot.Width-24,slot.Height),b?"Saved listening device 2":"Saved listening device 1",()=>ActivateListener(b));
                         Add(new(slot.Right-24,slot.Y,24,slot.Height),b?"Select alternate device":"Select primary device",()=>ListenerMenu(b));
                     }
                 }
@@ -980,10 +1004,11 @@ public partial class SettingsForm
                 bool audience=z.Name.Contains("audience",StringComparison.OrdinalIgnoreCase);
                 string name=z.Name.Split(' ')[0];
                 var member=master?Inputs.FirstOrDefault(c=>c.Key.StartsWith("master:")):Members(name).FirstOrDefault();
-                float gain=member!=null?meters.GetValueOrDefault(member.Key).Level:Data.Draft.GetValueOrDefault(name,.5f);
+                float gain=member!=null && (master || !Studio(name))?meters.GetValueOrDefault(member.Key).Level:Data.Draft.GetValueOrDefault(name,.5f);
                 if(audience)gain=Data.Draft.GetValueOrDefault(master?"Audience":name+".aud",master?1:gain);
                 gain=Math.Clamp(gain+inc*.03f,0,1);
-                z.Slide(master?new(z.R.Left+(int)(gain*z.R.Width),0):new(0,z.R.Top+8+(int)((1-gain)*(z.R.Height-15))));
+                if(master)z.Slide(new(z.R.Left+(int)(gain*z.R.Width),0));
+                else Level(name,audience,gain);
                 return true;
             }
             bool vertical=direction is 1 or 2;

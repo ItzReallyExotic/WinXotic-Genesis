@@ -198,13 +198,18 @@ namespace GHelper
                     modeControl.SetPerformanceMode();
                 };
                 panelApplyPower.Controls.Add(restoreStockPower);
+                powerSettle = new System.Windows.Forms.Timer { Interval = 180 };
+                powerSettle.Tick += (_, _) => CommitAllyPower();
+                FormClosing += (_, _) => CommitAllyPower();
+                Disposed += (_, _) => powerSettle.Dispose();
                 foreach (var slider in new[] { trackTotal, trackSlow, trackFast })
                 {
                     slider.AutoSize = false;
                     slider.TickStyle = TickStyle.None;
                     slider.Height = Math.Max(1, slider.Parent!.MaximumSize.Height - slider.Top - slider.Margin.Bottom);
                     slider.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-                    slider.CommitAdjustment = CommitAllyPower;
+                    slider.EnablePowerInput();
+                    slider.CommitAdjustment = QueueAllyPower;
                 }
             }
             trackTotal.Scroll += TrackTotal_Scroll;
@@ -965,16 +970,26 @@ namespace GHelper
         private int powerProfile;
         private bool powerEdited;
         private int powerEdit;
+        private readonly System.Windows.Forms.Timer? powerSettle;
+        private void QueueAllyPower()
+        {
+            if(!powerEdited || powerSettle==null || IsDisposed || Disposing)return;
+            powerSettle.Stop();
+            powerSettle.Start();
+        }
 
         private void StagePower()
         {
             if (!AppConfig.IsAlly()) { SavePower(); return; }
+            powerSettle?.Stop();
+            ++powerEdit; // An earlier asynchronous write must not overwrite this drag's label.
             powerEdited = true;
             UpdatePowerLabels();
         }
 
         private async void CommitAllyPower()
         {
+            powerSettle?.Stop();
             if (!powerEdited || IsDisposed || Disposing) return;
             powerEdited = false;
             if (powerProfile != Modes.GetCurrent()) { InitPower(); return; }
@@ -1115,6 +1130,16 @@ namespace GHelper
 
         public void InitPower()
         {
+            if(powerSettle!=null)
+            {
+                // A same-profile telemetry refresh must not rewind an active edit.
+                if(powerProfile==Modes.GetCurrent() && (powerEdited || trackTotal.AdjustingPower ||
+                    trackSlow.AdjustingPower || trackFast.AdjustingPower))return;
+                powerSettle.Stop();
+                trackTotal.CancelPowerInput();
+                trackSlow.CancelPowerInput();
+                trackFast.CancelPowerInput();
+            }
 
             bool modeA = Program.acpi.IsSupported(AsusACPI.PPT_APUA0) || CpuInfo.IsAMD;
             bool modeB0 = Program.acpi.IsAllAmdPPT();

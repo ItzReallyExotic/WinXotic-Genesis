@@ -1,4 +1,5 @@
 using NAudio.CoreAudioApi;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 
 namespace GHelper;
@@ -13,6 +14,63 @@ public partial class SettingsForm
     private System.Windows.Forms.Timer? systemWatch;
     private bool observingSystem;
     private bool SystemActive=>systemPort!=null && (systemOnly!=null || feeds!=null);
+    // The Windows volume keys normally target the default endpoint. While
+    // listening elsewhere, redirect only those keys to the physical master.
+    private sealed class ListeningKeys(Action<int> step) : NativeWindow, IDisposable
+    {
+        [DllImport("user32.dll")] private static extern bool RegisterHotKey(IntPtr hwnd,int id,uint modifiers,uint key);
+        [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr hwnd,int id);
+        internal bool Start()
+        {
+            CreateHandle(new CreateParams {Parent=new IntPtr(-3)});
+            if(RegisterHotKey(Handle,1,0,(uint)Keys.VolumeDown) &&
+               RegisterHotKey(Handle,2,0,(uint)Keys.VolumeUp))return true;
+            Dispose();
+            return false;
+        }
+        protected override void WndProc(ref Message m)
+        {
+            if(m.Msg==0x0312 && (m.WParam==1 || m.WParam==2)){
+                step(m.WParam==1?-1:1);
+                return;
+            }
+            base.WndProc(ref m);
+        }
+        public void Dispose()
+        {
+            if(Handle==IntPtr.Zero)return;
+            UnregisterHotKey(Handle,1);
+            UnregisterHotKey(Handle,2);
+            DestroyHandle();
+        }
+    }
+    private ListeningKeys? listeningKeys;
+    private void StopListeningKeys()
+    {
+        listeningKeys?.Dispose();
+        listeningKeys=null;
+    }
+    private void SyncListeningKeys(string? windowsOutput)
+    {
+        var router=feeds??systemOnly;
+        if(sleeping || windowsOutput==null || router is not {HasPersonal:true,ListenerId:{} id} ||
+           router.Fault || id==windowsOutput){StopListeningKeys();return;}
+        if(listeningKeys!=null)return;
+        var keys=new ListeningKeys(StepListener);
+        if(keys.Start())listeningKeys=keys;
+    }
+    private void StepListener(int direction)
+    {
+        try{
+            using var system=new MMDeviceEnumerator();
+            var id=(feeds??systemOnly)?.ListenerId;
+            using var device=id==null?system.GetDefaultAudioEndpoint(DataFlow.Render,Role.Multimedia):system.GetDevice(id);
+            if(device.State!=DeviceState.Active || !MixerMicrophone.Output(device.FriendlyName,EndpointKind(device)))return;
+            var master=device.AudioEndpointVolume;
+            master.MasterVolumeLevelScalar=Math.Clamp(master.MasterVolumeLevelScalar+direction*.02f,0,1);
+            if(direction>0 && master.Mute)master.Mute=false;
+        }catch(Exception ex){Logger.WriteLine("Listening volume unavailable "+ex.GetType().Name);}
+    }
     private void StartSystemWatch()
     {
         if(systemWatch!=null)return;
@@ -35,6 +93,7 @@ public partial class SettingsForm
     }
     private void ReleaseSystem()
     {
+        StopListeningKeys();
         sharedSystem=null;
         if(systemPort!=null)try{feeds?.DetachSystem();}catch(Exception){Logger.WriteLine("System device already detached");}
         systemOnly?.Dispose();systemOnly=null;systemPort=null;systemListener=null;
@@ -53,9 +112,11 @@ public partial class SettingsForm
         if(observingSystem || IsDisposed || Disposing || sleeping ||
            (systemRetry.Pending && !systemRetry.Ready(Environment.TickCount64)))return;
         observingSystem=true;
+        string? windowsOutput=null;
         try{
             using var devices=new MMDeviceEnumerator();
             using var current=devices.GetDefaultAudioEndpoint(DataFlow.Render,Role.Multimedia);
+            windowsOutput=current.ID;
             if(!current.FriendlyName.StartsWith("WinXotic System Sounds",StringComparison.OrdinalIgnoreCase)){
                 systemRetry.Cancel();
                 if(systemPort!=null)ReleaseSystem();
@@ -99,7 +160,10 @@ public partial class SettingsForm
             else ReleaseSystem();
             Logger.WriteLine("Windows System route unavailable "+ex.GetType().Name);
         }
-        finally{observingSystem=false;}
+        finally{
+            observingSystem=false;
+            try{SyncListeningKeys(windowsOutput);}catch(Exception){StopListeningKeys();}
+        }
     }
     private bool ChangeListener(string id)
     {

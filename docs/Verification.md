@@ -1,6 +1,8 @@
 # WinXotic Genesis 2.2.2 and Mixer 1.0.0
 
-Build source 7e5e129d8b63c2a22504db833c6ad8a7f310b94d. Windows x64, unsigned distribution.
+Source is included at the v2.2.2 tag. Windows x64, unsigned distribution.
+
+The Streamlabs recording and physical controller tests used the earlier 2.2.2 candidate. Subsequent changes included listening device controls, desktop window behavior, linked faders, volume keys, power slider handling and the updater size limit. The clean Windows test below is still pending.
 
 ## Verified on the Ally
 
@@ -8,6 +10,9 @@ Build source 7e5e129d8b63c2a22504db833c6ad8a7f310b94d. Windows x64, unsigned dis
 - Validated signatures on five prerequisite installers. Tested nine setup states in isolation. Actual vendor installation on clean Windows is still pending.
 - Opened all six buses with silence, switched to Realtek and back and recovered from an invalid listening device. Default device, master level and mute stayed unchanged.
 - Streamlabs Desktop 1.22.6 recorded two stereo AAC tracks at 44.1 kHz. Generated eight seconds of synthetic samples in the WinXotic mixer. Track 1 received 440 Hz from Audience and track 2 received 880 Hz from VOD 1. Both peaks were -26 dBFS. Measured separation was 44.6 and 40.5 dB respectively. No stream or microphone input. This test starts at the bus mixer. It does not verify app capture or VOD 2 and 3 signal delivery.
+- Verified on the Ally that the hardware buttons lowered and raised Cetra while WinXotic System Sounds was selected. System and Audience endpoint levels stayed at 100%. This checks endpoint levels, not a live stream.
+- Passed 144 simulated power slider checks, including offscreen rendering. The tests did not write hardware limits.
+- Passed 32 linked and independent fader checks in both directions across eight channels. Verified Spotify came forward after expanding the built-in Mixer and closing it restored the Hub.
 - Passed 2,304 routing and mute checks, 800 shared System checks, 160 microphone relay checks, 54 listening scenarios, 64 shared profile transfers and recovery, 84 mic selection and routing checks, 23 simulated recovery cases and 33 simulated default restoration checks.
 - Ran 100 silent Windows sessions with four workers. Zero remaining test sessions and a maximum 47 ms UI heartbeat gap.
 - Passed 72 simulated controller checks and 20 sidebar checks. The game-side XInput reader stayed neutral during B, then received D-pad, stick and trigger input with the Hub closed and returned to neutral. A reader started before filter activation could still see physical input. Start isolation before opening a game. Files-only installer tests copied and verified all 780 Genesis files and 287 Mixer files plus the guide into empty folders. These tests excluded driver installation, startup and uninstall hooks.
