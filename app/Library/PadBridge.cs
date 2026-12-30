@@ -12,6 +12,11 @@ namespace GHelper.Library;
 internal static class PadBridge
 {
     internal static volatile bool Menu;
+    // The single ejected player is pointer-only. Keep modal gamepad dialogs
+    // protected without looking up WinForms controls on the input thread.
+    private static nint cinema;
+    internal static void RegisterCinema(nint window) => Interlocked.Exchange(ref cinema,window);
+    internal static void UnregisterCinema(nint window) => Interlocked.CompareExchange(ref cinema,0,window);
     internal static volatile string Status = "Direct controller input";
     internal static volatile string LastForwarding = "No game input verified yet";
     internal const string Setting="verified_pad_bridge";
@@ -315,7 +320,8 @@ internal static class PadBridge
                     var window = GetForegroundWindow();
                     GetWindowThreadProcessId(window,out uint owner);
                     // Windows may keep the hidden Hub foreground after a short-lived launch.
-                    bool capture = PadTopology.Capturing(Menu,owner==Environment.ProcessId,IsWindowVisible(window),IsIconic(window));
+                    bool capture = PadTopology.Capturing(Menu,owner==Environment.ProcessId,
+                        IsWindowVisible(window),IsIconic(window),window==Volatile.Read(ref cinema));
                     foreach (var link in links) link.Update(capture);
                     token.WaitHandle.WaitOne(4);
                 }

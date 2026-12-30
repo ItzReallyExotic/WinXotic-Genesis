@@ -144,12 +144,13 @@ public partial class SettingsForm
         return new(live,Enabled(3)?gain:0,Enabled(2)?gain:0,Enabled(4)?gain:0,Enabled(5)?gain:0,
             (personal || name=="Mic") && data.Preview?live:self);
     }
-    // Loopback sums all streams at the Windows default. Until an assigned
-    // app actually leaves that endpoint, only the intersection of permitted
-    // sends is safe. Dormant rules do not suppress desktop notifications.
+    // Loopback sums all streams before session notifications are delivered.
+    // Even asleep or redirected apps may send a first packet to the default.
     private sealed class SystemSessions
     {
         internal readonly Dictionary<int,(string Key,string? Path)> Active=new();
+        internal readonly HashSet<int> Blocked=new();
+        internal readonly HashSet<int> Duplicates=new();
         internal bool Incomplete;
     }
     private SystemSessions? sharedSystem;
@@ -159,10 +160,17 @@ public partial class SettingsForm
         if(sessions==null || sessions.Incomplete)
             return new(0,0,Personal:state.Preview?0:requested.Personal);
         var allowed=requested;
+        var possible=new HashSet<string>(state.Rules.Values);
+        foreach(var (key,group) in state.Groups)
+            if(key.StartsWith("app:") || key.StartsWith("exe:"))possible.Add(group);
         foreach(var (key,path) in sessions.Active.Values)
         {
             string name=path!=null && state.Rules.TryGetValue(path,out var rule)?rule:
                 state.Groups.GetValueOrDefault(key,"Solo");
+            possible.Add(name);
+        }
+        foreach(var name in possible)
+        {
             if(name is "Solo" or "System")continue;
             var app=GainFor(state,name);
             allowed=new(app.Live>0?allowed.Live:0,app.Vod>0?allowed.Vod:0,app.Chat>0?allowed.Chat:0,
@@ -191,6 +199,7 @@ public partial class SettingsForm
     private static Dictionary<int,FeedGain> DiscoverFeeds(MixSnapshot snapshot,bool chat,string vod,Dictionary<int,string> keys,HashSet<int> local,string? systemId,SystemSessions shared)
     {
         var result=new Dictionary<int,FeedGain>();
+        var observed=new HashSet<int>();
         using var system=new MMDeviceEnumerator();
         if(systemId!=null)ReadSystemSessions(system,systemId,shared);
         foreach(var device in system.EnumerateAudioEndPoints(DataFlow.Render,DeviceState.Active))
@@ -203,11 +212,12 @@ public partial class SettingsForm
             try
             {
                 using var session=sessions[i];
-                if(session.State!=NAudio.CoreAudioApi.Interfaces.AudioSessionState.AudioSessionStateActive)continue;
                 int pid=(int)session.GetProcessID;
+                if(pid>0)observed.Add(pid);
+                if(session.State!=NAudio.CoreAudioApi.Interfaces.AudioSessionState.AudioSessionStateActive)continue;
                 if(pid==Environment.ProcessId)continue;
-                // A loopback reader mirrors the mix once playback begins. Check for an
-                // occupied output only before startup and never recapture a destination.
+                // The independent watchdog checks for occupied outputs.
+                // Never recapture a destination.
                 if(reserved || shared.Active.ContainsKey(pid))continue;
                 string? label;
                 try{label=MixerSessionName(session);}catch(ArgumentException){continue;}
@@ -239,6 +249,37 @@ public partial class SettingsForm
             catch(System.ComponentModel.Win32Exception){}
             catch(ArgumentException){}
             catch(ObjectDisposedException){}
+        }
+        if(result.Count!=0)
+        {
+            var groups=keys.ToDictionary(k=>k.Key,k=>snapshot.Groups[k.Value]);
+            var images=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach(var path in snapshot.Rules.Keys)images.Add(Path.GetFileName(path));
+            var assigned=new HashSet<int>();
+            var parents=MixerTrees.Parents(images,assigned);
+            foreach(int pid in assigned)
+            {
+                if(observed.Contains(pid))continue;
+                // A dormant helper of the same executable is covered by the
+                // parent's route. A different assigned child must be isolated.
+                int ancestor=pid;
+                var seen=new HashSet<int>{pid};
+                while(parents.TryGetValue(ancestor,out ancestor) && ancestor>0 && seen.Add(ancestor))
+                {
+                    if(!groups.TryGetValue(ancestor,out var assignedGroup))continue;
+                    if(Identity(pid) is not string exe || !snapshot.Rules.TryGetValue(exe,out var rule) || rule!=assignedGroup)
+                        observed.Add(pid);
+                    break;
+                }
+            }
+            MixerTrees.Resolve(parents,groups,observed,shared.Blocked,shared.Duplicates);
+            foreach(int pid in shared.Duplicates)result.Remove(pid);
+            foreach(int pid in shared.Blocked)
+            {
+                if(!result.TryGetValue(pid,out var current))continue;
+                if(snapshot.Preview || current.Personal==0)result.Remove(pid);
+                else result[pid]=new(0,0,Personal:current.Personal);
+            }
         }
         return result;
     }
@@ -273,7 +314,17 @@ public partial class SettingsForm
             var selectedSystem=systemPort;
             var observed=new SystemSessions();
             var desired=routed || selectedSystem!=null?await MixerWorker.Run(()=>DiscoverFeeds(snapshot,current.HasChat,current.VodEndpoint,keys,local,selectedSystem,observed)):new Dictionary<int,FeedGain>();
-            if(feeds!=current || revision!=feedRevision || selectedSystem!=systemPort)return;
+            if(feeds!=current)return;
+            // A stale scan cannot grant a route. It can still revoke unsafe
+            // sends immediately, even while a fader changes every frame.
+            if(observed.Blocked.Count>0)
+            {
+                protectedTrees.UnionWith(observed.Blocked);
+                current.HoldTrees(observed.Blocked);
+                feedNote="App sends held · Overlapping process trees";
+            }
+            if(current.OutputConflict)feedNote="External sends paused · Check mix outputs and restart routing";
+            if(revision!=feedRevision || selectedSystem!=systemPort)return;
             bool held=false;
             if(selectedSystem!=null)
             {
@@ -296,13 +347,16 @@ public partial class SettingsForm
                 if(!key.StartsWith("exe:") || local.Contains(pid) || feedKeys.GetValueOrDefault(pid)==key)continue;
                 if(!ApplyPolicyForProcess(key[4..],pid,state.Groups[key]))Logger.WriteLine("Direct playback remains active");
             }
+            protectedTrees=observed.Blocked;
             feedKeys=keys;personalPids.Clear();personalPids.UnionWith(local);
             await MixerWorker.Run<Task>(()=>current.Update(desired,version)).Unwrap().WaitAsync(TimeSpan.FromSeconds(4));
             if(feeds==current && !current.Fault)playbackRetry.Cancel();
             if(feeds==current)
             {
                 bool Pending(int row)=>snapshot.Routes.Any(r=>r.Value && r.Key.EndsWith("."+row,StringComparison.Ordinal));
-                feedNote=held?"System sends limited · Check apps still using default audio":
+                feedNote=current.OutputConflict?"External sends paused · Check for apps using mix outputs, then restart outputs":
+                    protectedTrees.Count>0?"App sends held · Overlapping process trees":
+                    held?"System sends limited · An app rule excludes a shared destination":
                     !current.HasVod && Pending(3)?"VOD 1 unavailable · Check VAIO3 on Potato":
                     (!current.HasVod2 && Pending(4) || !current.HasVod3 && Pending(5))?"VOD unavailable · Check In 4 and In 5 on Potato":
                     !current.HasChat && Pending(2)?"Chat unavailable · Check VB-CABLE":
@@ -325,14 +379,18 @@ public partial class SettingsForm
             if(feeds!=null && revision!=feedRevision)RefreshFeeds();
         }
     }
+    private HashSet<int> protectedTrees=new();
     private void ChangeFeeds(MixSnapshot state)
     {
         systemProfile=state;
         if(recoverMix!=null)recoverMix=state;
         if(SystemActive)(systemOnly??feeds)?.SystemLevel(SharedSystemGain(state,sharedSystem));
         if(feeds==null)return;
-        feeds.InvalidateRoutes(pid=>feedKeys.TryGetValue(pid,out var key) && state.Groups.TryGetValue(key,out var name)
-            && name!="Solo"?GainFor(state,name,personalPids.Contains(pid)):default,GainFor(state,"Mic"));
+        feeds.InvalidateRoutes(pid=>{
+            if(!feedKeys.TryGetValue(pid,out var key) || !state.Groups.TryGetValue(key,out var name) || name=="Solo")return default;
+            var gain=GainFor(state,name,personalPids.Contains(pid));
+            return protectedTrees.Contains(pid)?new(0,0,Personal:state.Preview?0:gain.Personal):gain;
+        },GainFor(state,"Mic"));
         broadcast=state;feedRevision++;
         // Gain changes already reached the live taps. Coalesce session discovery while dragging.
         if(Control.MouseButtons==MouseButtons.None)RefreshFeeds();

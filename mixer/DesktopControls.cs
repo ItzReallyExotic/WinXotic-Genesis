@@ -166,10 +166,13 @@ public partial class SettingsForm
             try
             {
                 midi=new MidiBridge(this,input,(command,value)=>{
-                    if(!quitting && Enabled && optionsWindow==null && board is {IsDisposed:false})
+                    // A modal Settings window disables its owner. MIDI transport
+                    // and selection must keep their order even while it is open.
+                    if(!quitting && board is {IsDisposed:false})
                         try{board.HardwareCommand(command,value);}
                         catch(Exception){board.Notice("MIDI control unavailable · Check audio devices");}
                 });
+                board?.HardwareCommand("midiready",0);
                 status.Text="Connected for this session · "+midi.Name;
             }
             catch(Exception){status.Text="MIDI off · Input unavailable or in use. Reopen to refresh.";}

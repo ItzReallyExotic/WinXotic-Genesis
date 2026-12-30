@@ -16,7 +16,7 @@ internal sealed class MidiBridge : IDisposable
     private readonly MidiIn port;
     private readonly Action<string,int> dispatch;
     private volatile bool closed;
-    private int pending;
+    private readonly CommandQueue queue=new();
     internal string Name {get;}
 
     internal MidiBridge(Control owner,Input input,Action<string,int> dispatch)
@@ -53,24 +53,84 @@ internal sealed class MidiBridge : IDisposable
         };
     }
 
+    // One pending UI post per device. Encoder acceleration never crosses
+    // a direction change, a selection change, a mute or a submix switch.
+    internal sealed class CommandQueue
+    {
+        internal const int Capacity=1088; // 1 second of buttons at 1 kHz, plus encoder reserve
+        private int encoders;
+        private readonly List<(string Command,int Value)> events=new(Capacity);
+        private bool posted,overflow;
+        internal int Count {get{lock(events)return events.Count;}}
+        private static bool Continuous(string command)=>command is "gain" or "master" or "audience";
+        internal bool Push((string Command,int Value) cmd)
+        {
+            lock(events){
+                if(overflow)return false;
+                if(events.Count>0 && Continuous(cmd.Command) && events[^1] is var last &&
+                   last.Command==cmd.Command && Math.Sign(last.Value)==Math.Sign(cmd.Value)){
+                    events[^1]=(cmd.Command,Math.Clamp(last.Value+cmd.Value,-100,100));
+                    return false;
+                }
+                bool encoder=Continuous(cmd.Command);
+                if(events.Count==Capacity || (encoder && encoders==64)){
+                    // Never evict a state transition to make room for an encoder.
+                    int discard=events.FindIndex(e=>Continuous(e.Command));
+                    if(discard>=0){events.RemoveAt(discard);encoders--;}
+                    else if(encoder)return false;
+                    else{
+                        // Selection state is no longer trustworthy. Discard stale
+                        // toggles and force a mute instead of guessing their target.
+                        events.Clear();
+                        cmd=("overflow",0);
+                        overflow=true;
+                    }
+                }
+                if(encoder)encoders++;
+                events.Add(cmd);
+                if(posted)return false;
+                posted=true;
+                return true;
+            }
+        }
+        internal bool Take(out (string Command,int Value) cmd)
+        {
+            lock(events){
+                if(events.Count==0){cmd=default;posted=false;return false;}
+                cmd=events[0];
+                if(Continuous(cmd.Command))encoders--;
+                events.RemoveAt(0);
+                return true;
+            }
+        }
+        internal void Reset(){lock(events){events.Clear();posted=overflow=false;encoders=0;}}
+    }
     private void Receive(object? sender,MidiInMessageEventArgs e)
     {
         if(closed || Decode(e.RawMessage) is not {} cmd)return;
-        // Never block the native callback or queue an unbounded encoder burst.
-        if(Interlocked.Increment(ref pending)>32){Interlocked.Decrement(ref pending);return;}
+        if(queue.Push(cmd))Post();
+    }
+    private void Post()
+    {
         try
         {
-            owner.BeginInvoke(new Action(()=>{
-                Interlocked.Decrement(ref pending);
-                if(!closed)dispatch(cmd.Command,cmd.Value);
-            }));
+            owner.BeginInvoke((Action)Drain);
         }
-        catch(InvalidOperationException){Interlocked.Decrement(ref pending);}
+        catch(InvalidOperationException){queue.Reset();}
+    }
+    private void Drain()
+    {
+        for(int count=0;count<16;count++){
+            if(closed || !queue.Take(out var cmd))return;
+            dispatch(cmd.Command,cmd.Value);
+        }
+        if(!closed)Post();
     }
     public void Dispose()
     {
         if(closed)return;
         closed=true;
+        queue.Reset();
         port.MessageReceived-=Receive;
         try{port.Stop();}catch(Exception){}
         try{port.Dispose();}catch(Exception){}

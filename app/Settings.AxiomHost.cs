@@ -22,6 +22,9 @@ public partial class SettingsForm
 
     private AxiomHostResponse HandleAxiomHostRequest(AxiomHostRequest request)
     {
+        if (request.Op is "set_tdp" or "set_brightness" or "set_refresh_rate" && request.N == null ||
+            request.Op is "set_profile" or "set_controller_mode" && string.IsNullOrWhiteSpace(request.A))
+            return new AxiomHostResponse(false, Message: "Missing control value.", Error: "missing_value");
         try
         {
             var token = CancellationToken.None;

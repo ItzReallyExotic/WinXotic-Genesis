@@ -363,7 +363,6 @@ namespace GHelper
             gpuPowerBase = Program.acpi.DeviceGet(AsusACPI.GPU_BASE);
             panelGPUPower.Visible = isGPUPower;
 
-            FormClosed += Fans_FormClosed;
             Activated  += (_, _) => VisualiseAdvanced();
 
             trackUV.AccessibleName = labelLeftUV.Text;
@@ -419,11 +418,6 @@ namespace GHelper
 
         }
 
-        private void Fans_FormClosed(object? sender, FormClosedEventArgs e)
-        {
-            //Because windows charts seem to eat a lot of memory :(
-            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced);
-        }
 
         private void CheckApplyUV_Click(object? sender, EventArgs e)
         {

@@ -69,6 +69,16 @@ public partial class SettingsForm : RForm
         using(var again=new SettingsForm())
             Check(again.LoadSidebarLayout().SequenceEqual(recovered),"preferences survive form recreation");
         RestoreDefaultSidebarLayout();
+        Check(firstSidebarPage==HudPage.Home,"default landing");
+        MoveSidebar(HudPage.Mixer,HudPage.Home,false);
+        Check(firstSidebarPage==HudPage.Mixer,"new top page applies immediately");
+        using(var again=new SettingsForm()) Check(again.firstSidebarPage==HudPage.Mixer,"landing survives restart");
+        MoveSidebar(HudPage.PowerMenu,HudPage.Mixer,false);
+        MoveSidebar(HudPage.LibraryShortcut,HudPage.Mixer,false);
+        Check(firstSidebarPage==HudPage.Mixer,"skip action shortcuts");
+        SaveSidebarLayout(LoadSidebarLayout().Select(x=>x.Page==HudPage.Mixer?x with {Hidden=true}:x).ToList());
+        Check(firstSidebarPage==HudPage.Home,"skip hidden pages");
+        RestoreDefaultSidebarLayout();
         var tile=sidebarEntries.Single(entry=>entry.Page==HudPage.Capture).Button;
         tile.Focus();
         MoveSidebar(HudPage.Capture,HudPage.LibraryShortcut,true);

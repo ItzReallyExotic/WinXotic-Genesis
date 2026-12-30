@@ -34,7 +34,9 @@ namespace GHelper.Overlay
         [DllImport("user32.dll")]
         private static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
         [DllImport("user32.dll")]
-        private static extern bool SetCapture(IntPtr hWnd);
+        private static extern IntPtr SetCapture(IntPtr hWnd);
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetCapture();
         [DllImport("user32.dll")]
         private static extern bool ReleaseCapture();
         [DllImport("user32.dll")]
@@ -265,8 +267,25 @@ namespace GHelper.Overlay
 
         private const int WM_NCDESTROY = 0x0082;
         private const int WM_SETCURSOR  = 0x0020;
+        private const int WM_CANCELMODE = 0x001F;
+        private const int WM_CAPTURECHANGED = 0x0215;
+
+        private void CancelDrag()
+        {
+            _dragging = false;
+            _dragKey = false;
+            _dragModeActive = false;
+            if (Handle == IntPtr.Zero) return;
+            SetTransparentStyle(true);
+            // A replacement capture may already belong to another control.
+            if (GetCapture() == Handle) ReleaseCapture();
+        }
+
         protected override void WndProc(ref Message m)
         {
+            if (m.Msg == WM_CANCELMODE || (m.Msg == WM_CAPTURECHANGED && _dragging))
+                CancelDrag();
+
             if (m.Msg == WM_NCDESTROY)
             {
                 // Never resurrect a destroyed overlay window; StartOverlay owns creation.
@@ -302,6 +321,7 @@ namespace GHelper.Overlay
                 _dragCursorStart = Cursor.Position;
                 _dragWindowStart = Location;
                 SetCapture(Handle);
+                if (GetCapture() != Handle) CancelDrag();
                 m.Result = IntPtr.Zero;
                 return;
             }
@@ -539,6 +559,7 @@ namespace GHelper.Overlay
             bool show = fgPid == _shownPid;
             if (show != _hidden) return;
             _hidden = !show;
+            if (_hidden) CancelDrag();
             if (Handle != nint.Zero)
                 User32.ShowWindow(Handle, (short)(_hidden ? User32.SW_HIDE : User32.SW_SHOWNOACTIVATE));
         }
@@ -554,6 +575,7 @@ namespace GHelper.Overlay
             bool show = fgPid == _shownPid;
             if (show != _hidden) return;
             _hidden = !show;
+            if (_hidden) CancelDrag();
             if (Handle != nint.Zero)
                 User32.ShowWindow(Handle, (short)(_hidden ? User32.SW_HIDE : User32.SW_SHOWNOACTIVATE));
         }
@@ -1190,9 +1212,7 @@ namespace GHelper.Overlay
                     _displaySubscribed = false;
                 }
                 _timer.Stop();
-                _dragModeActive = false;
-                _dragging = false;
-                _dragKey = false;
+                CancelDrag();
 
                 _fps?.Dispose();
                 _fps = null;

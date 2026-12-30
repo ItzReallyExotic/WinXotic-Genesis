@@ -9,6 +9,7 @@ public partial class SettingsForm
     private sealed record SidebarEntry(HudPage Page, string Name, HudGlyph Icon, HudSidebarButton Button);
     private readonly List<SidebarEntry> sidebarEntries = [];
     private Action? arrangeSidebar;
+    private HudPage firstSidebarPage = HudPage.Home;
 
     private void RestoreDefaultSidebarLayout() => SaveSidebarLayout(SidebarDefaults());
 
@@ -154,6 +155,9 @@ public partial class SettingsForm
             ordered = LoadSidebarLayout().Where(item => !item.Hidden)
                 .Select(item => sidebarEntries.First(entry => entry.Page == item.Page)).ToArray();
 
+            // Action shortcuts cannot be landing pages. Use the same order as the rail.
+            firstSidebarPage = ordered.FirstOrDefault(item =>
+                item.Page is not (HudPage.LibraryShortcut or HudPage.PowerMenu))?.Page ?? HudPage.Home;
             Arrange(false);
         };
         rail.VisibleChanged += (_, _) =>

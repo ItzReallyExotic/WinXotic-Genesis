@@ -10,6 +10,23 @@ internal sealed class MixerChrome : NativeWindow
     private sealed class CaptionButton:Button
     {
         protected override bool ShowFocusCues=>false;
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            // Paint only the glyph over the title bar. Native button backgrounds
+            // otherwise obscure the shared frame on hover or activation.
+            var area=ClientRectangle;
+            bool hot=ClientRectangle.Contains(PointToClient(MousePosition));
+            if(hot || Focused)
+            {
+                using var shade=new SolidBrush(AccessibleName=="Close"
+                    ? Color.FromArgb(Capture?164:196,43,28)
+                    : Color.FromArgb(Capture?86:48,90,194,255));
+                e.Graphics.FillRectangle(shade,area);
+            }
+            TextRenderer.DrawText(e.Graphics,Text,Font,area,hot?Color.White:ForeColor,
+                TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|
+                TextFormatFlags.NoPadding|TextFormatFlags.SingleLine);
+        }
     }
     private readonly Form window;
     private readonly NotifyIcon tray;
@@ -32,13 +49,22 @@ internal sealed class MixerChrome : NativeWindow
         form.Padding=new Padding(6);
         form.BackColor=Color.FromArgb(5,11,30);
         form.KeyPreview=true;
-        var header=new Panel {Dock=DockStyle.Top,Height=54,BackColor=form.BackColor};
+        int Px(int logical)=>Math.Max(1,(int)Math.Round(logical*form.DeviceDpi/96d));
+        var header=new Panel {Dock=DockStyle.Top,Height=Px(40),BackColor=form.BackColor,
+            Padding=new Padding(0,Px(2),Px(3),Px(3)),AccessibleName="Mixer title bar"};
         header.Paint+=(_,e)=>{
             var g=e.Graphics;
-            HudDrawing.Surface(g,header.ClientRectangle,12,form.BackColor,Color.Cyan);
-            HudDrawing.Icon(g,HudGlyph.Mixer,new(31,27),29,Color.Cyan);
-            using var type=new Font("Segoe UI Semibold",15,FontStyle.Bold);
-            TextRenderer.DrawText(g,title,type,new Rectangle(57,0,header.Width-(settings==null?206:294),54),Color.White,
+            if(header.Width<2 || header.Height<2)return;
+            using var fill=new System.Drawing.Drawing2D.LinearGradientBrush(header.ClientRectangle,
+                Color.FromArgb(11,31,65),Color.FromArgb(7,16,39),0f);
+            g.FillRectangle(fill,header.ClientRectangle);
+            using var rule=new Pen(Color.FromArgb(44,165,212),Px(1));
+            g.DrawLine(rule,0,header.Height-1,header.Width,header.Height-1);
+            HudDrawing.Icon(g,HudGlyph.Mixer,new(Px(21),header.Height/2),Px(21),Color.Cyan);
+            using var type=new Font("Segoe UI Semibold",Px(15),FontStyle.Bold,GraphicsUnit.Pixel);
+            int available=header.Width-header.Padding.Horizontal-header.Controls.Cast<Control>().Sum(b=>b.Width)-Px(44);
+            if(available<=0)return;
+            TextRenderer.DrawText(g,title,type,new Rectangle(Px(42),0,available,header.Height),Color.White,
                 TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis);
         };
         header.Resize+=(_,_)=>header.Invalidate();
@@ -62,8 +88,8 @@ internal sealed class MixerChrome : NativeWindow
         tray.DoubleClick+=(_,_)=>Restore();
         Button Command(string label,int width,Action action)
         {
-            var b=new CaptionButton {Text=label,AccessibleName=label,Width=width,Dock=DockStyle.Right,FlatStyle=FlatStyle.Flat,
-                BackColor=Color.FromArgb(12,27,55),ForeColor=Color.Cyan,TabStop=false};
+            var b=new CaptionButton {Text=label,AccessibleName=label,Width=Px(width),Dock=DockStyle.Right,FlatStyle=FlatStyle.Flat,
+                UseVisualStyleBackColor=false,BackColor=Color.Transparent,ForeColor=Color.Cyan,TabStop=false};
             b.FlatAppearance.BorderSize=0;b.FlatAppearance.MouseOverBackColor=Color.FromArgb(55,50,125);
             b.Click+=(_,_)=>action();
             header.Controls.Add(b);return b;
@@ -75,13 +101,19 @@ internal sealed class MixerChrome : NativeWindow
             button.Font=new Font("Segoe MDL2 Assets",10);
             button.AccessibleName=name;
             button.ForeColor=Color.White;
-            button.BackColor=header.BackColor;
+            button.Margin=Padding.Empty;
             button.FlatAppearance.MouseOverBackColor=name=="Close"?Color.FromArgb(196,43,28):Color.FromArgb(32,49,77);
             return button;
         }
         Caption("\uE921","Minimize",()=>form.WindowState=FormWindowState.Minimized);
         maximize=Caption("\uE922","Maximize",Maximize);
         Caption("\uE8BB","Close",form.Close);
+        form.DpiChanged+=(_,_)=>form.BeginInvoke((Action)(()=>{
+            if(header.IsDisposed)return;
+            header.Height=Px(40);
+            foreach(Control button in header.Controls)button.Width=Px(button.AccessibleName=="Settings"?88:46);
+            header.Invalidate(true);
+        }));
         form.Controls.Add(header);
         header.SendToBack();
         form.KeyDown+=(_,e)=>{

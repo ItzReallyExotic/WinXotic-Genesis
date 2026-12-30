@@ -43,10 +43,12 @@ if (-not (Test-Path (Join-Path $adlx 'SDK\Include\ADLX.h'))) {
     }
     $thirdParty = Split-Path -Parent $adlx
     New-Item -ItemType Directory -Force -Path $thirdParty | Out-Null
-    git clone --depth 1 https://github.com/GPUOpen-LibrariesAndSDKs/ADLX.git $adlx
+    git clone --depth 1 --branch v2.0 https://github.com/GPUOpen-LibrariesAndSDKs/ADLX.git $adlx
     if ($LASTEXITCODE -ne 0) { throw 'Could not download AMD ADLX SDK.' }
 }
 
+# AMD ADLX v2.0, 1ca2dd42f1df8cbd045489b7a20013a07692a446. Check exported SDKs too.
+& "$root/scripts/Verify-Adlx.ps1" -Root $adlx
 $nativeBuild = Join-Path $root 'native\build'
 $configure = @('-A', 'x64', '-S', (Join-Path $root 'native\ExoticAdlxBridge'), '-B', $nativeBuild, "-DADLX_SDK_ROOT=$adlx")
 if ($NativeGenerator) { $configure += @('-G', $NativeGenerator) }

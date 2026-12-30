@@ -116,7 +116,7 @@ foreach($channel in 'Mic','System','Game'){
 "PASS 54 listening switch scenarios · Audience, Chat, VOD and mic authorization unchanged"
 
 # A saved app that ignores endpoint policy remains part of the aggregate
-# System loopback. Only currently observed conflicts restrict shared sends.
+# System loopback. Dormant rules must protect even the first packet.
 $safe=$form.GetMethod('SharedSystemGain',$flags)
 $sessionsType=$form.GetNestedType('SystemSessions','NonPublic')
 $observed=[Activator]::CreateInstance($sessionsType,$true)
@@ -124,9 +124,8 @@ $active=$sessionsType.GetField('Active','NonPublic,Instance').GetValue($observed
 $s=[Activator]::CreateInstance($form.GetNestedType('MixSnapshot','NonPublic'),$true)
 foreach($row in 0..5){$s.Routes["System.$row"]=$true}
 $s.Rules['PLAYER.EXE']='Music'
-$s.Rules['WEB.EXE']='Browser'
 if($safe.Invoke($null,@($s,$null)).Live -ne 0){throw 'Unsafe before first scan'}
-if($safe.Invoke($null,@($s,$observed)).Live -ne .5){throw 'Dormant rule affected System'}
+if($safe.Invoke($null,@($s,$observed)).Live -ne 0){throw 'Dormant rule leaked first packet'}
 $active.Add(10,[ValueTuple[string,string]]::new('app:port:player','PLAYER.EXE'))
 $checks=0
 foreach($bits in 0..31){
@@ -143,13 +142,16 @@ foreach($bits in 0..31){
     }
 }
 $s.MutedBuses.Clear()
+$s.Rules['WEB.EXE']='Browser'
 $active.Add(11,[ValueTuple[string,string]]::new('app:port:web','WEB.EXE'))
 $s.Routes['Browser.2']=$true
 $s.Preview=$true
 $result=$safe.Invoke($null,@($s,$observed))
 if($result.Live -ne 0 -or $result.Personal -ne 0 -or $result.Chat -ne .5){throw 'Two conflicts or preview leak'}
 $active.Remove(11)|Out-Null
-if($safe.Invoke($null,@($s,$observed)).Live -ne .5){throw 'System did not recover after conflict left'}
+if($safe.Invoke($null,@($s,$observed)).Live -ne 0){throw 'Shared output exposed before restart'}
+$s.Rules.Remove('WEB.EXE')|Out-Null
+if($safe.Invoke($null,@($s,$observed)).Live -ne .5){throw 'System did not recover after exclusion removed'}
 $s.Draft['Music.aud']=0
 if($safe.Invoke($null,@($s,$observed)).Live -ne 0){throw 'Zero-gain exclusion ignored'}
 $s.Rules.Clear()

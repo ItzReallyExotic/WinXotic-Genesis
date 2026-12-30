@@ -69,6 +69,8 @@ internal static class ExoticSaveSync
     private static (Uri Endpoint, string Key) Connection()
     {
         var configured = Environment.GetEnvironmentVariable("STCONFDIR") ?? Environment.GetEnvironmentVariable("STHOMEDIR");
+        if (configured != null && !Path.IsPathFullyQualified(configured))
+            throw new IOException("Use an absolute path for the Syncthing configuration directory.");
         string config = Path.Combine(configured ?? Path.Combine(UserData, "Syncthing"), "config.xml");
         if (!File.Exists(config)) throw new IOException("Syncthing configuration was not found on this device.");
         using var xml = XmlReader.Create(config, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, MaxCharactersInDocument = 4_000_000 });

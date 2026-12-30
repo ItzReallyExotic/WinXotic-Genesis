@@ -1,0 +1,479 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net10.0-windows10.0.19041": {
+      "FftSharp": {
+        "type": "Direct",
+        "requested": "[2.2.0, 2.2.0]",
+        "resolved": "2.2.0",
+        "contentHash": "TMdujVhp5qPCo8qABBxWJAS+sUFHR7XBX1U/v9l9vDosx8CqKWTttW4fpetroTGrqOfq/jRBRi8zthpoe7a+Qg=="
+      },
+      "HidSharpCore": {
+        "type": "Direct",
+        "requested": "[1.3.0, 1.3.0]",
+        "resolved": "1.3.0",
+        "contentHash": "R+eunrl7X65gdYYsle6r1Cxa/OmdOBjV5HuIvw2nbSCcSsWuYFgMuQQFeB7if7P+fX3rI/zfUqpYaXwKvy9Mng=="
+      },
+      "KokoroSharp": {
+        "type": "Direct",
+        "requested": "[0.8.5, 0.8.5]",
+        "resolved": "0.8.5",
+        "contentHash": "3JIYsCcAFMFCvSElquPUYeYJATttl3vfiDbBKO0Xg/szWv+z0v8mpFxh2V6fUWPDHbUoeCHdg/HrJ4ypChuXvQ==",
+        "dependencies": {
+          "Microsoft.ML.OnnxRuntime.Managed": "1.22.0",
+          "MisakiSharp": "2.2.0",
+          "NAudio.Core": "2.2.1",
+          "NAudio.WinMM": "2.2.1",
+          "NumSharp": "0.30.0",
+          "Silk.NET.OpenAL.Soft.Native": "1.23.1",
+          "System.Numerics.Tensors": "9.0.5"
+        }
+      },
+      "KokoroSharp.CPU": {
+        "type": "Direct",
+        "requested": "[0.8.5, 0.8.5]",
+        "resolved": "0.8.5",
+        "contentHash": "jjscjid/A6Rz7iGBbWRyAa683p8WCleLQ+RM/Ext0UibJpmdXv3Z7k94y1qZFpzqRntTomotxwRUrv/C6HpA5g==",
+        "dependencies": {
+          "KokoroSharp": "0.8.5",
+          "Microsoft.ML.OnnxRuntime": "1.22.0"
+        }
+      },
+      "LLamaSharp": {
+        "type": "Direct",
+        "requested": "[0.30.0, 0.30.0]",
+        "resolved": "0.30.0",
+        "contentHash": "kH7o9VqvQoFvqm167iWITcKEX8QKo6XFyDRlvLxU+xdyBwKYHkAed9btIEkeSN/okF+bJS1yzQmzSz28Xi468w==",
+        "dependencies": {
+          "CommunityToolkit.HighPerformance": "8.4.2",
+          "Microsoft.Bcl.AsyncInterfaces": "10.0.13",
+          "Microsoft.Bcl.Memory": "10.0.13",
+          "Microsoft.Extensions.AI.Abstractions": "10.11.0",
+          "Microsoft.Extensions.Logging.Abstractions": "10.0.13",
+          "System.Linq.Async": "7.0.1",
+          "System.Numerics.Tensors": "10.0.13"
+        }
+      },
+      "LLamaSharp.Backend.Cpu": {
+        "type": "Direct",
+        "requested": "[0.30.0, 0.30.0]",
+        "resolved": "0.30.0",
+        "contentHash": "6j8qUfsVmNwTWBoLUVij//EptyoGZpwwjTSPHBOzehIyinnk6QKtwg5/+2aOWNh5rXkbpPUuuQYchW36UTM5ig=="
+      },
+      "LLamaSharp.Backend.Vulkan": {
+        "type": "Direct",
+        "requested": "[0.30.0, 0.30.0]",
+        "resolved": "0.30.0",
+        "contentHash": "/BMvQ0FlXdd0pykIrO/tGse14yV5CBlFNuSbqykOeHHNcBD0gLio1KUzGx/Noqq8CYeGqEhuRLcCIde24omNwA==",
+        "dependencies": {
+          "LLamaSharp.Backend.Vulkan.Linux": "0.30.0",
+          "LLamaSharp.Backend.Vulkan.Windows": "0.30.0"
+        }
+      },
+      "NAudio": {
+        "type": "Direct",
+        "requested": "[2.4.0, 2.4.0]",
+        "resolved": "2.4.0",
+        "contentHash": "/XEZxytbWnwHbdRg5iEELr5rKPBnY9QheYMWUpamyka6T3OEaui+qqrINF1mGpAvDw8Q/lKvBsdJTzM/bchDyA==",
+        "dependencies": {
+          "NAudio.Asio": "2.4.0",
+          "NAudio.Core": "2.4.0",
+          "NAudio.Midi": "2.4.0",
+          "NAudio.Wasapi": "2.4.0",
+          "NAudio.WinForms": "2.4.0",
+          "NAudio.WinMM": "2.4.0"
+        }
+      },
+      "NAudio.Wasapi": {
+        "type": "Direct",
+        "requested": "[2.4.0, 2.4.0]",
+        "resolved": "2.4.0",
+        "contentHash": "DKwpFzgJkUkge4sR+5t/DND1SbuHOJXQX3BBqnmd0n/zjM/CqBqbKA1wMXKIKdN2R1PtETVDu5C9ODPif37hhw==",
+        "dependencies": {
+          "NAudio.Core": "2.4.0"
+        }
+      },
+      "Nefarius.Drivers.HidHide": {
+        "type": "Direct",
+        "requested": "[3.5.1, 3.5.1]",
+        "resolved": "3.5.1",
+        "contentHash": "Nhj/gSGtjaU5Gq0qQha83LhxIgT7rHG1czs5ffU5EAP1Qnahur2nMMMSak/jOMjnA2UTcm4MmsOMst0uBr/2Rg==",
+        "dependencies": {
+          "Microsoft.Extensions.Logging.Abstractions": "8.0.0",
+          "Nefarius.Utilities.DeviceManagement": "6.2.0",
+          "Nefarius.Vicius.Abstractions": "1.8.1"
+        }
+      },
+      "Nefarius.ViGEm.Client": {
+        "type": "Direct",
+        "requested": "[1.21.256, 1.21.256]",
+        "resolved": "1.21.256",
+        "contentHash": "VJMO6hkalOZ7YdXTwcR881aTgPZlN7thEs3x6CWE/kEu7SdE5bY7QuDXkR2eqXfPAee4NrxInIAqa45PorpTsA=="
+      },
+      "NvAPIWrapper.Net": {
+        "type": "Direct",
+        "requested": "[0.8.1.101, 0.8.1.101]",
+        "resolved": "0.8.1.101",
+        "contentHash": "qX+5EQ32tCTqBkX/9BNfx7w4HPi18s3XhMubjbxSjPhYQ6pXWL+HGnaZEmGvFlOxvsQN+/6eV3x5bRo1CDY/mQ=="
+      },
+      "org.k2fsa.sherpa.onnx": {
+        "type": "Direct",
+        "requested": "[2.0.4, 2.0.4]",
+        "resolved": "2.0.4",
+        "contentHash": "/l7K+1Cs6AgozeUO65qX/WFSmVuYeHH9Y6m58Nf7kGmbgI6mL8MjIzn6NQkJerzMYznyyrQ3OnC2SERP5FLZsQ==",
+        "dependencies": {
+          "org.k2fsa.sherpa.onnx.runtime.android-arm64": "2.0.4",
+          "org.k2fsa.sherpa.onnx.runtime.android-x64": "2.0.4",
+          "org.k2fsa.sherpa.onnx.runtime.linux-arm64": "2.0.4",
+          "org.k2fsa.sherpa.onnx.runtime.linux-x64": "2.0.4",
+          "org.k2fsa.sherpa.onnx.runtime.osx-arm64": "2.0.4",
+          "org.k2fsa.sherpa.onnx.runtime.osx-x64": "2.0.4",
+          "org.k2fsa.sherpa.onnx.runtime.win-arm64": "2.0.4",
+          "org.k2fsa.sherpa.onnx.runtime.win-x64": "2.0.4",
+          "org.k2fsa.sherpa.onnx.runtime.win-x86": "2.0.4"
+        }
+      },
+      "System.Management": {
+        "type": "Direct",
+        "requested": "[10.0.12, 10.0.12]",
+        "resolved": "10.0.12",
+        "contentHash": "ApUsYmsNG8aPiMxsO6ROGZnqJwSZY8zeMlAQcuQg+ilPFUcIyBUC0BL8qA6wmPLNVsvL4nyhUrhhxh6qn0cx0Q=="
+      },
+      "System.Speech": {
+        "type": "Direct",
+        "requested": "[11.0.1, 11.0.1]",
+        "resolved": "11.0.1",
+        "contentHash": "kzaJI1ujTh0mSShffSUTmVn0CzgLIbEVMaejorRRckfvSU0eOfHKifs3L/M2HhrUDJuiVky50eT//pOiibP5tg=="
+      },
+      "TaskScheduler": {
+        "type": "Direct",
+        "requested": "[2.12.2, 2.12.2]",
+        "resolved": "2.12.2",
+        "contentHash": "glpAb3VrwfdAofp6PIyAzL0ZeTV7XUJ8muu0oZoTeyU5jtk2sMJ6QAMRRuFbovcaj+SBJiEUGklxIWOqQoxshA=="
+      },
+      "Whisper.net": {
+        "type": "Direct",
+        "requested": "[1.9.0, 1.9.0]",
+        "resolved": "1.9.0",
+        "contentHash": "oIDi3oa+EYQgPdAsGxEZJmheUuyHI8imN4GUE0rA2xme38uiImE8pqJNYvKsseug3+2Dp9dOud38fl159kROIA==",
+        "dependencies": {
+          "Microsoft.Extensions.AI.Abstractions": "10.0.0"
+        }
+      },
+      "Whisper.net.Runtime": {
+        "type": "Direct",
+        "requested": "[1.9.0, 1.9.0]",
+        "resolved": "1.9.0",
+        "contentHash": "Fl+kWm+7/EA+Q0KsYrWZlS42MHOxYVK96VpBZy0yLWMwMFwSSMiXzCxosxSm8vSVhYuqGeBK4IOOLTL9FSTsZg==",
+        "dependencies": {
+          "Whisper.net.Runtime.Metal": "1.9.0"
+        }
+      },
+      "WinForms.DataVisualization": {
+        "type": "Direct",
+        "requested": "[1.10.2, 1.10.2]",
+        "resolved": "1.10.2",
+        "contentHash": "zdnPgnY1nggdYhzldvwCLpSA5FI2pNsoAUtwNzCm6Dbxt6Und4a6FuZUFjoWgTlOYN0iPrlOqwaQuj54Owq9Mg=="
+      },
+      "YellowDogMan.RRNoise.NET": {
+        "type": "Direct",
+        "requested": "[0.1.9, 0.1.9]",
+        "resolved": "0.1.9",
+        "contentHash": "2lqIr0648oA0qiUlbcTshFe4dm010Lyv+BaP2GGKfN+CI5DOrR7tV3X0kwgYvf/V3DDHllflWiQXhWT7+LTsEg=="
+      },
+      "CommunityToolkit.HighPerformance": {
+        "type": "Transitive",
+        "resolved": "8.4.2",
+        "contentHash": "2hmtrrU18x6NL3mbuAqwy0KpnoEEJOuK6sH5RKQfD/jHijn2pqvqBUC7WGy9dgNBL9BDA7eOC0kirsNPMp2f4Q=="
+      },
+      "LLamaSharp.Backend.Vulkan.Linux": {
+        "type": "Transitive",
+        "resolved": "0.30.0",
+        "contentHash": "kxzQEJcKBIRQlMWk1h2QCZs3nTSUQxVJ6U2Sfe/VKbMZOUiC3CFACRwwC9No5QeDRfiXEk1dj7ZO/pU1s64aHw==",
+        "dependencies": {
+          "LLamaSharp.Backend.Cpu": "0.30.0"
+        }
+      },
+      "LLamaSharp.Backend.Vulkan.Windows": {
+        "type": "Transitive",
+        "resolved": "0.30.0",
+        "contentHash": "qHnAkHXak38amXYfP4k4S9HrmqxcchzDOYnC38FAuASgonm2awT8ygKpDdSnB5ZtCtLSSKS+zX9X/R+ATuX8/w==",
+        "dependencies": {
+          "LLamaSharp.Backend.Cpu": "0.30.0"
+        }
+      },
+      "Microsoft.Bcl.AsyncInterfaces": {
+        "type": "Transitive",
+        "resolved": "10.0.13",
+        "contentHash": "PEC80XidOaP1vyHWiSIOHOfh6MpkFln/gkLXKaSmjrAdBSwcAaowvOaVBKvnb+HAb2UTGrZqROajIKMVFu2jdw=="
+      },
+      "Microsoft.Bcl.Memory": {
+        "type": "Transitive",
+        "resolved": "10.0.13",
+        "contentHash": "AOGTKbd+0Xzi/ZsU1n6TwHJqcZqVVRg1iLLNh+D2mQ3++lIRGcuSfH+TYosuqCo3259s0giL+mFJ2rxAf+xDSQ=="
+      },
+      "Microsoft.Extensions.AI.Abstractions": {
+        "type": "Transitive",
+        "resolved": "10.11.0",
+        "contentHash": "h4DX/TdJU4fk1GGaf19n6Kujkj6VXbGeL4UEOsQ8+ZJC5fVApPauokCtvBP684BYbczUYZQNfo1mbmyHG4WVSg=="
+      },
+      "Microsoft.Extensions.DependencyInjection.Abstractions": {
+        "type": "Transitive",
+        "resolved": "10.0.13",
+        "contentHash": "G2GrGWNAPZBsii2F6AU8n+JT2tC1/I0Ml/e9ZyNCgPjf3hZqronP7o0X91aAynCmVeae8KkSIUNXXeXCNRmdVQ=="
+      },
+      "Microsoft.Extensions.Logging.Abstractions": {
+        "type": "Transitive",
+        "resolved": "10.0.13",
+        "contentHash": "aSZEhEig4fvNiw2zs8Z6NyDlniKtq6YjcF3DyHuqTEHcZ2VKA/6itMPZ+dW+yWABWExlDcQwwdbqX1Rcb7W8WQ==",
+        "dependencies": {
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "10.0.13"
+        }
+      },
+      "Microsoft.ML.OnnxRuntime": {
+        "type": "Transitive",
+        "resolved": "1.22.0",
+        "contentHash": "IC5jOaU6YZ7qcLl7JiR2yL6+NznthdCPwW8XgN2XkbvDERRFqMLIVtwfzu2H110fhms59VIyyMOxHXHl2iVzCg==",
+        "dependencies": {
+          "Microsoft.ML.OnnxRuntime.Managed": "1.22.0"
+        }
+      },
+      "Microsoft.ML.OnnxRuntime.Managed": {
+        "type": "Transitive",
+        "resolved": "1.22.0",
+        "contentHash": "zlG3eY5mJnx1BhYAxRwpuHCGHzl3B+cY5/se0RmlVBw6Yh6QTGjPAXdjhlBIcw6BPFhgMn9lxWPE/U3Fvis+BQ==",
+        "dependencies": {
+          "System.Numerics.Tensors": "9.0.0"
+        }
+      },
+      "MisakiSharp": {
+        "type": "Transitive",
+        "resolved": "2.2.0",
+        "contentHash": "ldGseoE8qsCuaQlJU8WhxwGkHQvtx3FMXdFXArMKq2DItEGGtQbJ5t4jw7tVGgf9E3I2uLg2ZHR/JNVTAVauHw=="
+      },
+      "NAudio.Asio": {
+        "type": "Transitive",
+        "resolved": "2.4.0",
+        "contentHash": "EAXpZcJ1gYehm83zIcs/8lQ0Fsuk5Wkuf365s1UNcyYaRZf0aRgZUUkmluBwnMuOiBklLHHmVNlvKhv4QeDQEA==",
+        "dependencies": {
+          "NAudio.Core": "2.4.0"
+        }
+      },
+      "NAudio.Core": {
+        "type": "Transitive",
+        "resolved": "2.4.0",
+        "contentHash": "VDXi1Wp1CUFgMxYyyajaG8sM9c9v5Mf2AdJkYUnksqwENSqVlrXsPe9l/mG55pNIv9eMYXGHiIxVuhS7+a3BQg=="
+      },
+      "NAudio.Midi": {
+        "type": "Transitive",
+        "resolved": "2.4.0",
+        "contentHash": "A0rgl2A4gUaDf+JYJjoPwHDxoiX3r4WnLF7l/Yb0MxJwc2NuGmer30BdM/fxS+HkXgYZMnNZffg0fULJJRoPkg==",
+        "dependencies": {
+          "NAudio.Core": "2.4.0"
+        }
+      },
+      "NAudio.WinForms": {
+        "type": "Transitive",
+        "resolved": "2.4.0",
+        "contentHash": "qG2yjdQP5nLV5uwH/Ix6r52cOFfOGAUc5xQY8lm7qVCNq7i2jzwoK4Q6LketIW1iv8Ol+brpoAQhFiNcemiBzQ==",
+        "dependencies": {
+          "NAudio.WinMM": "2.4.0"
+        }
+      },
+      "NAudio.WinMM": {
+        "type": "Transitive",
+        "resolved": "2.4.0",
+        "contentHash": "mipx4Wx/C2c/ajptYaInJyakSq+33TjfQWSjFuOoq7JnU2E7nIkZj6pf9Qx4AwExPQ094Gn9R/jt52agiETkwQ==",
+        "dependencies": {
+          "NAudio.Core": "2.4.0"
+        }
+      },
+      "Nefarius.Utilities.DeviceManagement": {
+        "type": "Transitive",
+        "resolved": "6.2.0",
+        "contentHash": "06/Em1D1rJg4QOJv2RYNf6wofgK0sDeLC5shDE2JSQX4he03PBOiN0j6q7zWwKPSVl/zgMdDbrV8Pz5ri/UlUg=="
+      },
+      "Nefarius.Vicius.Abstractions": {
+        "type": "Transitive",
+        "resolved": "1.8.1",
+        "contentHash": "3SigWfcHtfQsdAUv1Bz7ZTYv695LwKFFAeLSv3ofL1SAnOyYc6SX46jfUWVxbamoU+H+zsvfxHfn0GR+4cQDAg==",
+        "dependencies": {
+          "NJsonSchema.Annotations": "11.6.1",
+          "Newtonsoft.Json": "13.0.3",
+          "System.ComponentModel.Annotations": "5.0.0"
+        }
+      },
+      "Newtonsoft.Json": {
+        "type": "Transitive",
+        "resolved": "13.0.3",
+        "contentHash": "HrC5BXdl00IP9zeV+0Z848QWPAoCr9P3bDEZguI+gkLcBKAOxix/tLEAAHC+UvDNPv4a2d18lOReHMOagPa+zQ=="
+      },
+      "NJsonSchema.Annotations": {
+        "type": "Transitive",
+        "resolved": "11.6.1",
+        "contentHash": "WA4z8iK+0SOh2/qoo7rtEanj/LjJZ8oWWoXI8u1xcYMk6VzHONqpabJBYGrzqDO41ld+VQHOFL+B8MXncIVSSA=="
+      },
+      "NumSharp": {
+        "type": "Transitive",
+        "resolved": "0.30.0",
+        "contentHash": "1f8m2B/m/ZSsICaqLszspCyA9/sTHK7wBKEH5KsxGg/r3QCYTc2HnfYOGMeCytvo8/j0v/umn5umLOLhdExlFA=="
+      },
+      "org.k2fsa.sherpa.onnx.runtime.android-arm64": {
+        "type": "Transitive",
+        "resolved": "2.0.4",
+        "contentHash": "81vy4s8DFIofiynAGj6DBN1b6ZxOWsCwicHjVmulPArMiFpw4o//mtgske/JsUzYs3ZtDJEQ/7eSxWv6gEdJ/w=="
+      },
+      "org.k2fsa.sherpa.onnx.runtime.android-x64": {
+        "type": "Transitive",
+        "resolved": "2.0.4",
+        "contentHash": "2TKWl8YgRojMu91JtYy0mwYQ6/U/Rol/JXGOKr4Twjf1Vzq3TAuL7MlvtDMjFe23RxbaYbu/FZpZrViSKReYKw=="
+      },
+      "org.k2fsa.sherpa.onnx.runtime.linux-arm64": {
+        "type": "Transitive",
+        "resolved": "2.0.4",
+        "contentHash": "E/fZRzd1V6Y0tPmHexJkgXpUVmfbRr8rI1AvfyAZOoOOe+0ivGseslgQbOn2nJoUCzF9PTo895OIY8gOAx7k/g=="
+      },
+      "org.k2fsa.sherpa.onnx.runtime.linux-x64": {
+        "type": "Transitive",
+        "resolved": "2.0.4",
+        "contentHash": "F+1zUKkR5JKE0ed/cng+lN3crQ+tkLDRIImCkLWmWQThVe0mEuXU4sNVdirimh2f8RBxhyhX+jEXwbx/wqsU9w=="
+      },
+      "org.k2fsa.sherpa.onnx.runtime.osx-arm64": {
+        "type": "Transitive",
+        "resolved": "2.0.4",
+        "contentHash": "NYrGgwYdpFaX1iqExDHM9IY8KVDSmbirnu0e2Oih13InGFtNq/jtIUFr0e4CAWZkvi3RXMhuGRDB1HCzCl9mOw=="
+      },
+      "org.k2fsa.sherpa.onnx.runtime.osx-x64": {
+        "type": "Transitive",
+        "resolved": "2.0.4",
+        "contentHash": "qu6mTptmCT5uwtpAqXCE6yjAfUNa2rXVhsT5y+xhYNCdq7tLqC3D24CWWDDzqyTMGiOzaSbKAcz9f5wR3tkK4A=="
+      },
+      "org.k2fsa.sherpa.onnx.runtime.win-arm64": {
+        "type": "Transitive",
+        "resolved": "2.0.4",
+        "contentHash": "ZVqTnyUqEcM7FJgac1lWf1vwYsjdYD6fEVZucSbUOL2d0IQuV/ixTLsXXLlTrfZAYM0VE0zl9wbtexul0QiHww=="
+      },
+      "org.k2fsa.sherpa.onnx.runtime.win-x64": {
+        "type": "Transitive",
+        "resolved": "2.0.4",
+        "contentHash": "9QKazotTPz5XeuuYV+fz8w7bNyGFZYc5rHjIL/g6/6f5aBwnw9fK45vy8u5YS/0vH0TBW21TevpKn6/ztPpS0w=="
+      },
+      "org.k2fsa.sherpa.onnx.runtime.win-x86": {
+        "type": "Transitive",
+        "resolved": "2.0.4",
+        "contentHash": "SB0RbHixoblMbEAz8nMv5iHo+zAfVHQDt9upAdvav2nRa6+ygilTNQdAvSZahcAAqhOyV7Mehat1gdGq8/me/Q=="
+      },
+      "Silk.NET.OpenAL.Soft.Native": {
+        "type": "Transitive",
+        "resolved": "1.23.1",
+        "contentHash": "gZIbksInoiXbJZmepYnTs5O6Edg5O5k86c1+Uus0zSaVnQx5WRbInGz2VTlvudbs0qAqXs/asL1YvJzco/nfAQ=="
+      },
+      "System.ComponentModel.Annotations": {
+        "type": "Transitive",
+        "resolved": "5.0.0",
+        "contentHash": "dMkqfy2el8A8/I76n2Hi1oBFEbG1SfxD2l5nhwXV3XjlnOmwxJlQbYpJH4W51odnU9sARCSAgv7S3CyAFMkpYg=="
+      },
+      "System.Interactive.Async": {
+        "type": "Transitive",
+        "resolved": "7.0.1",
+        "contentHash": "oL1iox7sAJL8i+muGzVMQjDB0axQgOoT5CkwYdap8cQJMkWDWMRErNqhOcZkn31+aKr/uCfgMEdhUARCU4G7gg=="
+      },
+      "System.Linq.Async": {
+        "type": "Transitive",
+        "resolved": "7.0.1",
+        "contentHash": "gwQtBHVY/WgqWgAYSe4JspXR+f1FvMbVIW4ixsJpGV/Kj8Nun3zp1ajIdvCWfmac8ektJGVLiJ/OR8JU9nZnMg==",
+        "dependencies": {
+          "System.Interactive.Async": "7.0.1"
+        }
+      },
+      "System.Numerics.Tensors": {
+        "type": "Transitive",
+        "resolved": "10.0.13",
+        "contentHash": "E4JC7KcY4j1yx9uy8tVsHlGThnwLdUWtUz6aLHCqbN/jbtwbwbZgnVEF9atUr/7ynFCbo8Rbij056Y9bWM9ALg=="
+      },
+      "Whisper.net.Runtime.Metal": {
+        "type": "Transitive",
+        "resolved": "1.9.0",
+        "contentHash": "HO66gX4D+vaElvmxnLaRGkyufuc8pGR6OlTwKinZAmUoN9KWG4AHA4AJHkj9ZQge95jNDZKKmQt6RE8RwAGJmA=="
+      }
+    },
+    "net10.0-windows10.0.19041/win-x64": {
+      "System.Management": {
+        "type": "Direct",
+        "requested": "[10.0.12, 10.0.12]",
+        "resolved": "10.0.12",
+        "contentHash": "ApUsYmsNG8aPiMxsO6ROGZnqJwSZY8zeMlAQcuQg+ilPFUcIyBUC0BL8qA6wmPLNVsvL4nyhUrhhxh6qn0cx0Q=="
+      },
+      "System.Speech": {
+        "type": "Direct",
+        "requested": "[11.0.1, 11.0.1]",
+        "resolved": "11.0.1",
+        "contentHash": "kzaJI1ujTh0mSShffSUTmVn0CzgLIbEVMaejorRRckfvSU0eOfHKifs3L/M2HhrUDJuiVky50eT//pOiibP5tg=="
+      },
+      "YellowDogMan.RRNoise.NET": {
+        "type": "Direct",
+        "requested": "[0.1.9, 0.1.9]",
+        "resolved": "0.1.9",
+        "contentHash": "2lqIr0648oA0qiUlbcTshFe4dm010Lyv+BaP2GGKfN+CI5DOrR7tV3X0kwgYvf/V3DDHllflWiQXhWT7+LTsEg=="
+      },
+      "Microsoft.ML.OnnxRuntime": {
+        "type": "Transitive",
+        "resolved": "1.22.0",
+        "contentHash": "IC5jOaU6YZ7qcLl7JiR2yL6+NznthdCPwW8XgN2XkbvDERRFqMLIVtwfzu2H110fhms59VIyyMOxHXHl2iVzCg==",
+        "dependencies": {
+          "Microsoft.ML.OnnxRuntime.Managed": "1.22.0"
+        }
+      },
+      "org.k2fsa.sherpa.onnx.runtime.android-arm64": {
+        "type": "Transitive",
+        "resolved": "2.0.4",
+        "contentHash": "81vy4s8DFIofiynAGj6DBN1b6ZxOWsCwicHjVmulPArMiFpw4o//mtgske/JsUzYs3ZtDJEQ/7eSxWv6gEdJ/w=="
+      },
+      "org.k2fsa.sherpa.onnx.runtime.android-x64": {
+        "type": "Transitive",
+        "resolved": "2.0.4",
+        "contentHash": "2TKWl8YgRojMu91JtYy0mwYQ6/U/Rol/JXGOKr4Twjf1Vzq3TAuL7MlvtDMjFe23RxbaYbu/FZpZrViSKReYKw=="
+      },
+      "org.k2fsa.sherpa.onnx.runtime.linux-arm64": {
+        "type": "Transitive",
+        "resolved": "2.0.4",
+        "contentHash": "E/fZRzd1V6Y0tPmHexJkgXpUVmfbRr8rI1AvfyAZOoOOe+0ivGseslgQbOn2nJoUCzF9PTo895OIY8gOAx7k/g=="
+      },
+      "org.k2fsa.sherpa.onnx.runtime.linux-x64": {
+        "type": "Transitive",
+        "resolved": "2.0.4",
+        "contentHash": "F+1zUKkR5JKE0ed/cng+lN3crQ+tkLDRIImCkLWmWQThVe0mEuXU4sNVdirimh2f8RBxhyhX+jEXwbx/wqsU9w=="
+      },
+      "org.k2fsa.sherpa.onnx.runtime.osx-arm64": {
+        "type": "Transitive",
+        "resolved": "2.0.4",
+        "contentHash": "NYrGgwYdpFaX1iqExDHM9IY8KVDSmbirnu0e2Oih13InGFtNq/jtIUFr0e4CAWZkvi3RXMhuGRDB1HCzCl9mOw=="
+      },
+      "org.k2fsa.sherpa.onnx.runtime.osx-x64": {
+        "type": "Transitive",
+        "resolved": "2.0.4",
+        "contentHash": "qu6mTptmCT5uwtpAqXCE6yjAfUNa2rXVhsT5y+xhYNCdq7tLqC3D24CWWDDzqyTMGiOzaSbKAcz9f5wR3tkK4A=="
+      },
+      "org.k2fsa.sherpa.onnx.runtime.win-arm64": {
+        "type": "Transitive",
+        "resolved": "2.0.4",
+        "contentHash": "ZVqTnyUqEcM7FJgac1lWf1vwYsjdYD6fEVZucSbUOL2d0IQuV/ixTLsXXLlTrfZAYM0VE0zl9wbtexul0QiHww=="
+      },
+      "org.k2fsa.sherpa.onnx.runtime.win-x64": {
+        "type": "Transitive",
+        "resolved": "2.0.4",
+        "contentHash": "9QKazotTPz5XeuuYV+fz8w7bNyGFZYc5rHjIL/g6/6f5aBwnw9fK45vy8u5YS/0vH0TBW21TevpKn6/ztPpS0w=="
+      },
+      "org.k2fsa.sherpa.onnx.runtime.win-x86": {
+        "type": "Transitive",
+        "resolved": "2.0.4",
+        "contentHash": "SB0RbHixoblMbEAz8nMv5iHo+zAfVHQDt9upAdvav2nRa6+ygilTNQdAvSZahcAAqhOyV7Mehat1gdGq8/me/Q=="
+      },
+      "Silk.NET.OpenAL.Soft.Native": {
+        "type": "Transitive",
+        "resolved": "1.23.1",
+        "contentHash": "gZIbksInoiXbJZmepYnTs5O6Edg5O5k86c1+Uus0zSaVnQx5WRbInGz2VTlvudbs0qAqXs/asL1YvJzco/nfAQ=="
+      }
+    }
+  }
+}

@@ -63,75 +63,99 @@ public static class AxiomIpc
     public const string HostPipe = "WinXotic.Axiom.Host.v1";
     public static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = false };
 
-    public static TResp? Request<TReq, TResp>(string pipe, TReq request, int timeoutMs) where TResp : class
+    internal const int MaxBytes = 256 * 1024;
+    private static readonly UTF8Encoding Utf8 = new(false, true);
+
+    // One bounded, newline-terminated document per direction. Never dispatch a partial frame.
+    internal static async Task<string> ReadFrame(Stream stream, CancellationToken token)
     {
-        try
+        byte[] chunk = new byte[4096];
+        using var message = new MemoryStream();
+        while (true)
         {
-            using var client = new NamedPipeClientStream(".", pipe, PipeDirection.InOut, PipeOptions.CurrentUserOnly);
-            client.Connect(Math.Max(50, timeoutMs));
-            using var writer = new StreamWriter(client, new UTF8Encoding(false), 4096, leaveOpen: true) { AutoFlush = true };
-            using var reader = new StreamReader(client, Encoding.UTF8, false, 4096, leaveOpen: true);
-            writer.WriteLine(JsonSerializer.Serialize(request, JsonOptions));
-            string? line = reader.ReadLine();
-            if (string.IsNullOrWhiteSpace(line)) return null;
-            return JsonSerializer.Deserialize<TResp>(line!, JsonOptions);
-        }
-        catch
-        {
-            return null;
+            int count = await stream.ReadAsync(chunk.AsMemory(), token).ConfigureAwait(false);
+            if (count == 0) throw new EndOfStreamException();
+            int end = Array.IndexOf(chunk, (byte)'\n', 0, count);
+            int take = end < 0 ? count : end;
+            if (message.Length + take > MaxBytes) throw new InvalidDataException("IPC message too large");
+            message.Write(chunk, 0, take);
+            if (end >= 0) return Utf8.GetString(message.GetBuffer(), 0, (int)message.Length).TrimEnd('\r');
         }
     }
 
-    public static void StartServer<TReq, TResp>(string pipe, Func<TReq, TResp?> handler, CancellationToken token)
+    private static byte[] Frame<T>(T value)
+    {
+        var bytes = Utf8.GetBytes(JsonSerializer.Serialize(value, JsonOptions) + "\n");
+        if (bytes.Length > MaxBytes + 1) throw new InvalidDataException("IPC message too large");
+        return bytes;
+    }
+
+    public static TResp? Request<TReq, TResp>(string pipe, TReq request, int timeoutMs) where TResp : class =>
+        Request<TReq,TResp>(pipe, request, timeoutMs, out _);
+
+    internal static TResp? Request<TReq,TResp>(string pipe, TReq request, int timeoutMs, out bool attempted) where TResp : class
+    {
+        attempted = false;
+        try
+        {
+            using var deadline = new CancellationTokenSource(Math.Max(50, timeoutMs));
+            using var client = new NamedPipeClientStream(".", pipe, PipeDirection.InOut,
+                PipeOptions.CurrentUserOnly | PipeOptions.Asynchronous);
+            var bytes = Frame(request);
+            client.ConnectAsync(deadline.Token).GetAwaiter().GetResult();
+            attempted = true;
+            client.WriteAsync(bytes.AsMemory(), deadline.Token).AsTask().GetAwaiter().GetResult();
+            string line = ReadFrame(client, deadline.Token).GetAwaiter().GetResult();
+            return JsonSerializer.Deserialize<TResp>(line, JsonOptions);
+        }
+        catch { return null; }
+    }
+
+    public static void StartServer<TReq,TResp>(string pipe, Func<TReq,TResp?> handler, CancellationToken token)
     {
         _ = Task.Run(async () =>
         {
+            var slots = new SemaphoreSlim(8, 8);
             while (!token.IsCancellationRequested)
             {
+                try { await slots.WaitAsync(token).ConfigureAwait(false); }
+                catch (OperationCanceledException) { break; }
                 NamedPipeServerStream? server = null;
                 try
                 {
-                    server = new NamedPipeServerStream(pipe, PipeDirection.InOut, NamedPipeServerStream.MaxAllowedServerInstances,
+                    server = new NamedPipeServerStream(pipe, PipeDirection.InOut, 8,
                         PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
                     await server.WaitForConnectionAsync(token).ConfigureAwait(false);
                     var connected = server;
-                    server = null;
-                    _ = Task.Run(() => HandleConnection(connected, pipe, handler));
-                }
-                catch (OperationCanceledException)
-                {
-                    try { server?.Dispose(); } catch { }
-                    break;
+                    _ = Task.Run(async () =>
+                    {
+                        using (connected)
+                        try
+                        {
+                            using var io = CancellationTokenSource.CreateLinkedTokenSource(token);
+                            io.CancelAfter(TimeSpan.FromSeconds(5));
+                            string line = await ReadFrame(connected, io.Token).ConfigureAwait(false);
+                            io.CancelAfter(Timeout.Infinite);
+                            var request = JsonSerializer.Deserialize<TReq>(line, JsonOptions);
+                            if (request == null || token.IsCancellationRequested) return;
+                            var response = handler(request);
+                            if (response == null) return;
+                            using var write = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                            await connected.WriteAsync(Frame(response).AsMemory(), write.Token).ConfigureAwait(false);
+                        }
+                        catch (Exception ex) { Logger.WriteLine($"Axiom IPC request failed: {ex.GetType().Name}"); }
+                        finally { slots.Release(); }
+                    });
                 }
                 catch (Exception ex)
                 {
-                    try { server?.Dispose(); } catch { }
-                    Logger.WriteLine($"Axiom IPC '{pipe}' server error: {ex.GetType().Name}");
-                    try { await Task.Delay(300, token).ConfigureAwait(false); } catch { break; }
+                    server?.Dispose();
+                    slots.Release();
+                    if (token.IsCancellationRequested) break;
+                    Logger.WriteLine($"Axiom IPC server error: {ex.GetType().Name}");
+                    await Task.Delay(300).ConfigureAwait(false);
                 }
             }
         });
-    }
-
-    private static void HandleConnection<TReq, TResp>(NamedPipeServerStream stream, string pipe, Func<TReq, TResp?> handler)
-    {
-        try
-        {
-            using (stream)
-            {
-                using var reader = new StreamReader(stream, Encoding.UTF8, false, 4096, leaveOpen: true);
-                using var writer = new StreamWriter(stream, new UTF8Encoding(false), 4096, leaveOpen: true) { AutoFlush = true };
-                string? line = reader.ReadLine();
-                if (string.IsNullOrWhiteSpace(line)) return;
-                var request = JsonSerializer.Deserialize<TReq>(line!, JsonOptions);
-                if (request == null) return;
-                TResp? response = handler(request);
-                if (response != null) writer.WriteLine(JsonSerializer.Serialize(response, JsonOptions));
-            }
-        }
-        catch (Exception ex)
-        {
-            Logger.WriteLine($"Axiom IPC '{pipe}' request failed: {ex.GetType().Name}");
-        }
     }
 }

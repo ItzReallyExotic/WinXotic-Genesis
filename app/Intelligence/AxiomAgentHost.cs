@@ -18,12 +18,14 @@ public sealed class AxiomAgentHost : IIntelligenceHost
 
     private AxiomHostResponse Forward(AxiomHostRequest request, int timeoutMs = 5000)
     {
-        var response = AxiomIpc.Request<AxiomHostRequest, AxiomHostResponse>(AxiomIpc.HostPipe, request, timeoutMs);
+        var response = AxiomIpc.Request<AxiomHostRequest, AxiomHostResponse>(AxiomIpc.HostPipe, request, timeoutMs, out bool attempted);
         if (response != null)
         {
             hostAvailable = true;
             return response;
         }
+        // An unanswered command might already have run. Never replay it on a timeout.
+        if (attempted) return new AxiomHostResponse(false, Message: "Check the control before trying again. The host did not confirm the action.", Error: "unconfirmed");
         if (EnsureBackgroundHost())
         {
             response = AxiomIpc.Request<AxiomHostRequest, AxiomHostResponse>(AxiomIpc.HostPipe, request, timeoutMs + 4000);

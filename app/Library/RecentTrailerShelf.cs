@@ -374,7 +374,8 @@ internal sealed class RecentTrailerShelf : IDisposable
     private void Close(Tile tile)
     {
         if (ReferenceEquals(audible, tile)) audible = null;
-        ReleaseFocus(tile);
+        try { ReleaseFocus(tile); }
+        catch (Exception ex) { Logger.WriteLine("Focus cleanup: " + ex.GetType().Name); }
         if (tile.PresentPreview != null) CompositionTarget.Rendering -= tile.PresentPreview;
         tile.PresentPreview = null;
         tile.Cover.LocationChanged -= tile.Align;
@@ -394,8 +395,13 @@ internal sealed class RecentTrailerShelf : IDisposable
         catch (Exception ex) { Logger.WriteLine("Recent trailer close: " + ex.GetType().Name); }
         finally
         {
-            if (tile.Surface is { IsDisposed: false } host) { host.Child = null; host.Dispose(); }
+            var host = tile.Surface;
             tile.Surface = null;
+            if (host is { IsDisposed: false })
+            {
+                try { host.Child = null; }
+                finally { host.Dispose(); }
+            }
         }
     }
 
@@ -406,7 +412,11 @@ internal sealed class RecentTrailerShelf : IDisposable
         pointer.Stop();
         pointerOwnsFocus = false;
         int count = tiles.Count(t => t.Player != null);
-        foreach (var tile in tiles.ToArray()) Close(tile);
+        foreach (var tile in tiles.ToArray())
+        {
+            try { Close(tile); }
+            catch (Exception ex) { Logger.WriteLine("Shelf cleanup: " + ex.GetType().Name); }
+        }
         if (count != 0) Logger.WriteLine($"Recent shelf closed {count} players");
     }
 

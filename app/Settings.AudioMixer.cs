@@ -10,10 +10,11 @@ public partial class SettingsForm
     private TrackBar? cinemaGain=null;
     private int cinemaRestore = 60;
     private sealed record MixChannel(string Key, string Name, Func<float> Read, Action<float> Write,
-        Func<bool> Muted, Action<bool> Mute, Func<float> Peak,int[]? Pids=null,bool VirtualSource=false);
+        Func<bool> Muted, Action<bool> Mute, Func<float> Peak,int[]? Pids=null,bool VirtualSource=false,Action<bool>? Exclude=null);
     private sealed record MixValue(float Gain, bool Muted);
     private sealed class MixSnapshot
     {
+        public Guid MuteRevision {get;set;}
         public string? PreferredPlayback {get;set;}
         public string? PreferredComms {get;set;}
         public string? ListenerA {get;set;}
@@ -43,6 +44,60 @@ public partial class SettingsForm
         public Dictionary<string,string> Names { get; set; } = new();
     }
 
+    // Exactly one live output owner. Wake the other process without polling
+    // the profile on the audio thread, even if it has never shown its desk.
+#if MIXER_DESKTOP
+    private const string MuteInbox=@"Local\WinXotic.Mute.Desktop",MutePeer=@"Local\WinXotic.Mute.Genesis";
+#else
+    private const string MuteInbox=@"Local\WinXotic.Mute.Genesis",MutePeer=@"Local\WinXotic.Mute.Desktop";
+#endif
+    private static string AckName(Guid revision)=>@"Local\WinXotic.Mute.Ack."+revision.ToString("N");
+    private EventWaitHandle? muteWake;
+    private RegisteredWaitHandle? muteWait;
+    private int muteScheduled;
+    private void StartMuteWatch()
+    {
+        try{
+            muteWake=new(false,EventResetMode.AutoReset,MuteInbox);
+            muteWait=ThreadPool.RegisterWaitForSingleObject(muteWake,(_,_)=>{
+                if(Interlocked.Exchange(ref muteScheduled,1)!=0)return;
+                try{BeginInvoke((Action)ReceiveMute);}
+                catch(InvalidOperationException){Interlocked.Exchange(ref muteScheduled,0);}
+            },null,Timeout.Infinite,false);
+        }catch(Exception){Logger.WriteLine("Mixer mute notifications unavailable");}
+    }
+    private void EndMuteWatch()
+    {
+        muteWait?.Unregister(null);muteWait=null;
+        muteWake?.Dispose();muteWake=null;
+    }
+    private static void ApplyMuteRevision(MixSnapshot current,MixSnapshot saved)
+    {
+        current.MutedBuses=new(saved.MutedBuses);
+        current.Routes=new(saved.Routes);
+        current.MuteRevision=saved.MuteRevision;
+        // Permissions are local. A remote profile can revoke, never grant.
+        for(int row=1;row<=5;row++)
+            if(!saved.Routes.GetValueOrDefault("Mic."+row))current.MicSends&=~(1<<row);
+    }
+    private static void ConfirmMute(Guid revision)
+    {
+        if(EventWaitHandle.TryOpenExisting(AckName(revision),out var ack))using(ack)ack.Set();
+    }
+    private void ReceiveMute()
+    {
+        Interlocked.Exchange(ref muteScheduled,0);
+        if(muteWake==null || IsDisposed || Disposing || feeds is not {} owner || broadcast is not {} current)return;
+        try{
+            var json=MixerProfileStore.User.Read("wx_mix_0","null");
+            if(!ValidMixerProfile(json) || JsonSerializer.Deserialize<MixSnapshot>(json) is not {} saved ||
+               saved.MuteRevision==Guid.Empty)return;
+            ApplyMuteRevision(current,saved);
+            if((current.MutedBuses.GetValueOrDefault("Mic")&1)!=0)StopMicMonitor();
+            ChangeFeeds(current);
+            if(feeds==owner && !owner.Fault)ConfirmMute(saved.MuteRevision);
+        }catch(Exception){Logger.WriteLine("Remote mute pending · check audio output owner");}
+    }
     internal static bool ValidMixerProfile(string json)
     {
         try
@@ -54,7 +109,15 @@ public partial class SettingsForm
                 StripOrder:not null,Unlinked:not null,LinkOffsets:not null }
                 && data.LinkOffsets.Values.All(v=>float.IsFinite(v) && Math.Abs(v)<=1)
                 && data.Draft.Values.All(v=>float.IsFinite(v) && v>=0 && v<=1)
-                && data.Levels.Values.All(v=>v!=null && float.IsFinite(v.Gain))
+                && data.Levels.Values.All(v=>v!=null && float.IsFinite(v.Gain) && v.Gain is >=0 and <=1)
+                && data.Modes.Values.All(v=>v is >=0 and <=4)
+                && data.MutedBuses.Values.All(v=>v is >=0 and <=63)
+                && data.Symbols.Values.All(v=>Enum.IsDefined((HudGlyph)v))
+                && !data.Extras.Any(string.IsNullOrWhiteSpace)
+                && !data.Unlinked.Any(string.IsNullOrWhiteSpace)
+                && !data.Pins.Any(string.IsNullOrWhiteSpace)
+                && !data.Labels.Values.Any(string.IsNullOrWhiteSpace)
+                && !data.Names.Values.Any(v=>v==null)
                 && !data.StripOrder.Any(string.IsNullOrWhiteSpace)
                 && !data.Groups.Values.Any(string.IsNullOrWhiteSpace)
                 && !data.Rules.Values.Any(string.IsNullOrWhiteSpace);
@@ -164,6 +227,7 @@ public partial class SettingsForm
         var levels=new Panel { Dock=DockStyle.Fill, Visible=false, BackColor=HudSurface };
         levels.Controls.AddRange([rows,Bar(presets,save,load,reset),Bar(refresh,assignments,routing,devices),Bar(previous,page,next),status]);
         var timer=new System.Windows.Forms.Timer { Interval=200 };
+        var opening=new System.Windows.Forms.Timer { Interval=35 };
         var storeTimer=new System.Windows.Forms.Timer { Interval=240 };
         var resources=new List<IDisposable>();
         var channels=new List<MixChannel>();
@@ -176,8 +240,8 @@ public partial class SettingsForm
         {
             try
             {
-                var data=JsonSerializer.Deserialize<MixSnapshot>(Preference(key));
-                return data is { MutedBuses:not null,Labels:not null,Accents:not null,Leds:not null,Symbols:not null,Rules:not null,Levels:not null,Groups:not null,Pins:not null,Names:not null,Extras:not null,Routes:not null,Draft:not null,Modes:not null,Unlinked:not null,LinkOffsets:not null } ? data : null;
+                string json=Preference(key);
+                return ValidMixerProfile(json)?JsonSerializer.Deserialize<MixSnapshot>(json):null;
             }
             catch(JsonException) { return null; }
         }
@@ -324,6 +388,21 @@ public partial class SettingsForm
             if(mixerWide && Visible)DockHud(Screen.FromControl(this));
         }
         desk.Commit=()=>{Changed();FitStrips();};
+        desk.CommitSafety=()=>{
+            state.MuteRevision=Guid.NewGuid();
+            Changed();
+            desk.AwaitMute(null);
+            FlushProfile();
+            if(dirty){desk.AwaitMute(null,"Mute not saved · Check mixer outputs");return;}
+            if(feeds!=null)return;
+            try{
+                if(!EventWaitHandle.TryOpenExisting(@"Local\WinXoticMixer.DedicatedOutputs",out var lease))return;
+                lease.Dispose();
+                desk.AwaitMute(new EventWaitHandle(false,EventResetMode.ManualReset,AckName(state.MuteRevision)),
+                    "Mute change pending · Check audio owner");
+                if(EventWaitHandle.TryOpenExisting(MutePeer,out var peer))using(peer)peer.Set();
+            }catch(Exception){desk.AwaitMute(null,"Mute unconfirmed · Check audio owner");}
+        };
         FitStrips();
         dock.Visible=false;
         panel.Controls.AddRange([surface,dock]);
@@ -343,7 +422,7 @@ public partial class SettingsForm
 #if !MIXER_DESKTOP
             if(side && !Visible && !Disposing && !IsDisposed)Program.SideHubVisibility?.Open("mixer-dock");
 #endif
-            if(panel.Visible){Run(SyncProfile);Reload();desk.Redraw();desk.Focus();}else Release();
+            if(panel.Visible){QueueOpen();desk.Focus();}else Release();
         }
         void ToggleDesk()
         {
@@ -462,7 +541,6 @@ public partial class SettingsForm
             {
                 var enumerator=new MMDeviceEnumerator();
                 resources.Add(enumerator);
-                CheckSystemPort();
                 var listener=(feeds??systemOnly)?.ListenerId??ListeningId(enumerator,state);
                 var output=(feeds?.HasPersonal==true||SystemActive) && listener!=null ? enumerator.GetDevice(listener):enumerator.GetDefaultAudioEndpoint(DataFlow.Render,Role.Multimedia);
                 resources.Add(output);
@@ -501,7 +579,8 @@ public partial class SettingsForm
                             channels.Add(new("app:"+device.ID+":"+label,title,
                                 ()=>list.Max(x=>x.SimpleAudioVolume.Volume),v=>list.ForEach(x=>x.SimpleAudioVolume.Volume=v),
                                 ()=>list.All(x=>x.SimpleAudioVolume.Mute),m=>list.ForEach(x=>x.SimpleAudioVolume.Mute=m),
-                                ()=>list.Max(x=>x.AudioMeterInformation.MasterPeakValue),list.Select(x=>(int)x.GetProcessID).Distinct().ToArray(),StudioSource(device.FriendlyName)));
+                                ()=>list.Max(x=>x.AudioMeterInformation.MasterPeakValue),list.Select(x=>(int)x.GetProcessID).Distinct().ToArray(),StudioSource(device.FriendlyName),
+                                muted=>desk.ExcludeSessions(list,muted)));
                         }
                     });
                 }
@@ -538,7 +617,8 @@ public partial class SettingsForm
                     if(feeds!=null && !previousKeys.Contains(c.Key) && rule!="Solo")
                         Run(()=>{if(!ApplyPolicy(c,rule))desk.Notice("Using direct audio · Windows routing unavailable");});
                 }
-                if(!previousKeys.Contains(c.Key))desk.ApplyExclusion(c);
+                // The same group can gain a new session during a reload.
+                desk.ApplyExclusion(c);
             }
             if(levels.Visible)Draw();
             desk.Sample(true);
@@ -550,9 +630,18 @@ public partial class SettingsForm
             long current=profiles.Stamp(liveKey),mic=profiles.Stamp("wx_mic_device");
             if(current==stamp && micStamp==mic)return;
             bool inputChanged=micStamp!=mic;
-            if(inputChanged){preferredMic=Preference("wx_mic_device");micStamp=mic;}
+            bool shown=panel.Visible || detached?.Visible==true;
+            if(inputChanged){
+                preferredMic=Preference("wx_mic_device");micStamp=mic;
+                if(string.IsNullOrEmpty(preferredMic))preferredMic=null;
+                if(broadcast!=null)broadcast.MicSends=0;
+                state.MicSends=0;
+                feeds?.MicLevel(default);
+                creatorMic?.Dispose();creatorMic=null;
+                StopMicMonitor();
+            }
             var incoming=Read(liveKey);
-            if(incoming==null){stamp=current;if(inputChanged)Reload();return;}
+            if(incoming==null){stamp=current;if(inputChanged && shown)Reload();return;}
             string json=JsonSerializer.Serialize(incoming);
             stamp=current;
             if(json==baseline && !inputChanged)return;
@@ -576,7 +665,7 @@ public partial class SettingsForm
             }
             state=incoming;baseline=json;
             ChangeFeeds(state);
-            Reload();desk.Redraw();
+            if(shown){Reload();desk.Redraw();}
         }
         void ProfileControls() { save.Enabled=reset.Enabled=presets.SelectedIndex>0; }
         presets.SelectedIndexChanged+=(_,_)=>ProfileControls();
@@ -633,15 +722,37 @@ public partial class SettingsForm
             catch(Exception ex){scan=Environment.TickCount64+2000;Logger.WriteLine("Mixer scan: "+ex.GetType().Name);}
             finally{scanning=false;}
         };
+        // Handle creation, showing and redocking can all fire in the same turn.
+        // Paint the controls before enumerating devices, and retire stale requests on hide.
+        void QueueOpen(){
+            if(panel.IsDisposed || panel.Disposing || !panel.IsHandleCreated || !panel.Visible)return;
+            desk.Redraw();
+            if(!opening.Enabled)opening.Start();
+        }
+        opening.Tick+=(_,_)=>{
+            opening.Stop();
+            if(panel.IsDisposed || !panel.Visible && detached?.Visible!=true)return;
+            long before=generation;
+            Run(SyncProfile);
+            systemProfile=state;
+            if(before==generation)Reload();
+            desk.Redraw();
+        };
         panel.VisibleChanged+=(_,_)=>{
             if(panel.IsDisposed||panel.Disposing||detached!=null)return;
-            if(panel.Visible && panel.IsHandleCreated){Run(SyncProfile);systemProfile=state;Reload();desk.Redraw();}
-            else if(!desk.Standalone)Release();else FlushProfile();
+            if(panel.Visible)QueueOpen();
+            else {opening.Stop();if(!desk.Standalone)Release();else FlushProfile();}
         };
-        panel.HandleCreated+=(_,_)=>{if(panel.Visible&&!timer.Enabled)Reload();};
+        panel.HandleCreated+=(_,_)=>{if(panel.Visible&&!timer.Enabled)QueueOpen();};
+        // The routing owner must still consume persisted mute edits while its panel is hidden.
+        void HiddenSync(object? sender,EventArgs args){
+            if(feeds!=null && !sleeping && !panel.Visible && detached==null && !panel.Disposing && !panel.IsDisposed)
+                Run(SyncProfile);
+        }
+        if((side || desk.Standalone) && systemWatch!=null)systemWatch.Tick+=HiddenSync;
         void ClosingProfile(object? sender,FormClosingEventArgs args)=>FlushProfile();
         FormClosing+=ClosingProfile;
-        panel.Disposed+=(_,_)=>{FormClosing-=ClosingProfile;StopMicMonitor();detached?.Dispose();Release();timer.Dispose();storeTimer.Dispose();};
+        panel.Disposed+=(_,_)=>{FormClosing-=ClosingProfile;if(systemWatch!=null)systemWatch.Tick-=HiddenSync;opening.Dispose();StopMicMonitor();detached?.Dispose();Release();timer.Dispose();storeTimer.Dispose();};
         return panel;
     }
 }

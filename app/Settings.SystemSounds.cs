@@ -149,6 +149,7 @@ public partial class SettingsForm
         systemWatch=new(){Interval=900};
         systemWatch.Tick+=(_,_)=>{SyncSuppression();CheckMissingRoles();ResumeSavedMix();CheckSystemPort();};
         systemWatch.Start();
+        StartMuteWatch();
         StartMixerRecovery();
         Application.ApplicationExit+=EndSystemWatch;
         Disposed+=EndSystemWatch;
@@ -158,6 +159,7 @@ public partial class SettingsForm
         Application.ApplicationExit-=EndSystemWatch;
         Disposed-=EndSystemWatch;
         systemWatch?.Dispose();systemWatch=null;
+        EndMuteWatch();
         EndMixerRecovery();
         EndDefaultsBackup();
         ReleaseSystem();

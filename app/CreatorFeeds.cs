@@ -189,6 +189,65 @@ internal sealed class MixerOutputLease(string name)
     }
 }
 
+// PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE also captures children
+// with other endpoint assignments. Resolve ancestry before opening taps.
+internal static class MixerTrees
+{
+    [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
+    private struct Entry
+    {
+        public uint Size,Usage;
+        public int Pid;
+        public UIntPtr Heap;
+        public uint Module,Threads;
+        public int Parent,Priority;
+        public uint Flags;
+        [MarshalAs(UnmanagedType.ByValTStr,SizeConst=260)] public string Name;
+    }
+    [DllImport("kernel32.dll",SetLastError=true)]
+    private static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateToolhelp32Snapshot(uint flags,uint pid);
+    [DllImport("kernel32.dll",SetLastError=true,ExactSpelling=true)]
+    private static extern bool Process32FirstW(Microsoft.Win32.SafeHandles.SafeFileHandle snapshot,ref Entry entry);
+    [DllImport("kernel32.dll",SetLastError=true,ExactSpelling=true)]
+    private static extern bool Process32NextW(Microsoft.Win32.SafeHandles.SafeFileHandle snapshot,ref Entry entry);
+    internal static Dictionary<int,int> Parents(HashSet<string>? assignedImages=null,HashSet<int>? observed=null)
+    {
+        using var snapshot=CreateToolhelp32Snapshot(2,0);
+        var entry=new Entry{Size=(uint)Marshal.SizeOf<Entry>()};
+        var map=new Dictionary<int,int>();
+        if(snapshot.IsInvalid || !Process32FirstW(snapshot,ref entry))return map;
+        do
+        {
+            map[entry.Pid]=entry.Parent;
+            // Include assigned descendants before their first audio session.
+            if(assignedImages?.Contains(entry.Name)==true)observed?.Add(entry.Pid);
+        }while(Process32NextW(snapshot,ref entry));
+        if(Marshal.GetLastWin32Error()!=18)map.Clear(); // ERROR_NO_MORE_FILES
+        return map;
+    }
+    internal static void Resolve(Dictionary<int,int> parents,Dictionary<int,string> groups,HashSet<int> observed,
+        HashSet<int> blocked,HashSet<int> duplicates)
+    {
+        if(parents.Count==0){blocked.UnionWith(groups.Keys);return;}
+        var matching=new List<(int Parent,int Child)>();
+        foreach(var pid in observed)
+        {
+            if(!parents.ContainsKey(pid)){if(groups.ContainsKey(pid))blocked.Add(pid);continue;}
+            int cursor=pid;
+            var seen=new HashSet<int>{pid};
+            while(parents.TryGetValue(cursor,out cursor) && cursor>0)
+            {
+                if(!seen.Add(cursor)){blocked.UnionWith(seen.Where(groups.ContainsKey));break;}
+                if(!groups.TryGetValue(cursor,out var group))continue;
+                if(groups.TryGetValue(pid,out var child) && group==child)matching.Add((cursor,pid));
+                else blocked.Add(cursor);
+            }
+        }
+        foreach(var pair in matching)
+            if(!blocked.Contains(pair.Parent))duplicates.Add(pair.Child);
+    }
+}
+
 internal sealed class CreatorFeeds : IDisposable
 {
     internal const string LiveDevice="Voicemeeter AUX Input",VodDevice="Voicemeeter VAIO3 Input",ChatDevice="CABLE Input";
@@ -232,13 +291,62 @@ internal sealed class CreatorFeeds : IDisposable
         public WaveFormat WaveFormat=>owner.mixes[PersonalBus].WaveFormat;
         public int Read(float[] samples,int offset,int count)
         {
-            if(Volatile.Read(ref owner.players[PersonalBus])==player)return owner.mixes[PersonalBus].Read(samples,offset,count);
+            if(Volatile.Read(ref owner.players[PersonalBus])==player)
+            {
+                owner.mixes[PersonalBus].Read(samples,offset,count);
+                // A switch may have retired this renderer during the read.
+                if(Volatile.Read(ref owner.players[PersonalBus])==player)return count;
+            }
             Array.Clear(samples,offset,count);
             return count;
         }
     }
     private readonly List<MMDevice> devices=[];
     private readonly HashSet<string> destinationsInUse=new(StringComparer.OrdinalIgnoreCase);
+    private int conflict;
+    internal bool OutputConflict=>Volatile.Read(ref conflict)!=0;
+    // Keep draining the bounded sends while isolated. Recovery requires
+    // deliberate reopening, never an automatic unmute on a quiet packet.
+    internal sealed class GuardedOutput(CreatorFeeds owner,ISampleProvider source) : ISampleProvider
+    {
+        public WaveFormat WaveFormat=>source.WaveFormat;
+        public int Read(float[] samples,int offset,int count)
+        {
+            int read=source.Read(samples,offset,count);
+            if(owner.OutputConflict)Array.Clear(samples,offset,read);
+            return read;
+        }
+    }
+    internal void HoldOutputs()=>Interlocked.Exchange(ref conflict,1);
+    private async Task WatchOutputs(string[] ids)
+    {
+        try
+        {
+            while(!disposed && !OutputConflict)
+            {
+                await Task.Delay(400).ConfigureAwait(false);
+                if(disposed)return;
+                using var system=new MMDeviceEnumerator();
+                foreach(var role in new[]{Role.Multimedia,Role.Communications,Role.Console})
+                {
+                    if(!system.HasDefaultAudioEndpoint(DataFlow.Render,role))continue;
+                    using var endpoint=system.GetDefaultAudioEndpoint(DataFlow.Render,role);
+                    if(ids.Contains(endpoint.ID,StringComparer.OrdinalIgnoreCase)){HoldOutputs();return;}
+                }
+                foreach(var id in ids)
+                {
+                    using var device=system.GetDevice(id);
+                    var sessions=device.AudioSessionManager.Sessions;
+                    for(int i=0;i<sessions.Count;i++)
+                    {
+                        using var session=sessions[i];
+                        if(CompetingSignal(session)){HoldOutputs();return;}
+                    }
+                }
+            }
+        }
+        catch(Exception){if(!disposed)HoldOutputs();}
+    }
     private (string Id,AppTap Capture,FeedPair Pair)? systemTap;
     private readonly Dictionary<int,(AppTap Capture,FeedPair Pair)> taps=[];
     private readonly object sync=new();
@@ -343,6 +451,13 @@ internal sealed class CreatorFeeds : IDisposable
             MicLevel(mic);
         }
     }
+    internal void HoldTrees(HashSet<int> blocked)
+    {
+        lock(sync)
+            foreach(int pid in blocked)
+                if(taps.TryGetValue(pid,out var tap))
+                    for(int bus=0;bus<PersonalBus;bus++)tap.Pair.Mix[bus].Set(0);
+    }
     internal volatile bool Fault;
     private readonly FeedPair microphone=new();
     private readonly float[] stereo=new float[960];
@@ -400,8 +515,12 @@ internal sealed class CreatorFeeds : IDisposable
             lock(listenerSync)
             {
                 if(disposed || ownership==null || candidate.PlaybackState!=PlaybackState.Playing)return false;
+                // Exclude the entire send (including its last-frame mute ramp)
+                // from speaker renders. Never add it while speakers own the bus.
+                if(headphones && !canMonitor)mixes[PersonalBus].RemoveMixerInput(microphone.Mix[PersonalBus]);
                 replacement=players[PersonalBus];
                 Volatile.Write(ref players[PersonalBus],candidate);
+                if(!headphones && canMonitor)mixes[PersonalBus].AddMixerInput(microphone.Mix[PersonalBus]);
                 headphones=canMonitor;
                 MicLevel(micRequest);
                 (listener,next)=(next,listener);
@@ -450,7 +569,7 @@ internal sealed class CreatorFeeds : IDisposable
                 var player=new WasapiOut(device,AudioClientShareMode.Shared,true,50);
                 players[bus]=player;
                 mixes[bus].AddMixerInput(microphone.Mix[bus]);
-                using(var client=device.AudioClient)player.Init(new MixerOutput(mixes[bus],client.MixFormat));
+                using(var client=device.AudioClient)player.Init(new MixerOutput(new GuardedOutput(this,mixes[bus]),client.MixFormat));
                 player.PlaybackStopped+=(_,_)=>{if(players[bus]==player)Fault=true;};
                 player.Play();
                 destinationsInUse.Add(device.ID);
@@ -465,10 +584,10 @@ internal sealed class CreatorFeeds : IDisposable
                 try{player?.Dispose();}catch(Exception){}
             }
         }
-        mixes[PersonalBus].AddMixerInput(microphone.Mix[PersonalBus]);
         if(personalOnly)listeningId??=main.ID;
         if(listeningId!=null && !SwitchListener(listeningId))throw new InvalidOperationException("Listening device unavailable");
         pump=AudioProducer.Start("WinXotic audio capture",CaptureLoop,ex=>{Track(ex);Fault=true;});
+        if(destinationsInUse.Count!=0)_=WatchOutputs(destinationsInUse.ToArray());
     }
     private void CaptureLoop()
     {

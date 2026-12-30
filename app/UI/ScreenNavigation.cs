@@ -43,6 +43,23 @@ internal static partial class ScreenNavigation
     }
 
     internal static bool HasChildRoute(Form owner) => routes.Any(route => route.Owner == owner);
+    // A routed screen borrows the actual Hub window. Rebase the return
+    // rectangles as well as the visible surface when a monitor disappears.
+    internal static bool RefitHudRoutes(Form owner, Rectangle display, Rectangle area, Rectangle dock)
+    {
+        var active = routes.Where(route => route.Owner == owner).ToArray();
+        if (active.Length == 0) return false;
+        var target = dock;
+        var maximum = dock.Size;
+        foreach (var route in active)
+        {
+            target = route.RefitHost(display, area, target, maximum);
+            maximum = Size.Empty;
+        }
+        owner.MaximumSize = Size.Empty;
+        owner.Bounds = target;
+        return true;
+    }
     internal static bool HasBlockingChildRoute(Form owner) => routes.Any(route => route.Owner == owner && route.ScreenForm is not IHomeNavigation);
 
     internal static void DismissOwnedRoutes(Form owner)
@@ -176,8 +193,8 @@ internal static partial class ScreenNavigation
         private readonly (Control Control, bool Enabled, bool Visible)[] prior;
         private readonly bool concealHud;
         private readonly Control? focus;
-        private readonly Rectangle originalBounds;
-        private readonly Size originalMaximum;
+        private Rectangle originalBounds;
+        private Size originalMaximum;
         private readonly FormBorderStyle originalBorder;
         private readonly FormWindowState originalWindowState;
         private readonly bool keepScreen;
@@ -202,6 +219,17 @@ internal static partial class ScreenNavigation
         internal DialogResult Result { get; private set; } = DialogResult.Cancel;
         internal Form Owner => owner;
         internal Form ScreenForm => screen;
+
+        internal Rectangle RefitHost(Rectangle display, Rectangle area, Rectangle previous, Size maximum)
+        {
+            originalBounds = previous;
+            originalMaximum = maximum;
+            expanded = true;
+            if (fullscreen || previous == display) return display;
+            return RouteLayout.Fit(area, previous, owner.Size - owner.ClientSize,
+                new Size(Math.Max(initialContent.Width, screen.MinimumSize.Width),
+                         Math.Max(initialContent.Height, screen.MinimumSize.Height)), headerHeight);
+        }
 
         internal Route(Form owner, Form screen, bool keepScreen = false, bool fullscreen = false)
         {
@@ -608,7 +636,8 @@ internal static partial class ScreenNavigation
                     if (!handedOff)
                     {
                         if (ownerClipChanged && owner.IsHandleCreated)
-                            SetWindowLongPtr(owner.Handle, -16, (nint)ownerStyleBeforeClip);
+                            // The owner may have hidden or changed state during this route.
+                            SetWindowLongPtr(owner.Handle, -16, GetWindowLongPtr(owner.Handle, -16) & ~(nint)0x02000000);
                         foreach (var (control, enabled, visible) in prior)
                         {
                             if (control.IsDisposed) continue;

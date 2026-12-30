@@ -2,7 +2,7 @@ param([Parameter(Mandatory)][string]$Dist)
 $ErrorActionPreference='Stop'
 $folder=(New-Item -ItemType Directory -Force $Dist).FullName
 $payload=Join-Path $folder 'app'
-dotnet publish "$PSScriptRoot/WinXoticMixer.csproj" -c Release -r win-x64 --self-contained true -o $payload -p:NuGetAudit=false "-p:BaseOutputPath=$folder/build/"
+dotnet publish "$PSScriptRoot/WinXoticMixer.csproj" -c Release -r win-x64 --self-contained true -o $payload "-p:BaseOutputPath=$folder/build/"
 if($LASTEXITCODE){throw 'Publish failed'}
 & "$PSScriptRoot/../scripts/Stage-MixerAudio.ps1" -Payload $payload
 $iscc=Join-Path $env:LOCALAPPDATA 'Programs/Inno Setup 6/ISCC.exe'

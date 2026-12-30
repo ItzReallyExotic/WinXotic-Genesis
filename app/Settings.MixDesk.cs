@@ -16,6 +16,15 @@ public partial class SettingsForm
         internal required Func<MixSnapshot> Snapshot;
         internal required Func<MixChannel,string> Alias;
         internal required Action Commit;
+        internal Action CommitSafety=null!;
+        private EventWaitHandle? muteAck;
+        private string muteStatus="";
+        private bool midiOverflow;
+        internal void AwaitMute(EventWaitHandle? ack,string status="")
+        {
+            muteAck?.Dispose();muteAck=ack;
+            muteStatus=status;Redraw();
+        }
         internal required Func<bool,bool> SelectListen;
         internal required Action Expand,Options,Rescan;
         internal required Action Filter,OutputSetup;
@@ -72,17 +81,22 @@ public partial class SettingsForm
         private static int Scope(int mode)=>mode switch{1=>1,2=>2,3=>4,4=>56,_=>63};
         private int MicPlan=>Enumerable.Range(1,5).Where(n=>Allowed("Mic",n)).Sum(n=>1<<n);
         private bool MicHeld=>MicPlan!=0 && (Data.MicSends&MicPlan)==0;
-        private void ToggleMute(string key,int mode)
+        private void ToggleMute(string key,int mode,bool hardware=false)
         {
             int bits=Scope(mode),old=Mask(key);
             int next=(old&bits)==bits?old&~bits:old|bits;
             if(key=="Mic" && mode==0 && MicHeld){
-                if(!OutputOn()||Members("Mic").Length==0){Notice("Check your microphone and audio devices.");return;}
-                Data.MicSends=MicPlan;
-                next=0;
+                if(hardware){
+                    if(OutputOn()){Notice("Confirm the microphone on the Mic strip before enabling saved sends.");return;}
+                    next=bits; // The other process may have live sends. Never arm them blindly.
+                }else{
+                    if(!OutputOn()||Members("Mic").Length==0){Notice("Check your microphone and audio devices.");return;}
+                    Data.MicSends=MicPlan;
+                    next=old==bits?0:old;
+                }
             }
             Data.MutedBuses[key]=next;
-            Commit();
+            CommitSafety();
             if((bits&1)!=0){
                 if(key=="Mic"){
                     if(Monitoring() && (next&1)!=0)ToggleMonitor();
@@ -137,9 +151,19 @@ public partial class SettingsForm
             selected=Math.Clamp(selected,0,all.Length-1);
             var key=all[selected];
             switch(command){
+                case "overflow":
+                    // Selection is indeterminate. Never guess an unmute.
+                    midiOverflow=true;
+                    Data.MicSends=0;
+                    foreach(var source in all)Data.MutedBuses[source]=63;
+                    CommitSafety();
+                    if(Monitoring())ToggleMonitor();
+                    foreach(var input in Inputs)ApplyExclusion(input);
+                    break;
+                case "midiready":midiOverflow=false;break;
                 case "stop":if(!Paused())OutputSetup();break;
-                case "mute":ToggleMute("Mic",0);break;
-                case "channelmute":ToggleMute(key,Data.Modes.GetValueOrDefault(key));break;
+                case "mute":ToggleMute("Mic",0,true);break;
+                case "channelmute":ToggleMute(key,Data.Modes.GetValueOrDefault(key),true);break;
                 case "master":
                     if(Inputs.FirstOrDefault(c=>c.Key.StartsWith("master:")) is {} master)
                         Set("Master",Math.Clamp(master.Read()+value*.01f,0,1),null);
@@ -149,7 +173,8 @@ public partial class SettingsForm
                 case "channel":selected=(all.Length+selected+value)%all.Length;break;
                 case "page":selected=Math.Clamp(offset+value*perPage,0,all.Length-1);offset=Math.Min(selected,Math.Max(0,all.Length-perPage));break;
                 case "gain":
-                    float initial=!audienceFocus&&!Studio(key)&&Members(key).FirstOrDefault() is {} c?c.Read():Data.Draft.GetValueOrDefault(key+(audienceFocus?".aud":""),.5f);
+                    float initial=Data.Draft.GetValueOrDefault(key+(audienceFocus?".aud":""),.5f);
+                    if(!audienceFocus&&!Studio(key))initial=Members(key).Select(c=>c.Read()).DefaultIfEmpty(initial).Max();
                     Level(key,audienceFocus,initial+value*.01f);
                     break;
             }
@@ -262,7 +287,7 @@ public partial class SettingsForm
         }
         protected override void Dispose(bool disposing)
         {
-            if(disposing){frames.Dispose();layer?.Dispose();layer=null;}
+            if(disposing){muteAck?.Dispose();muteAck=null;frames.Dispose();layer?.Dispose();layer=null;}
             base.Dispose(disposing);
         }
         private void FlushLevels()
@@ -277,6 +302,8 @@ public partial class SettingsForm
             }
             pendingLevels.Clear();
         }
+        private readonly Dictionary<string,float> fallbackPeaks=[];
+        private long nextFallback;
         private void Frame()
         {
             if(!Visible||IsDisposed||!IsHandleCreated||FindForm()?.WindowState==FormWindowState.Minimized)return;
@@ -296,6 +323,8 @@ public partial class SettingsForm
             }
             if(expires!=0 && Environment.TickCount64>=expires){expires=0;Redraw();}
             if(Inputs.Count==0||tracks.Count==0)return;
+            bool sampleFallback=Environment.TickCount64>=nextFallback;
+            if(sampleFallback)nextFallback=Environment.TickCount64+50;
             foreach(var key in tracks.Keys){signals[key]=(0,0);stereo[key]=default;}
             foreach(var input in Inputs)
             {
@@ -303,7 +332,7 @@ public partial class SettingsForm
                 if(!signals.TryGetValue(source,out var signal))continue;
                 try
                 {
-                    float peak=input.Peak();
+                    float peak=0;
                     if(OutputOn()){
                         var s=stereo[source];
                         void Merge(int pid){
@@ -313,6 +342,11 @@ public partial class SettingsForm
                         if(source=="Mic")Merge(0);
                         else if(input.Pids!=null)foreach(int pid in input.Pids)Merge(pid);
                         stereo[source]=s;
+                    }
+                    var measuredPair=stereo[source];
+                    if(measuredPair.L+measuredPair.R==0 && !(source=="System" && SystemOn())){
+                        if(sampleFallback || !fallbackPeaks.TryGetValue(input.Key,out peak))
+                            fallbackPeaks[input.Key]=peak=input.Peak();
                     }
                     if(float.IsFinite(peak)&&peak>signal.Target)signals[source]=(0,Math.Min(peak,1));
                 }
@@ -362,13 +396,14 @@ public partial class SettingsForm
         internal void Sample(bool force=false)
         {
             if(!Visible || IsDisposed || (Busy&&!force))return;
+            if(muteAck?.WaitOne(0)==true)AwaitMute(null);
             if(!route && Environment.TickCount64>=nextCheck)ReadDefaults();
             string nextState=OutputStatus();
             bool changed=force || nextState!=feedState || monitorActive!=Monitoring();
             monitorActive=Monitoring();
             feedState=nextState;
             if(force){
-                meters.Clear();tracks.Clear();signals.Clear();
+                meters.Clear();tracks.Clear();signals.Clear();fallbackPeaks.Clear();
                 if(picked!=null && !Inputs.Any(c=>c.Key==picked))picked=null;
             }
             foreach(var input in Inputs)
@@ -396,9 +431,13 @@ public partial class SettingsForm
                     var old=meters.GetValueOrDefault(input.Key);
                     var gain=level.HasValue?Math.Clamp(level.Value,0,1):old.Level;
                     if(level!=null)pendingLevels[input.Key]=gain;
-                    if(mute!=null)input.Mute(mute.Value);
-                    meters[input.Key]=(gain,mute??old.Muted);
-                    Data.Levels[input.Key]=new(gain,mute??old.Muted);
+                    bool muted=old.Muted;
+                    if(mute!=null){
+                        Exclude(input,mute.Value);
+                        muted=input.Muted();
+                    }
+                    meters[input.Key]=(gain,muted);
+                    Data.Levels[input.Key]=new(gain,muted);
                 }
                 catch(Exception){Notice("This audio session ended. Refresh the mixer.");}
             }
@@ -471,13 +510,40 @@ public partial class SettingsForm
 
             Popup(available.Select(s=>(s,(Action)(()=>{Data.Extras.Add(s);offset=Math.Max(0,Strips.Length-5);if(picked!=null)Assign(picked,s);Commit();Redraw();}))).Append(("Custom channel…",(Action)(()=>EditStrip(null)))));
         }
-        // A personal exclusion can be set before the first session arrives.
-        // Only apply it on attachment. Never unmute a new app on discovery.
+        // A grouped channel can contain both muted and audible sessions. Claim
+        // only transitions we performed, keyed by Windows session instance.
+        private readonly HashSet<string> personalMutes=new();
+        private void OwnMute(string id,bool exclude,Func<bool> read,Action<bool> write)
+        {
+            if(exclude){
+                if(read())return;
+                write(true);
+                personalMutes.Add(id);
+            }
+            else if(personalMutes.Contains(id)){
+                if(read())write(false);
+                personalMutes.Remove(id);
+            }
+        }
+        internal void ExcludeSessions(List<NAudio.CoreAudioApi.AudioSessionControl> sessions,bool exclude)
+        {
+            foreach(var session in sessions)
+                try{
+                    OwnMute(session.GetSessionInstanceIdentifier,exclude,
+                        ()=>session.SimpleAudioVolume.Mute,v=>session.SimpleAudioVolume.Mute=v);
+                }catch(Exception){Notice("An audio session ended. Check Windows volume.");}
+        }
+        private void Exclude(MixChannel channel,bool exclude)
+        {
+            if(channel.Exclude!=null)channel.Exclude(exclude);
+            else OwnMute(channel.Key,exclude,channel.Muted,channel.Mute);
+        }
         internal void ApplyExclusion(MixChannel channel)
         {
             string group=Group(channel);
-            if(group=="Solo" || group=="Mic" || channel.VirtualSource || (Data.Routes.GetValueOrDefault(group+".0",true)&&(Mask(group)&1)==0))return;
-            try{channel.Mute(true);}catch(Exception){Notice("Could not mute the new session.");}
+            if(group=="Mic" || channel.VirtualSource || channel.Key.StartsWith("master:"))return;
+            bool excluded=group!="Solo" && (!Data.Routes.GetValueOrDefault(group+".0",true)||(Mask(group)&1)!=0);
+            try{Exclude(channel,excluded);}catch(Exception){Notice("Could not update the audio session.");}
         }
         private void ChatRoutes()
         {
@@ -487,7 +553,7 @@ public partial class SettingsForm
                 foreach(var key in Data.Routes.Keys.Where(k=>k.EndsWith(".2")).ToArray())Data.Routes[key]=false;
                 Data.Routes["Mic.2"]=mic;
                 Data.MicSends=mic && OutputOn()?Data.MicSends|4:Data.MicSends&~4;
-                Commit();
+                CommitSafety();
                 Notice(mic?"Mic Relay only · Select CABLE Output as your chat mic":"Voice Chat Mic routes cleared");
             }
             Popup([("Mic Relay only",()=>Configure(true)),("Clear voice chat routes",()=>Configure(false)),
@@ -495,14 +561,18 @@ public partial class SettingsForm
         }
         private void ToggleRoute(string name,int row)
         {
-            if((Mask(name)&(1<<row))!=0){Data.MutedBuses[name]=Mask(name)&~(1<<row);Commit();Redraw();return;}
+            if((Mask(name)&(1<<row))!=0){
+                if(row==0 && name!="Mic"){ToggleMute(name,1);return;}
+                Data.MutedBuses[name]=Mask(name)&~(1<<row);CommitSafety();Redraw();return;
+            }
             if(row==0)
             {
                 if(name=="Mic"){if(Data.Preview){Notice("Switch listening to Personal to adjust mic monitoring.");return;}if((Mask(name)&1)!=0){Notice("Unmute Personal before monitoring.");return;}Notice(ToggleMonitor());return;}
                 bool enabled=!Allowed(name,0);
                 Data.Routes[name+".0"]=enabled;
                 if(!Studio(name)&&Members(name).Length!=0)Set(name,null,!enabled||(Mask(name)&1)!=0);
-                else {Commit();Notice(name+(enabled?" allowed":" muted")+" when assigned to Personal Mix");}
+                CommitSafety();
+                Notice(name+(enabled?" allowed":" muted")+" when assigned to Personal Mix");
                 Redraw();return;
             }
             string k=name+"."+row;
@@ -511,7 +581,7 @@ public partial class SettingsForm
                 if(Data.Routes[k] && OutputOn() && Members("Mic").Length>0)Data.MicSends|=1<<row;
                 else Data.MicSends&=~(1<<row);
             }
-            Commit();Redraw();
+            CommitSafety();Redraw();
             if(row==2 && Data.Routes[k] && !ChatAvailable())Notice(OutputOn()?"Check the VB-CABLE chat device.":"Chat unavailable · Check Audio setup.");
         }
         private bool Allowed(string name,int row)=>row==0 ? name=="Mic"?Monitoring():Data.Routes.GetValueOrDefault(name+".0",true) :
@@ -528,6 +598,10 @@ public partial class SettingsForm
         protected override void OnPaint(PaintEventArgs e)
         {
             if(Width<1||Height<1)return;
+            if(Width<250 || Height<290){
+                if(layer!=null)e.Graphics.DrawImage(layer,ClientRectangle);
+                return;
+            }
             if(layer==null || layer.Size!=ClientSize)
             {
                 layer?.Dispose();
@@ -953,7 +1027,8 @@ public partial class SettingsForm
                 }
             }
             bool exclusive=feedState.StartsWith("Device in exclusive use",StringComparison.Ordinal);
-            TextIn(exclusive?"Device in exclusive use · Close the other audio app":Environment.TickCount64<expires?message:!route?health:MicHeld?"Mic muted · Use Unmute on the Mic strip for saved sends":wide?"":feedState,new(5,limit,w-10,h-limit),exclusive?C(0xffd080):Aqua,small,true);
+            string warning=muteStatus!=""?muteStatus:midiOverflow?"MIDI overloaded · Sends muted · Reconnect MIDI":"";
+            TextIn(warning!=""?warning:exclusive?"Device in exclusive use · Close the other audio app":Environment.TickCount64<expires?message:!route?health:MicHeld?"Mic muted · Use Unmute on the Mic strip for saved sends":wide?"":feedState,new(5,limit,w-10,h-limit),exclusive||warning!=""?C(0xffd080):Aqua,small,true);
             if(Focused && focus!=null && zones.FirstOrDefault(z=>z.Name==focus) is { } current)
             {
                 // Preserve controller focus with light only, without a second outline.

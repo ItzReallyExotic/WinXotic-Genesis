@@ -10,6 +10,10 @@ void Check(bool ok,string message)
 var directory=Directory.CreateTempSubdirectory("MixerDefaults-");
 try
 {
+    Check(MixerDefaultsBackup.NeedsWrite("Cetra","Cetra","System"),"initial policy write");
+    Check(!MixerDefaultsBackup.NeedsWrite("Cetra","System","System"),"paired role already moved");
+    try{MixerDefaultsBackup.NeedsWrite("Cetra","Other","System");throw new Exception("concurrent change overwritten");}
+    catch(InvalidOperationException){checks++;}
     string[] roles=["Render.Console","Render.Multimedia","Render.Communications",
                     "Capture.Console","Capture.Multimedia","Capture.Communications"];
     var current=roles.ToDictionary(r=>r,r=>"initial-"+r);

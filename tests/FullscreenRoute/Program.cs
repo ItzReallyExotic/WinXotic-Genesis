@@ -70,6 +70,30 @@ internal static class Program
                 "close restores original surface and clears route");
             if (round == 1) owner.Hide();
         }
+        {   // Simulate a DPI/working-area change, then disconnect the external display.
+            using var dockOwner = new SettingsForm { Opacity = 0, ShowInTaskbar = false,
+                StartPosition = FormStartPosition.Manual, Bounds = bounds, FormBorderStyle = FormBorderStyle.None };
+            using var dockLibrary = new CosmicLibraryForm();
+            ScreenNavigation.OpenFullscreen(dockOwner, dockLibrary);
+            // Windows limits top-level windows to the real virtual desktop's track size.
+            var size = Screen.PrimaryScreen!.Bounds.Size;
+            var external = new Rectangle(-size.Width, -120, size.Width, size.Height);
+            var large = new Rectangle(-size.Width, -112, Math.Min(862, size.Width - 8), size.Height - 56);
+            Check(ScreenNavigation.RefitHudRoutes(dockOwner,external,new Rectangle(-size.Width,-120,size.Width,size.Height-40),large)
+                && dockOwner.Bounds == external && dockOwner.MaximumSize == Size.Empty &&
+                dockLibrary.Size == external.Size, $"scaled external screen retains fullscreen library ({dockOwner.Bounds}, {dockLibrary.Size}, max {dockOwner.MaximumSize})");
+            var internalDisplay = new Rectangle(0, 0, Math.Min(1280,size.Width-80), Math.Min(720,size.Height-40));
+            var compact = new Rectangle(0, 5, Math.Min(575,internalDisplay.Width-5), internalDisplay.Height-50);
+            ScreenNavigation.RefitHudRoutes(dockOwner,internalDisplay,new Rectangle(0,0,internalDisplay.Width,internalDisplay.Height-40),compact);
+            Check(dockOwner.Bounds == internalDisplay && dockLibrary.Size == internalDisplay.Size,
+                "disconnect keeps fullscreen on surviving monitor");
+            dockLibrary.Close();
+            Application.DoEvents();
+            Check(dockOwner.Bounds == compact && dockOwner.MaximumSize == compact.Size,
+                "return to Hub uses new DPI and taskbar bounds");
+            Check(!ScreenNavigation.RefitHudRoutes(dockOwner,external,external,large) && dockOwner.Bounds == compact,
+                "closed routes no longer override dock geometry");
+        }
         {   // RForm clears WS_CLIPCHILDREN so an animated background can paint over a fullscreen child.
             using var container = new Form { ShowInTaskbar = false, Opacity = 0, StartPosition = FormStartPosition.Manual,
                 Bounds = new Rectangle(-22000, -22000, 400, 300), FormBorderStyle = FormBorderStyle.None };
@@ -85,6 +109,21 @@ internal static class Program
             Application.DoEvents();
             Check((GetWindowLong(clipOwner.Handle, -16) & ClipChildren) == 0,
                 "close restores RForm-style owner clipping");
+            container.Show();
+            bool stable = true;
+            for (int cycle=0; cycle<50; cycle++)
+            {
+                clipOwner.Show();
+                using var page=new GHelper.Library.CosmicLibraryForm();
+                ScreenNavigation.OpenFullscreen(clipOwner,page);
+                Application.DoEvents();
+                clipOwner.Hide();
+                ScreenNavigation.DismissOwnedRoutes(clipOwner);
+                Application.DoEvents();
+                stable &= (GetWindowLong(clipOwner.Handle,-16) & (ClipChildren|0x10000000))==0
+                    && !ScreenNavigation.HasChildRoute(clipOwner) && !clipOwner.Visible;
+            }
+            Check(stable,"50 hidden owner dismissals preserve visibility and clip flags");
         }
         {   // ZR-07: Full-screen Home hands off to Genesis fullscreen while the Side Hub is disabled.
             // The replacing route must restore the pre-fullscreen Side Hub state so its controls stay usable.

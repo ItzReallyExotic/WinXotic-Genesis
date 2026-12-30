@@ -37,11 +37,44 @@ try {
         $live=Read-MixData $desktop
         if($live -ne $json){throw 'Hub to Desktop mismatch'}
     }
+    # A hidden owner consumes only persisted matrix changes. The local mic
+    # authorization cannot be widened, even if a newer profile enables a bus.
+    $form=$assembly.GetType('GHelper.SettingsForm',$true)
+    $model=$form.GetNestedType('MixSnapshot','NonPublic')
+    $static=[Reflection.BindingFlags]'NonPublic,Static'
+    $current=[Activator]::CreateInstance($model,$true)
+    $current.MicSends=6
+    $current.Draft['Game']=.75
+    $stale=[guid]::NewGuid()
+    foreach($n in 1..32){
+        $ticket=[guid]::NewGuid()
+        $ackName=$form.GetMethod('AckName',$static).Invoke($null,@($ticket))
+        $ack=[Threading.EventWaitHandle]::new($false,[Threading.EventResetMode]::ManualReset,$ackName)
+        try {
+            $next=$live|ConvertFrom-Json -AsHashtable
+            $next['MuteRevision']=$ticket
+            $next['MutedBuses']=@{Mic=63;Game=2*($n%2)}
+            $next.Routes['Mic.2']=$false
+            $next.Routes['Mic.3']=$true
+            $json=$next|ConvertTo-Json -Depth 8 -Compress
+            Write-MixData $desktop $json $live
+            $live=Read-MixData $hub
+            $newState=[Text.Json.JsonSerializer]::Deserialize([string]$live,$model,[Text.Json.JsonSerializerOptions]$null)
+            $form.GetMethod('ApplyMuteRevision',$static).Invoke($null,@($current,$newState))
+            if($current.MicSends -ne 2 -or $current.MutedBuses['Mic'] -ne 63 -or $current.MutedBuses['Game'] -ne 2*($n%2) -or $current.Draft['Game'] -ne .75){throw 'Unsafe remote mute transfer'}
+            $form.GetMethod('ConfirmMute',$static).Invoke($null,@($stale))
+            if($ack.WaitOne(0)){throw 'Stale acknowledgement'}
+            $form.GetMethod('ConfirmMute',$static).Invoke($null,@($current.MuteRevision))
+            if(!$ack.WaitOne(0)){throw 'No owner acknowledgement'}
+            $stale=$ticket
+        } finally {$ack.Dispose()}
+    }
+    'PASS 32 remote mute transfers with revocation and version-specific acknowledgements'
     [IO.File]::WriteAllText((Join-Path $dir.FullName 'wx_mix_0.json'),'{')
     $backup=Read-MixData (New-MixStore)
     if($backup -eq 'null'){throw 'Recovery failed'}
     Write-MixData $desktop $base $null
-    foreach($damaged in 'null','{}','{"Routes":null}','{"Routes":{"Game.1":"bad"}}','{"Routes":{},"StripOrder":null}','{"Routes":{},"Draft":{"Mic":-1}}'){
+    foreach($damaged in 'null','{}','{"Routes":null}','{"Routes":{"Game.1":"bad"}}','{"Routes":{},"StripOrder":null}','{"Routes":{},"Draft":{"Mic":-1}}','{"Routes":{},"Extras":[null]}','{"Routes":{},"Modes":{"Mic":99}}','{"Routes":{},"MutedBuses":{"Mic":-1}}','{"Routes":{},"Labels":{"Game":null}}','{"Routes":{},"Symbols":{"Game":99999}}'){
         [IO.File]::WriteAllText((Join-Path $dir.FullName 'wx_mix_0.json'),$damaged)
         if((Read-MixData (New-MixStore)) -ne $backup){throw "Damaged backup or invalid schema accepted $damaged"}
     }

@@ -4,7 +4,15 @@ Source is included at the v2.2.2 tag. Windows x64, unsigned distribution.
 
 The Streamlabs recording and physical controller tests used the earlier 2.2.2 candidate. Subsequent changes included listening device controls, desktop window behavior, linked faders, volume keys, power slider handling and the updater size limit. The clean Windows test below is still pending.
 
-## Verified on the Ally
+## Final integration checks
+
+- Verified pointer-independent title controls for minimize, maximize, restore and close. The header drawing test checked continuity across the control area.
+- On the Ally, Windows selected the Mix Create headphone endpoint on USB connection. The previous build repeatedly failed to restore System. After the paired-role fix and a restart, both ordinary playback roles selected WinXotic System Sounds, communications stayed on the USB headphones, and the mixer resolved Cetra for listening and mic input. Direct BEACN control and LCD rendering are outside this release.
+- Tested 36 simulated Windows default recovery checks, 32 versioned remote mute transfers and 30,000 synthetic MIDI callbacks. Verified overflow, stale event isolation and reconnect behavior. A physical MIDI controller remains untested.
+- Checked current-user pipe timeouts, incomplete and oversized requests, loopback authentication and one authorized command. Some local IPC clients disconnected during cold startup. Speech initialization subsequently completed. The cause of those disconnects remains unverified.
+- Tested shared System exclusions and dormant rules. A shared endpoint can combine unrelated producers. A new child process can start between scans and another application can write directly to a virtual destination. Use isolated sources and check the receiving application before streaming sensitive audio.
+
+## Earlier Ally checks and repeated regression tests
 
 - Restarted Genesis in the tray with the standalone Mixer closed. Spotify reached the headphone and Audience outputs with the HUD hidden. Windows retained WinXotic System Sounds. Startup resumes saved app routes with microphone sends and Audience preview off.
 - Device selection tests simulated Cetra loss and return. Physical unplug and reconnect during playback on this build remain unverified. Enable **Keep WinXotic System Sounds as default** for automatic playback selection when a physical listener and System route are ready.

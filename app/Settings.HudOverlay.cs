@@ -149,7 +149,20 @@ public partial class SettingsForm
 
     private void InitializeHudOverlayGuard()
     {
-        VisibleChanged += (_, _) => { SetHudInput(Visible); UpdateOfflinePause(Visible); };
+        // WinForms keeps Visible true on minimize. Release both input paths
+        // and the optional pause without rearming them on ordinary resizes.
+        bool interactive = false;
+        void SyncInput(object? sender, EventArgs args)
+        {
+            bool next = Library.PadTopology.InteractiveHub(Visible && !Disposing && !IsDisposed,
+                WindowState == FormWindowState.Minimized);
+            if (next == interactive) return;
+            interactive = next;
+            SetHudInput(next);
+            UpdateOfflinePause(next);
+        }
+        VisibleChanged += SyncInput;
+        Resize += SyncInput;
         Deactivate += (_, _) =>
         {
             if ((menuPause != null || menuCap > 0) && !IsDisposed && IsHandleCreated)

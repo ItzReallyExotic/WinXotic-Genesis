@@ -24,6 +24,8 @@ Select **Saved listening devices** to switch between speakers and headphones. Th
 
 Each channel has a left fader for Personal and a right fader for Audience. A cyan ∞ links the pair. Click it to separate the faders. Linking again keeps the gap you set, even after a fader reaches its limit. Keep the microphone muted until you have checked its destinations.
 
+System is a shared Windows source. WinXotic can silence an external System send when an excluded app shares it. Check your recording before going live. Other software can write directly to shared output devices.
+
 **Expand** opens a normal desktop window. **Dock** returns to the Side Hub. The Assignments tab changes Windows playback and recording defaults and lists active applications.
 
 ## Verification

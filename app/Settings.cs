@@ -786,6 +786,7 @@ namespace GHelper
                 return;
             }
             const int wmDisplayChange = 0x007E;
+            if (m.Msg == wmDisplayChange) QueueHudDisplayRefit();
             if (m.Msg == wmDisplayChange && IsHandleCreated && !changingResolution)
                 BeginInvoke(() =>
                 {
@@ -1814,7 +1815,8 @@ namespace GHelper
 
         internal void HideAllCore()
         {
-            recentShelf?.Stop();
+            try { recentShelf?.ClearAudioFocus(); }
+            catch (Exception ex) { Logger.WriteLine("Shelf mute failed: " + ex.GetType().Name); }
             // Invalidate any pending asynchronous Home open so it cannot resurrect a surface.
             Interlocked.Increment(ref consoleHomeGeneration);
             Interlocked.Exchange(ref consoleHomeOpeningGeneration, 0);
@@ -1844,8 +1846,8 @@ namespace GHelper
             catch (Exception ex) { Logger.WriteLine("Passive overlay reset failed: " + ex.GetType().Name); }
             try { UpdateCosmicLiveActivity(); }
             catch { }
-            try { MemoryHelper.TrimAfter(); }
-            catch { }
+            // Keep the UI and audio working set resident across frequent HUD toggles.
+            if (!Visible) recentShelf?.Stop();
         }
 
         private static void SafeCloseOwned(Form? form)

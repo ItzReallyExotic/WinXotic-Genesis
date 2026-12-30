@@ -32,6 +32,10 @@ internal static class PadTopology
     internal static bool MayLease(bool active,bool inverted,bool hasBlockedIds,bool appListed)=>
         !active && !inverted && !hasBlockedIds && !appListed;
 
-    internal static bool Capturing(bool menu,bool ourForeground,bool visible,bool minimized)=>
-        menu || (ourForeground && visible && !minimized);
+    // The foreground window may belong to a game. Its state cannot tell us
+    // whether the Hub itself is minimized.
+    internal static bool InteractiveHub(bool visible,bool minimized)=>visible && !minimized;
+
+    internal static bool Capturing(bool menu,bool ourForeground,bool visible,bool minimized,bool cinema=false)=>
+        menu || (ourForeground && visible && !minimized && !cinema);
 }

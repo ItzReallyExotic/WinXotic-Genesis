@@ -29,6 +29,7 @@ namespace GHelper
         private bool layingOutHud;
         private bool hudLayoutPending;
         private HudPage hudPage = HudPage.Home;
+        internal bool OpeningMixerDock { get; set; }
         private Action<HudPage>? navigateHudPage;
         private Func<bool>? backHudPage;
         private HudFilter hudFilter;
@@ -47,14 +48,39 @@ namespace GHelper
 
         private int mixerColumns=5;
         private bool mixerWide;
+        private bool refitAfterRestore;
+        private bool displayRefitQueued;
+
+        private void QueueHudDisplayRefit()
+        {
+            if (displayRefitQueued || !Visible || !IsHandleCreated || Disposing || IsDisposed) return;
+            displayRefitQueued = true;
+            BeginInvoke(() =>
+            {
+                displayRefitQueued = false;
+                if (Visible && !Disposing && !IsDisposed) DockHud(Screen.FromControl(this));
+            });
+        }
+
         internal void DockHud(Screen screen)
         {
+            // A display event must not unminimize the Hub and steal game input.
+            if (Visible && WindowState == FormWindowState.Minimized)
+            {
+                refitAfterRestore = true;
+                return;
+            }
+            refitAfterRestore = false;
             var area = screen.WorkingArea;
+            if (area.Width <= 0 || area.Height <= 0) return;
             int inset = HudPixels(5);
+            inset = Math.Min(inset, Math.Min(area.Width - 1, (area.Height - 1) / 2));
             var size = new Size(Math.Min(HudPixels(mixerWide ? Math.Max(dockWidth,146+92*mixerColumns) : dockWidth), area.Width - inset), area.Height - 2 * inset);
+            var target = new Rectangle(new Point(area.Left, area.Top + inset), size);
+            if (ScreenNavigation.RefitHudRoutes(this, screen.Bounds, area, target)) return;
             WindowState = FormWindowState.Normal;
             MaximumSize = size;
-            Bounds = new Rectangle(new Point(area.Left, area.Top + inset), size);
+            Bounds = target;
         }
 
         internal void PositionHudDialog(Form dialog)
@@ -118,6 +144,11 @@ namespace GHelper
             ShowIcon = true;
             TopMost = false;
             VisibleChanged += (_, _) => RefreshHudTopMost();
+            DpiChanged += (_, _) => QueueHudDisplayRefit();
+            Resize += (_, _) =>
+            {
+                if (refitAfterRestore && WindowState != FormWindowState.Minimized) QueueHudDisplayRefit();
+            };
             HandleCreated += (_, _) => RefreshHudTopMost();
             Opacity = Math.Clamp(AppConfig.Get("cosmic_opacity", 94), 85, 100) / 100d;
             DockHud(Screen.PrimaryScreen ?? Screen.FromControl(this));
@@ -365,18 +396,18 @@ namespace GHelper
             var history = new Stack<(HudPage Page, HudFilter Filter, Control? Focus)>();
             void RememberLocation() => history.Push((hudPage, hudFilter,
                 hudPage == HudPage.Remote ? lastStreamingTile : ScreenNavigation.FocusedWithin(this)));
-            void ResetHudHome()
+            void ResetHudLanding()
             {
                 history.Clear();
                 editingHud = false;
-                hudPage = HudPage.Home;
+                hudPage = OpeningMixerDock ? HudPage.Mixer : firstSidebarPage;
                 hudFilter = HudFilter.All;
                 Navigate();
                 ControllerNavigation.FocusFirst(viewport);
             }
             VisibleChanged += (_, _) =>
             {
-                if (Visible && !ScreenNavigation.HasChildRoute(this)) ResetHudHome();
+                if (Visible && !ScreenNavigation.HasChildRoute(this)) ResetHudLanding();
             };
             backHudPage = () =>
             {
@@ -388,8 +419,8 @@ namespace GHelper
                 }
                 if (!history.TryPop(out var previous))
                 {
-                    if (hudPage == HudPage.Home) return false;
-                    hudPage = HudPage.Home;
+                    if (hudPage == firstSidebarPage) return false;
+                    hudPage = firstSidebarPage;
                     hudFilter = HudFilter.All;
                     Navigate();
                     return true;
@@ -509,6 +540,7 @@ namespace GHelper
             Controls.Add(main);
             Controls.Add(rail);
             InitializeCosmicLive(main, rail);
+            hudPage = firstSidebarPage;
             Navigate();
             ApplyHudTheme();
             ResumeLayout(true);

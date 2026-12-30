@@ -15,6 +15,13 @@ internal sealed class MixerDefaultsBackup
     {
         if(!string.IsNullOrWhiteSpace(id))Original.TryAdd(key,id);
     }
+    // Windows can move Console and Multimedia together on the first policy call.
+    internal static bool NeedsWrite(string before,string current,string target)
+    {
+        if(current==target)return false;
+        if(current!=before)throw new InvalidOperationException("Windows audio selection changed during setup");
+        return true;
+    }
     internal void Stage(string key,string current,string target,string owner)
     {
         Capture(key,current);

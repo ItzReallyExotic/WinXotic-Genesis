@@ -199,7 +199,9 @@ internal sealed class SideHubVisibilityController : IDisposable
             Step("passive-check");
             form.PrepareHudShow(passive);
             Step("prepare");
-            form.Show();
+            form.OpeningMixerDock = source == "mixer-dock";
+            try { form.Show(); }
+            finally { form.OpeningMixerDock = false; }
             Step("show");
             if (passive) { form.RefreshHudTopMost(); Step("topmost"); }
             else

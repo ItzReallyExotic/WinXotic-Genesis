@@ -14,6 +14,9 @@ public partial class SettingsForm
 
         internal CinemaWindow()
         {
+            nint registered = 0;
+            HandleCreated += (_,_) => Library.PadBridge.RegisterCinema(registered = Handle);
+            HandleDestroyed += (_,_) => Library.PadBridge.UnregisterCinema(registered);
             FormBorderStyle = FormBorderStyle.None;
             Padding = new Padding(6);
             BackColor = Color.Black;

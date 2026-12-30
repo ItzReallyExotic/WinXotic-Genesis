@@ -180,8 +180,10 @@ public partial class SettingsForm
             foreach(var role in roles)
                 if(old[role]!=Target(role))
                 {
-                    if(CurrentDevice(system,flow,role)!=old[role])throw new InvalidOperationException();
+                    bool write=MixerDefaultsBackup.NeedsWrite(old[role],CurrentDevice(system,flow,role),Target(role));
+                    if(!write && !attempted.Any(r=>Target(r)==Target(role)))continue;
                     attempted.Add(role);
+                    if(!write)continue;
                     Marshal.ThrowExceptionForHR(policy.SetDefaultEndpoint(Target(role),role));
                 }
             if(roles.Any(r=>CurrentDevice(system,flow,r)!=Target(r)))throw new InvalidOperationException();

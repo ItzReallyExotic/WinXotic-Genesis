@@ -30,6 +30,17 @@ Check(Layout.MayLease(false,false,false,false),"clean filter available");
 Check(Layout.Capturing(true,false,false,false) && Layout.Capturing(false,true,true,false),"visible Hub captures");
 Check(!Layout.Capturing(false,true,false,false) && !Layout.Capturing(false,true,true,true),
     "stale hidden or minimized foreground releases input");
+bool HubCapture(bool visible,bool minimized,bool ownForeground) =>
+    Layout.Capturing(Layout.InteractiveHub(visible,minimized),ownForeground,
+        !ownForeground || visible,ownForeground && minimized);
+Check(HubCapture(true,false,false) && !HubCapture(true,true,false) && HubCapture(true,false,false),
+    "game foreground: minimize releases input and restore re-arms it");
+Check(!HubCapture(true,true,true) && !HubCapture(false,false,true),
+    "stale Hub foreground cannot recapture after minimize or hide");
+Check(!Layout.Capturing(false,true,true,false,cinema:true) &&
+    Layout.Capturing(false,true,true,false,cinema:false) &&
+    Layout.Capturing(true,true,true,false,cinema:true),
+    "floating Cinema releases gameplay, controller dialogs and visible Hub stay protected");
 var gate = new GHelper.Library.PadGate();
 Check(gate.WaitingForNeutral && GHelper.Library.PadGate.Neutral(new Pad.State{LeftTrigger=30,RightTrigger=30,LeftX=7848,RightX=-8688}),"calibrated idle counts as neutral");
 Check(!GHelper.Library.PadGate.Neutral(new Pad.State{LeftX=7849}) && !GHelper.Library.PadGate.Neutral(new Pad.State{RightY=short.MinValue}),"stick edge and extreme are active");

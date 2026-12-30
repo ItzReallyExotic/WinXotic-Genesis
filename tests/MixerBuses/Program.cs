@@ -26,6 +26,37 @@ if(args is ["--lease-child",var token,var mode])
     }
     return;
 }
+Require(MixerTrees.Parents().ContainsKey(Environment.ProcessId),"Windows process snapshot unavailable");
+{
+    var parents=new Dictionary<int,int>{{1,0},{2,1},{3,2},{4,0}};
+    var groups=new Dictionary<int,string>{{1,"Game"},{3,"Chat"},{4,"Music"}};
+    HashSet<int> blocked=[],duplicates=[];
+    MixerTrees.Resolve(parents,groups,[1,3,4],blocked,duplicates);
+    Require(blocked.SetEquals([1]) && duplicates.Count==0,"Child leak or sibling interference");
+    groups[3]="Game";
+    blocked.Clear();
+    MixerTrees.Resolve(parents,groups,[1,3,4],blocked,duplicates);
+    Require(blocked.Count==0 && duplicates.SetEquals([3]),"Same-source tree counted twice");
+    duplicates.Clear();
+    MixerTrees.Resolve(parents,groups,[1,2,3,4],blocked,duplicates);
+    Require(blocked.SetEquals([1]) && duplicates.Count==0,"Unassigned descendant or lost independent tap");
+    MixerTrees.Resolve(new(),groups,[1,2,3,4],blocked,duplicates);
+    Require(blocked.SetEquals(groups.Keys),"Missing ancestry did not fail closed");
+    using var engine=new CreatorFeeds();
+    var tone=new SignalGenerator(48000,2){Frequency=440,Gain=.5,Type=SignalGeneratorType.Sin};
+    var gate=new CreatorFeeds.GuardedOutput(engine,tone);
+    var probe=new float[960];
+    gate.Read(probe,0,probe.Length);
+    Require(probe.Any(v=>v!=0),"Output not live before contention");
+    engine.HoldOutputs();
+    for(int i=0;i<50;i++){
+        gate.Read(probe,0,probe.Length);
+        Require(probe.All(v=>v==0),"Contention unmuted a protected bus");
+    }
+    tone.Read(probe,0,probe.Length);
+    Require(probe.Any(v=>v!=0),"Underlying personal source was silenced");
+    Console.WriteLine("PASS Windows ancestry snapshot, tree conflicts, duplicate suppression and latched output isolation");
+}
 static void CheckChild(Guid token,string mode)
 {
     var info=new ProcessStartInfo(Environment.ProcessPath!){UseShellExecute=false,CreateNoWindow=true};

@@ -2,6 +2,10 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <RestoreLockedMode>true</RestoreLockedMode>
+    <NuGetAudit>true</NuGetAudit>
+    <NuGetAuditMode>all</NuGetAuditMode>
     <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <Nullable>annotations</Nullable>
     <UseWindowsForms>True</UseWindowsForms>
@@ -12,6 +16,7 @@
     <StartupObject>GHelper.Program</StartupObject>
     <ApplicationIcon>favicon.ico</ApplicationIcon>
     <Platforms>x64</Platforms>
+    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
     <Platform>x64</Platform>
     <AssemblyName>WinXoticGenesis</AssemblyName>
     <AssemblyTitle>WinXotic Genesis</AssemblyTitle>
@@ -67,27 +72,27 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="FftSharp" Version="2.2.0" />
-    <PackageReference Include="KokoroSharp.CPU" Version="0.8.5" />
-    <PackageReference Include="KokoroSharp" Version="0.8.5" GeneratePathProperty="true" />
-    <PackageReference Include="LLamaSharp" Version="0.30.0" />
-    <PackageReference Include="LLamaSharp.Backend.Cpu" Version="0.30.0" />
-    <PackageReference Include="LLamaSharp.Backend.Vulkan" Version="0.30.0" />
+    <PackageReference Include="FftSharp" Version="[2.2.0]" />
+    <PackageReference Include="KokoroSharp.CPU" Version="[0.8.5]" />
+    <PackageReference Include="KokoroSharp" Version="[0.8.5]" GeneratePathProperty="true" />
+    <PackageReference Include="LLamaSharp" Version="[0.30.0]" />
+    <PackageReference Include="LLamaSharp.Backend.Cpu" Version="[0.30.0]" />
+    <PackageReference Include="LLamaSharp.Backend.Vulkan" Version="[0.30.0]" />
     <PackageReference Include="YellowDogMan.RRNoise.NET" Version="[0.1.9]" />
     <Content Include="RNNoise-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <PackageReference Include="NAudio" Version="2.4.0" />
-    <PackageReference Include="System.Speech" Version="11.0.1" />
-    <PackageReference Include="Nefarius.ViGEm.Client" Version="1.21.256" />
-    <PackageReference Include="Nefarius.Drivers.HidHide" Version="3.5.1" />
-    <PackageReference Include="HidSharpCore" Version="1.3.0" />
-    <PackageReference Include="NAudio.Wasapi" Version="2.4.0" />
-    <PackageReference Include="NvAPIWrapper.Net" Version="0.8.1.101" />
-    <PackageReference Include="System.Management" Version="10.0.12" />
-    <PackageReference Include="TaskScheduler" Version="2.12.2" />
-    <PackageReference Include="org.k2fsa.sherpa.onnx" Version="2.0.4" />
-    <PackageReference Include="Whisper.net" Version="1.9.0" />
-    <PackageReference Include="Whisper.net.Runtime" Version="1.9.0" />
-    <PackageReference Include="WinForms.DataVisualization" Version="1.10.2" />
+    <PackageReference Include="NAudio" Version="[2.4.0]" />
+    <PackageReference Include="System.Speech" Version="[11.0.1]" />
+    <PackageReference Include="Nefarius.ViGEm.Client" Version="[1.21.256]" />
+    <PackageReference Include="Nefarius.Drivers.HidHide" Version="[3.5.1]" />
+    <PackageReference Include="HidSharpCore" Version="[1.3.0]" />
+    <PackageReference Include="NAudio.Wasapi" Version="[2.4.0]" />
+    <PackageReference Include="NvAPIWrapper.Net" Version="[0.8.1.101]" />
+    <PackageReference Include="System.Management" Version="[10.0.12]" />
+    <PackageReference Include="TaskScheduler" Version="[2.12.2]" />
+    <PackageReference Include="org.k2fsa.sherpa.onnx" Version="[2.0.4]" />
+    <PackageReference Include="Whisper.net" Version="[1.9.0]" />
+    <PackageReference Include="Whisper.net.Runtime" Version="[1.9.0]" />
+    <PackageReference Include="WinForms.DataVisualization" Version="[1.10.2]" />
   </ItemGroup>
 
   <ItemGroup>
