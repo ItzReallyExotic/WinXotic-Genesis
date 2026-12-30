@@ -15,7 +15,7 @@ internal sealed class CommunityThemesPage : RForm
             (Version.TryParse(MinimumVersion, out var minimum) &&
              Version.TryParse(WinXoticVersion.Number.Split('-', '+')[0], out var current) && current >= minimum);
     }
-    private static readonly Uri Origin = new("https://raw.githubusercontent.com/ItzReallyExotic/WinXotic-Release/main/community-themes/");
+    private static readonly Uri Origin = new("https://raw.githubusercontent.com/ItzReallyExotic/WinXotic-Genesis/main/community-themes/");
     private static readonly string Cache = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "WinXotic", "Themes", "catalog-v1.json");
     private static readonly HttpClient Client = new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(8) };

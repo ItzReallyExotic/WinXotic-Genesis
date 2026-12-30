@@ -1,45 +1,42 @@
-# WinXotic Genesis 2.2.3
+# WinXotic Genesis
+**ROG Ally & Ally X · Windows 11 x64 · Genesis 2.2.3 + Mixer 1.0.1**
 
-![WinXotic Genesis](docs/winxotic-banner.jpg)
+Turn up the soundtrack in your headphones. Keep voice chat clear for the stream. Leave music out of the replay. Do it all from the same Side Hub you use to launch games and tune your Ally.
 
-**[Download WinXotic Genesis for Windows x64](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.3/WinXotic-Genesis-Setup-v2.2.3.exe)**
+**[Download Genesis for Windows](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.3/WinXotic-Genesis-Setup-v2.2.3.exe)**　 [Desktop Mixer](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.3/WinXotic-Mixer-Setup-1.0.1-x64.exe)　 [Portable edition](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.3/WinXotic-Genesis-Portable-v2.2.3.zip)　 [Checksums](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.3/SHA256SUMS.txt)
 
-The Ally and Ally X app includes the Side Hub, game library, power profiles and audio mixer. You only need the Genesis installer for handheld use.
+Genesis includes the mixer. Choose the standalone Mixer if you only want desktop audio controls. The installers are unsigned. [Read the setup guide](docs/README.md) before installing drivers.
 
-| Other downloads | What to choose |
-| --- | --- |
-| [Standalone Mixer 1.0.1](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.3/WinXotic-Mixer-Setup-1.0.1-x64.exe) | Desktop audio mixing without the handheld software |
-| [Portable Genesis](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.3/WinXotic-Genesis-Portable-v2.2.3.zip) | Extract the whole folder before opening WinXoticGenesis.exe |
-| [SHA-256 checksums](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.3/SHA256SUMS.txt) | Verify the downloaded files before installation |
+![WinXotic Genesis — Your handheld. Your rules.](docs/winxotic-banner.jpg)
 
-## First launch
+## From launch to livestream
 
-1. Back up your settings and exit any running copy. Download directly here because earlier update clients can skip large packages. The WinXotic apps and installers are unsigned.
-2. Open **Mixer audio setup** for optional audio drivers. After restarting, choose **Apply WinXotic labels**. Keep a physical speaker or headset available. To set up VOD tracks, read the [audio guide](mixer/Readme.txt) before choosing a driver edition.
-3. Set up controller isolation before starting a game. Install the optional controller drivers only if needed. The Game tools menu lets you turn isolation off again.
+<table>
+<tr><th width="45%">Side Hub</th><th>WinXotic Mixer</th></tr>
+<tr><td><img src="docs/images/side-hub.png" alt="Recently played library and live handheld readings"></td><td><img src="docs/images/mixer.png" alt="Six color-coded channels and saved listening devices"></td></tr>
+</table>
 
-## Mixer connections
+**Play from the couch.** Browse your library in fullscreen Home, import ROMs, watch trailers and jump back into recently played games. Reorder the Side Hub so your favorite controls open first.
 
-Genesis can drive one BEACN Mix Create over WinUSB. Exit other controller software first. Use **Mixer → Settings → Mixer connections** to see the connection and available Windows playback controls. Use **Disconnect BEACN Mix Create** to release it. Display protection shifts the picture every minute, dims after three idle minutes and shows black after ten. Press a page arrow to wake without changing levels.
+**Tune the Ally mid-game.** Check CPU temperature, battery draw and fan speed. Adjust Sustained, Slow and Fast wattage independently or lock all three together. Controller isolation helps keep Hub navigation out of your game.
 
-For Bluetooth stereo, choose your built-in or USB microphone and set Windows’ communications input to the same mic. Auto skips recognized Bluetooth call inputs. Manually choosing a **Call audio** mic or opening it in another app can reduce headphone quality.
+**Ask Axiom.** Use local voice controls to check hardware status. Axiom can speak directly to a physical listening device so its replies bypass the System mix. A room mic can still hear speakers.
 
-## Mixer controls
+## One game, two mixes, three optional VOD tracks
 
-Select **Saved listening devices** to switch between speakers and headphones. The Ally volume buttons adjust the active listening device. **Personal** and **Audience** select which mix you hear.
+1. **Assign your apps.** Start playback and drag an active app onto Music, Chat, Game or Browser. Reorder channels by dragging their names.
+2. **Set the balance.** Left controls Personal, right controls Audience. Unlink ∞, set Music to 70% for you and 40% for viewers, then relink. Turn yours down to 60% and theirs follows to 30%. The offset survives the fader limits.
+3. **Decide who hears what.** Preview Personal or Audience with one click. Mute a channel for yourself, the audience, chat, VOD or everyone. Use the routing table to send different sources to each available track.
+4. **Check the recording.** On an isolated Music route, leave Audience checked and clear Music from the VOD tracks. Record a short sample in Streamlabs and play back each track separately. [Set up capture and VOD](mixer/Readme.txt)
 
-Each channel has a left fader for Personal and a right fader for Audience. A cyan ∞ links the pair. Click it to separate the faders. Linking again keeps the gap you set, even after a fader reaches its limit. Keep the microphone muted until you have checked its destinations.
+The mixer keeps routing with the HUD closed while Genesis runs. Switch between two saved listening devices. The Ally volume keys change listening volume without moving your stream faders. Light and Heavy mic filtering remember your selection.
 
-System is a shared Windows source. WinXotic can silence an external System send when an excluded app shares it. Check your recording before going live. Other software can write directly to shared output devices.
+## Four real knobs, even with the HUD hidden
 
-**Expand** opens a normal desktop window. **Dock** returns to the Side Hub. The Assignments tab changes Windows playback and recording defaults and lists active applications.
+<img src="docs/images/mix-create.png" width="680" alt="WinXotic LCD preview with four paired faders, app names, mute indicators and page controls">
 
-## Verification
+*Rendered BEACN Mix Create display preview.*
 
-Tested on a configured Ally. A clean Windows installation and driver reboot have not been tested. See the [verification report](docs/Verification.md) and [release notes](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/tag/v2.2.3).
+Connect a supported **BEACN Mix Create** and turn a dial while you play. The device and HUD follow each other. Page through channels, see assigned apps under each dial and spot a mute by the red button. The display shifts, dims and rests during idle time. A page arrow wakes it without changing volume.
 
-The installer includes unmodified [Voicemeeter Banana](https://www.voicemeeter.com) and [VB-CABLE](https://www.vb-cable.com) from VB-Audio. Both are donationware and welcome contributions. [Potato](https://vb-audio.com/Voicemeeter/potato.htm) is a separate download for optional recording tracks.
-
-## Source
-
-See [build instructions](docs/Build.md), [third-party notices](NOTICE.md) and [GPLv3](LICENSE). Genesis and Mixer share the audio implementation in `app`. The separate desktop host is in `mixer`.
+[Setup and device limits](docs/README.md) · [Test results](docs/Verification.md) · [Support](SUPPORT.md) · [Build from source](docs/Build.md) · [Credits](NOTICE.md) · [GPLv3](LICENSE)

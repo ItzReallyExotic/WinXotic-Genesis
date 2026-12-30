@@ -100,7 +100,7 @@ namespace GHelper.Helpers
         {
             AppConfig.Set("donate_click", AppConfig.Get("start_count"));
             SetThankYou();
-            Process.Start(new ProcessStartInfo("https://github.com/ItzReallyExotic/WinXotic-Release/blob/main/SUPPORT.md") { UseShellExecute = true });
+            Process.Start(new ProcessStartInfo("https://github.com/ItzReallyExotic/WinXotic-Genesis/blob/main/SUPPORT.md") { UseShellExecute = true });
         }
 
         private void SetThankYou()

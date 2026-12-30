@@ -2,9 +2,9 @@
 
 WinXotic Genesis is based on the WinXotic RC6 codebase and on [G-Helper by Serge and contributors](https://github.com/seerge/g-helper).
 
-The project is distributed under the [GNU General Public License v3](LICENSE), the existing license of the WinXotic codebase. The repository also includes the [upstream documentation](docs/README.md).
+The project is distributed under the [GNU General Public License v3](LICENSE), the existing license of the WinXotic codebase. See the [upstream documentation](https://github.com/seerge/g-helper#readme).
 
-Bundled or referenced third-party components include .NET 10 runtime packages, WPF/WinForms, Microsoft.Win32.TaskScheduler, HidSharpCore, NAudio, FftSharp, NvAPIWrapper, System.Management, yt-dlp (downloaded at runtime), FFmpeg/FFprobe (installed or downloaded at runtime) and Chiaki-ng (optional Exotic PlayStation download). See `DEPENDENCIES.md` and `upstream-components.json`.
+Bundled or referenced third-party components include .NET 10 runtime packages, WPF/WinForms, Microsoft.Win32.TaskScheduler, HidSharpCore, NAudio, FftSharp, NvAPIWrapper, System.Management, yt-dlp (downloaded at runtime), FFmpeg/FFprobe (installed or downloaded at runtime) and Chiaki-ng (optional Exotic PlayStation download). See [component metadata](upstream-components.json) and the [build guide](docs/Build.md).
 
 ## Upstream integration references
 
