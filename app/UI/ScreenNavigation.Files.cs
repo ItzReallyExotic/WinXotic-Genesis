@@ -170,7 +170,6 @@ internal static partial class ScreenNavigation
             var bounds = Rectangle.Inflate(e.Bounds, -10, 0);
             CosmicTypography.Draw(e.Graphics, entry.Caption, e.Font ?? list.Font, bounds, Color.White, accent,
                 ContentAlignment.MiddleLeft, selected ? .65f : .35f, sculpt: selected);
-            e.DrawFocusRectangle();
         };
         locations.Click += (_, _) => ShowLocations();
         up.Click += async (_, _) =>

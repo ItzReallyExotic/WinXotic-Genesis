@@ -85,6 +85,24 @@ internal readonly record struct LosslessScalingTarget(nint Window, int Pid, long
         return (front == 0 || front == hud) && focus(Window);
     }
 
+    internal bool Eligible(bool tracked, bool listed, Func<string,bool> exists)
+    {
+        if (Pid <= 0 || Pid == Environment.ProcessId || Window == 0 || !Path.IsPathFullyQualified(Executable)) return false;
+        string stem = Path.GetFileNameWithoutExtension(Executable);
+        string name = stem.ToLowerInvariant();
+        if (name.StartsWith("winxotic") || name.Contains("launcher") || name.Contains("crashreport") ||
+            name is "g-helper" or "losslessscaling" or "explorer" or "steam" or "steamwebhelper" or "discord"
+                or "chrome" or "msedge" or "firefox" or "applicationframehost" or "gamebar" or "cmd" or "powershell" or "pwsh") return false;
+        if (tracked || listed) return true;
+        string dir = Path.GetDirectoryName(Executable)!;
+        // Require a game-specific layout. Fullscreen video or GPU usage alone is insufficient.
+        return (name.EndsWith("-win64-shipping") && dir.EndsWith(@"\Binaries\Win64",StringComparison.OrdinalIgnoreCase)) ||
+            (name.EndsWith("-game") && (exists(Path.Combine(dir,"steam_api64.dll")) ||
+                dir.Contains(@"\steamapps\common\",StringComparison.OrdinalIgnoreCase) ||
+                dir.Contains(@"\XboxGames\",StringComparison.OrdinalIgnoreCase))) ||
+            (exists(Path.Combine(dir,"UnityPlayer.dll")) && exists(Path.Combine(dir,stem+"_Data","globalgamemanagers")));
+    }
+
     internal bool MatchesGame(string? tracking, string? direct) =>
         string.Equals(Executable, string.IsNullOrWhiteSpace(tracking) ? direct : tracking, StringComparison.OrdinalIgnoreCase);
 

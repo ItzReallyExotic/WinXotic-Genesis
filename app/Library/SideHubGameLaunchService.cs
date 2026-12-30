@@ -163,7 +163,7 @@ internal sealed class SideHubGameLaunchService
                 if (tracked != null)
                 {
                     using var quickResume = session.Action.Kind is LibraryActionKind.Executable or LibraryActionKind.Emulator or LibraryActionKind.Storefront
-                        ? QuickResumeSession.Track(session.Game.Name, tracked) : null;
+                        ? QuickResumeSession.Track(session.Game.Name, tracked, session.Action.Kind == LibraryActionKind.Emulator ? session.Game.Path : null) : null;
                     await tracked.WaitForExitAsync().ConfigureAwait(false);
                     if (session.Action.Kind is LibraryActionKind.Emulator or LibraryActionKind.PlayStation && tracked.ExitCode != 0)
                         Logger.WriteLine($"{session.Action.Name} exited with code {tracked.ExitCode} for {session.Game.Name}.");

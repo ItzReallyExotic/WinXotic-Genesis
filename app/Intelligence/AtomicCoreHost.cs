@@ -49,8 +49,7 @@ public sealed class AtomicCoreHost : UserControl
         ParentChanged += (_, _) => HookParent();
         HandleCreated += (_, _) => HookParent();
         HandleDestroyed += (_, _) => Core?.Detach();
-        var tip = new ToolTip();
-        tip.SetToolTip(this, "Axiom Intelligence");
+        AccessibleDescription = "Axiom Intelligence";
         Disposed += (_, _) =>
         {
             if (hookedParent != null) hookedParent.VisibleChanged -= OnChainChanged;

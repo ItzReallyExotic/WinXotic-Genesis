@@ -16,6 +16,10 @@ static class Program
     static int Main(string[] args)
     {
         Application.SetHighDpiMode(HighDpiMode.DpiUnaware);
+        using (var icon = ShortcutIcon.Extract(Path.Combine(Environment.SystemDirectory,"cmd.exe")))
+            Check(icon is { Width: > 0, Height: > 0 }, "local executable icon");
+        Check(ShortcutIcon.Extract(Path.Combine(AppContext.BaseDirectory,"missing.exe")) == null, "missing app fallback");
+        Check(ShortcutIcon.Extract("https://example.com/a.exe") == null, "no remote shortcut fetch");
         using var host = new SettingsForm { Opacity=0,StartPosition=FormStartPosition.Manual,
             Bounds=new Rectangle(-22000,-22000,1672,941), FormBorderStyle=FormBorderStyle.None, ShowInTaskbar=false };
         // WinForms clamps form sizes to the display tracking limit on handhelds.

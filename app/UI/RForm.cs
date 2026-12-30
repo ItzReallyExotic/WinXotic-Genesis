@@ -42,12 +42,12 @@ namespace GHelper.UI
         [DllImport("DwmApi")] //System.Runtime.InteropServices
         private static extern int DwmSetWindowAttribute(nint hwnd, int attr, int[] attrValue, int attrSize);
 
-        internal static readonly Color FirstFrameColor = Color.FromArgb(17, 19, 28);
+        internal static readonly Color FirstFrameColor = Color.FromArgb(3, 7, 19);
 
         public RForm()
         {
             BackColor = FirstFrameColor;
-            ForeColor = Color.FromArgb(239, 246, 249);
+            ForeColor = Color.FromArgb(248, 251, 255);
             DoubleBuffered = true;
         }
 
@@ -69,13 +69,13 @@ namespace GHelper.UI
 
             if (darkTheme)
             {
-                buttonMain = Color.FromArgb(32, 34, 48);
-                buttonSecond = Color.FromArgb(27, 29, 42);
+                buttonMain = Color.FromArgb(18, 35, 63);
+                buttonSecond = Color.FromArgb(11, 23, 48);
 
                 formBack = FirstFrameColor;
-                foreMain = Color.FromArgb(239, 246, 249);
-                borderMain = Color.FromArgb(52, 55, 72);
-                borderSecond = Color.FromArgb(43, 46, 62);
+                foreMain = Color.FromArgb(248, 251, 255);
+                borderMain = Color.FromArgb(62, 119, 168);
+                borderSecond = Color.FromArgb(38, 83, 129);
 
                 chartMain = buttonSecond;
                 chartGrid = borderMain;

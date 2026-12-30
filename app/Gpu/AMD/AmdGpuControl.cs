@@ -393,12 +393,14 @@ public class AmdGpuControl : IGpuControl
         return fps;
     }
 
-    public int GetFPSLimit()
+    public int GetFPSLimit(bool sharedOnly = false)
     {
         if (_adlContextHandle == nint.Zero || _iGPU == null) return -1;
         ADLFPSSettingsOutput settings;
         if (ADL2_FPS_Settings_Get(_adlContextHandle, ((ADLAdapterInfo)_iGPU).AdapterIndex, out settings) != Adl2.ADL_SUCCESS) return -1;
 
+        if (sharedOnly && (settings.ulACFPSCurrent != settings.ulDCFPSCurrent ||
+            settings.bACFPSEnabled != settings.bDCFPSEnabled)) return -1;
         Logger.WriteLine($"FPS Limit: {settings.ulACFPSCurrent}");
 
         return settings.ulACFPSCurrent;

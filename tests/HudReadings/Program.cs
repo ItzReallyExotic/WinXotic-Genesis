@@ -33,6 +33,10 @@ internal sealed class Harness : Form
                 for (int i=0;i<n;i++) w = policy.Next(w,25,w,30,gpu,fps,goal,p95);
                 if(w != expected) throw new Exception($"Pulse expected {expected}, got {w}");
             }
+            Check(8,60,12);
+            Check(1,9,13);
+            if (policy.Minimum != 0) throw new Exception("Loading screen learned as a floor");
+            policy.LoadMinimum(0);
             Check(100,0,13);
             Check(7,60,13);
             Check(1,60,12);
@@ -41,6 +45,17 @@ internal sealed class Harness : Form
             if (policy.Minimum != 13 || policy.Protect(6,25) != 13) throw new Exception("Failed cut not protected");
             string game = @"C:\Games\Title\versions\0123456789abcdef\game.exe";
             var key = PulseMemory.Key(game,false,60,60);
+            if (PulseMemory.ContextKey(key,1600,900) == PulseMemory.ContextKey(key,1920,1080))
+                throw new Exception("Display contexts collided");
+            SessionReport.Begin(null);
+            var time = Environment.TickCount64;
+            for (int n=0;n<181;n++) SessionReport.Add(new(time+1000*n,60,18,55,13,20,13,70,"Stable"));
+            SessionReport.Add(new(time+300000,60,18,55,13,20,13,70,"After gap"));
+            string report = SessionReport.Summary().Replace(',', '.');
+            if (SessionReport.Overhead != 7 || !report.Contains("1.00 Wh over 180s") ||
+                !report.Contains("Median FPS 60") || !report.Contains("3.0 FPS/W")) throw new Exception(report);
+            SessionReport.Finish();
+            Console.WriteLine("PASS display isolation, integrated Wh, telemetry gap, overhead, median FPS and efficiency");
             string folder = Directory.CreateTempSubdirectory("wx-pulse-").FullName;
             try
             {
@@ -66,11 +81,18 @@ internal sealed class Harness : Form
             Check(12,42,13);
             policy.LoadMinimum(0); Check(3,40,14); Check(3,58,14);
             Check(7,0,13);
-            policy.LoadMinimum(0); Check(10,43,13,goal:0); Check(2,43,12,goal:0);
+            policy.LoadMinimum(0); Check(13,43,13,goal:0); Check(2,43,12,goal:0);
             Check(1,35,13,goal:0);
             policy.LoadMinimum(0); Check(100,60,8);
             Check(3,0,13);
             policy.LoadMinimum(0); Check(50,60,13,p95:35);
+            policy.LoadMinimum(13);
+            Check(80,9,13,goal:0);
+            if(policy.Goal!=0) throw new Exception("Loading frames learned");
+            Check(45,45,13,goal:0);
+            if(policy.Goal!=45 || policy.Proven!=13) throw new Exception("Stable sample not learned");
+            Check(90,38,13,goal:60,gpu:20);
+            if(policy.Suggested!=30) throw new Exception("Unattainable goal");
             Console.WriteLine("PASS low start, learned target, saturated GPU, no FPS, pacing, trial cuts and no-gain rollback");
             Console.WriteLine("Pulse demand, target, missing data, hysteresis and source bounds passed");
             return 0;
@@ -150,7 +172,12 @@ internal sealed class Harness : Form
             return 0;
         }
         if (args.Contains("--gpu")) { TestGpu(); return 0; }
-        if (args.Contains("--battery")) { TestBattery(); return 0; }
+        if (args.Contains("--battery"))
+        {
+            if (BatteryIntelligence.Usable(40,80,10)!=32 || BatteryIntelligence.Usable(4,80,10)!=0 ||
+                BatteryIntelligence.Usable(null,80,10)!=null) throw new Exception("Reserve calculation");
+            TestBattery(); return 0;
+        }
         if (args.Contains("--media")) { TestMedia(); return 0; }
         if (args.Contains("--layout")) { GHelper.SettingsForm.TestLayout(); return 0; }
         using var host = new Harness { ShowInTaskbar=false, StartPosition=FormStartPosition.Manual,

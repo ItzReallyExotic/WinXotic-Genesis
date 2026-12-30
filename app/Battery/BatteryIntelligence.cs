@@ -46,6 +46,14 @@ internal sealed class BatteryIntelligence
         return RuntimeMinutes(full.Value * limit / 100 - remaining.Value, watts);
     }
 
+    internal static double? Usable(double? remaining, double? full, int reserve)
+    {
+        if (remaining is not (> 0 and <= 300) || reserve is < 0 or > 50) return null;
+        if (reserve == 0) return remaining;
+        if (full is not (> 0 and <= 300) || remaining > full) return null;
+        return Math.Max(0, remaining.Value - full.Value * reserve / 100);
+    }
+
     internal static double? PowerBudget(double? energy, int hours) =>
         energy is > 0 && hours is >= 1 and <= 6 ? energy.Value / hours : null;
 }

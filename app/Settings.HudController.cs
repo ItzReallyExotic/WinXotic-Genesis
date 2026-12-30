@@ -54,12 +54,15 @@ public partial class SettingsForm
         ushort previous = 0;
         int heldDirection = 0;
         long nextDirection = 0;
+        bool neutral = false;
 
         // Re-arm on activation so a held button cannot activate a menu item.
         void StartPolling()
         {
             if (IsDisposed || Disposing || !Visible) return;
             previous = LibraryGamepad.Read();
+            neutral = previous == 0;
+            heldDirection = 0;
             if (!input.Enabled) input.Start();
         }
 
@@ -87,11 +90,13 @@ public partial class SettingsForm
                 return;
             }
             ushort now = LibraryGamepad.Read();
+            if (!neutral) { previous = now; neutral = now == 0; return; }
             int pressed = now & ~previous;
             previous = now;
             if (!ScreenNavigation.CanHandleBack(this)) { heldDirection = 0; return; }
             var focused = ScreenNavigation.FocusedWithin(this);
             if ((pressed & LibraryGamepad.Back) != 0 && LibraryGamepad.TryBack(now)) { BackFromHud(); return; }
+            if ((pressed & 0x4000) != 0) { OpenGameTools(); return; }
             if ((pressed & 0x1000) != 0) { ControllerNavigation.Activate(focused); return; }
             int direction = ControllerNavigation.RepeatDirection(now, pressed, ref heldDirection, ref nextDirection);
             if (direction == 0 || ControllerNavigation.Adjust(focused, direction)) return;

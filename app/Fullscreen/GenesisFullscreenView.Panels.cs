@@ -851,8 +851,9 @@ internal partial class GenesisFullscreenView
         {
             Content = label, IsChecked = invert ? TrailerAudioPolicy.SoundEnabled(AppConfig.Exists(key) ? AppConfig.Get(key) : null) : AppConfig.IsNotFalse(key),
             Foreground = ColorOf("#F3FAFF"), FontSize = 18,
-            Margin = new W.Thickness(0, 6, 0, 0), ToolTip = hint, VerticalContentAlignment = W.VerticalAlignment.Center
+            Margin = new W.Thickness(0, 6, 0, 0), VerticalContentAlignment = W.VerticalAlignment.Center
         };
+        System.Windows.Automation.AutomationProperties.SetHelpText(check, hint);
         check.Click += (_, _) =>
         {
             bool on = check.IsChecked == true;

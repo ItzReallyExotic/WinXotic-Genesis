@@ -394,7 +394,7 @@ namespace GHelper.Overlay
         }
 
         // FPS averaged over the last second of frames; 0 when nothing rendered in the last second.
-        internal (float Fps, float P95) ReadPacing()
+        internal (float Fps, float P95, float P99, float Low) ReadPacing()
         {
             int filled = _framesFilled;
             int head = _frameHead;
@@ -414,7 +414,11 @@ namespace GHelper.Overlay
             }
             if (count < 8 || newest - last < freq / 2) return default;
             intervals[..count].Sort();
-            return ((float)((double)count * freq / (newest - last)), intervals[(count * 95 - 1) / 100]);
+            int slow = (count + 99) / 100;
+            float sum = 0;
+            for (int i = count - slow; i < count; i++) sum += intervals[i];
+            return ((float)((double)count * freq / (newest - last)), intervals[(count * 95 - 1) / 100],
+                intervals[(count * 99 - 1) / 100], sum > 0 ? 1000f * slow / sum : 0);
         }
 
         public double SampleFps()

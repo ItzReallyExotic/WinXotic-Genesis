@@ -8,12 +8,15 @@ if (args is ["--watch-tray", ..]) {
 if (args is ["--recovered", "1"])
 {
     using var ready = EventWaitHandle.OpenExisting(Environment.GetEnvironmentVariable("WX_TEST_SIGNAL")!);
+    if (Environment.GetEnvironmentVariable("WINXOTIC_RECOVER_PULSE") != "1") return 3;
     ready.Set();
     return 0;
 }
 if (args is ["--test-crash"])
 {
     TrayRecovery.Arm(0);
+    TrayRecovery.PulseActive(true);
+    TrayRecovery.Heartbeat();
     Thread.Sleep(2500);
     return 17;
 }
@@ -24,6 +27,7 @@ if (args.Length == 2)
     return other.Acquire(args[1], restart) == restart ? 0 : 1;
 }
 
+if (TrayRecovery.Stalled(5) || !TrayRecovery.Stalled(6)) throw new Exception("Stall threshold");
 if (TrayRecovery.Next(0,0,1000,false) != 0 || TrayRecovery.Next(1,0,1000,true) != 0 ||
     TrayRecovery.Next(-1,0,1000,false) != 1 || TrayRecovery.Next(1,1,1000,false) != 2 ||
     TrayRecovery.Next(1,2,119999,false) != 0 || TrayRecovery.Next(1,2,120000,false) != 1)
@@ -44,7 +48,7 @@ using (var signal = new EventWaitHandle(false, EventResetMode.ManualReset, name 
     using var victim = Process.Start(crash)!;
     if (!victim.WaitForExit(12000) || victim.ExitCode != 17 || !signal.WaitOne(12000))
         throw new Exception("Real tray process recovery failed");
-    Console.WriteLine("PASS real helper relaunch on nonzero process exit");
+    Console.WriteLine("PASS real helper relaunch with Pulse flag on nonzero process exit");
 }
 using var received = new AutoResetEvent(false);
 int hud = 0, console = 0;

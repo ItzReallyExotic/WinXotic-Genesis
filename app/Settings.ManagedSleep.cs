@@ -53,7 +53,7 @@ public partial class SettingsForm
         suspend.Enabled = QuickResumeSession.Current != null;
         suspend.Width = 390;
         body.Controls.AddRange([session, suspend, profile,
-            ActivityToggle("Suspend tracked game with Windows sleep", QuickResumeSession.SleepSetting, defaultOn: true),
+            ActivityToggle("Suspend offline game with Windows sleep", QuickResumeSession.SleepSetting, defaultOn: false),
             ActivityToggle("Hibernate after downloads finish", HibernateAfterDownload)]);
         ScreenNavigation.Show(this, page);
     }

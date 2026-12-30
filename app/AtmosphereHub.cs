@@ -163,7 +163,7 @@ internal sealed class AtmosphereHub : Form
         city.Background=name.Background=Ink("#10283E");
         city.Foreground=name.Foreground=Ink("#D8F6FF");
         city.CaretBrush=name.CaretBrush=M.Brushes.White;
-        city.ToolTip="City to send to Open-Meteo";System.Windows.Automation.AutomationProperties.SetName(city,"City");
+        System.Windows.Automation.AutomationProperties.SetHelpText(city, "City to send to Open-Meteo");System.Windows.Automation.AutomationProperties.SetName(city,"City");
         city.Text=LocalWeather.Query;
         city.KeyDown+=async (_,e)=>{if(e.Key==I.Key.Enter){e.Handled=true;await Update(false);}};
         live.Children.Add(city);

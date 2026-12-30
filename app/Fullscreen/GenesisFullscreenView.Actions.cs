@@ -273,7 +273,7 @@ internal partial class GenesisFullscreenView
                 }
                 HideForGameplay();
                 using var quickResume = action.Kind is LibraryActionKind.Executable or LibraryActionKind.Emulator or LibraryActionKind.Storefront
-                    ? QuickResumeSession.Track(game.Name, observed) : null;
+                    ? QuickResumeSession.Track(game.Name, observed, action.Kind == LibraryActionKind.Emulator ? game.Path : null) : null;
                 using (game.Profile is int profile && !observed.HasExited ? applyProfile(profile) : null)
                     await observed.WaitForExitAsync(token);
                 if (action.Kind is (LibraryActionKind.Emulator or LibraryActionKind.PlayStation) && observed.ExitCode != 0)

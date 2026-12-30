@@ -6,14 +6,14 @@ namespace GHelper
     public partial class SettingsForm
     {
         private readonly RButton buttonPulse = new() { Text = "Pulse", AccessibleName = "Pulse", Dock = DockStyle.Fill };
-        private Color HudAccent => CosmicAccent;
-        private static readonly Color HudBackground = Color.FromArgb(17, 19, 28);
-        private static readonly Color HudRail = Color.FromArgb(23, 25, 36);
-        private static readonly Color HudSurface = Color.FromArgb(27, 29, 42);
+        private Color HudAccent => Color.FromArgb(79,255,255);
+        private static readonly Color HudBackground = Color.FromArgb(3, 7, 19);
+        private static readonly Color HudRail = Color.FromArgb(6, 16, 40);
+        private static readonly Color HudSurface = Color.FromArgb(11, 23, 48);
         private Color HudSelected => RButton.Shift(HudSurface, HudAccent, .19f);
-        private static readonly Color HudBorder = Color.FromArgb(43, 46, 62);
-        private static readonly Color HudText = Color.FromArgb(239, 246, 249);
-        private static readonly Color HudMuted = Color.FromArgb(161, 184, 198);
+        private static readonly Color HudBorder = Color.FromArgb(38, 83, 129);
+        private static readonly Color HudText = Color.FromArgb(248, 251, 255);
+        private static readonly Color HudMuted = Color.FromArgb(169, 204, 234);
 
         private sealed record HudCard(Control Surface, Control Content, HudPage Page, HudFilter Filter,
             string Id, RButton? Overview, bool FullWidth);
@@ -45,11 +45,13 @@ namespace GHelper
 
         private int HudPixels(int units) => (int)Math.Round(units * DeviceDpi / 96.0);
 
+        private int mixerColumns=5;
+        private bool mixerWide;
         internal void DockHud(Screen screen)
         {
             var area = screen.WorkingArea;
             int inset = HudPixels(5);
-            var size = new Size(Math.Min(HudPixels(575), area.Width - inset), area.Height - 2 * inset);
+            var size = new Size(Math.Min(HudPixels(mixerWide ? Math.Max(dockWidth,146+92*mixerColumns) : dockWidth), area.Width - inset), area.Height - 2 * inset);
             WindowState = FormWindowState.Normal;
             MaximumSize = size;
             Bounds = new Rectangle(new Point(area.Left, area.Top + inset), size);
@@ -139,7 +141,7 @@ namespace GHelper
 
             var power = ConfigureHudLink(new HudSidebarButton(), "", "Power menu", HudGlyph.Shutdown);
             hudRailColors[power] = Color.Coral;
-            toolTip.SetToolTip(power, "Power menu");
+            power.AccessibleDescription = "Power menu";
             power.Height = HudPixels(37);
             var powerMenu = CreateCosmicPowerMenu();
             power.ContextMenuStrip = powerMenu;
@@ -147,10 +149,10 @@ namespace GHelper
             var libraryLink = ConfigureHudLink(new HudSidebarButton(), "", "Return to library", HudGlyph.Controller);
             libraryLink.Height = HudPixels(37);
             libraryLink.Click += (_, _) => OpenFullscreenLibrary();
-            toolTip.SetToolTip(libraryLink, "Return to library");
+            libraryLink.AccessibleDescription = "Return to library";
             var atomicCore = new GHelper.Intelligence.AtomicCoreHost { Dock = DockStyle.Top, Height = HudPixels(46), AccessibleName = "Axiom Intelligence" };
             atomicCore.Activated += () => OpenIntelligence();
-            toolTip.SetToolTip(atomicCore, "Axiom Intelligence");
+            atomicCore.AccessibleDescription = "Axiom Intelligence";
             rail.Controls.Add(railLinks);
             rail.Controls.Add(crown);
             rail.Controls.Add(atomicCore);
@@ -158,7 +160,7 @@ namespace GHelper
             weather.Dock = DockStyle.Top;
             weather.Height = HudPixels(40);
             weather.Click += (_, _) => AtmosphereHub.Open(this);
-            toolTip.SetToolTip(weather, "Atmosphere Hub");
+            weather.AccessibleDescription = "Atmosphere Hub";
             rail.Controls.Add(weather);
 
             var main = new Panel
@@ -167,7 +169,7 @@ namespace GHelper
                 Padding = new Padding(HudPixels(10), 0, 0, 0)
             };
             hudMainPanel = main;
-            var brand = CreateHudLabel("WinXotic · Cosmic Edition", 13, HudAccent);
+            var brand = CreateHudLabel("WinXotic Genesis", 13, HudText);
             brand.Name = "cosmicBrand";
             brand.Dock = DockStyle.Fill;
             hudTelemetryBattery = new GHelper.UI.CosmicLabel
@@ -227,7 +229,7 @@ namespace GHelper
                 buttonPulse.Margin = buttonTurbo.Margin;
                 buttonPulse.BorderColor = HudAccent;
                 buttonPulse.Click += (_, _) => { if (!allyControl.IsAutoTdpActive) allyControl.ToggleAutoTDP(); };
-                toolTip.SetToolTip(buttonPulse, "Adapt APU power to game and desktop demand");
+                buttonPulse.AccessibleDescription = "Adapt APU power to game and desktop demand";
                 StyleHudButton(buttonPulse, HudGlyph.None, false, true);
             }
             tablePerf.ColumnStyles.Clear();
@@ -236,10 +238,15 @@ namespace GHelper
             foreach (RButton button in new[] { buttonSilent, buttonBalanced, buttonTurbo })
                 StyleHudButton(button, HudGlyph.None, false, true);
 
+            buttonSilent.ProfileGlyph = HudGlyph.Power;
+            buttonBalanced.ProfileGlyph = HudGlyph.Layers;
+            buttonTurbo.ProfileGlyph = HudGlyph.Crown;
+            buttonPulse.ProfileGlyph = HudGlyph.Frames;
+
             var filters = new TableLayoutPanel
             {
                 Dock = DockStyle.Top,
-                Height = HudPixels(36),
+                Height = HudPixels(57),
                 ColumnCount = 8,
                 RowCount = 1,
                 Padding = new Padding(0, 0, 0, HudPixels(6))
@@ -254,6 +261,22 @@ namespace GHelper
             InitializeHudPager(viewport);
 
             main.Controls.Add(viewport);
+            static HudPage RailPage(HudPage page) => page is HudPage.Social or HudPage.Browser or HudPage.SyncSave ? HudPage.Tools : page;
+            var toolTabs = new TableLayoutPanel { Dock = DockStyle.Top, ColumnCount = 4, RowCount = 1,
+                Height = HudPixels(54), AccessibleName = "Tools categories", Visible = false };
+            var categories = new[] { (HudPage.Tools, "Utilities", HudGlyph.Tools),
+                (HudPage.Browser, "Browser", HudGlyph.Browser), (HudPage.Social, "Social", HudGlyph.Social),
+                (HudPage.SyncSave, "Sync Save", HudGlyph.Streaming) };
+            foreach (var (page, label, glyph) in categories)
+            {
+                var tab = CreateHudLink(label, label);
+                tab.TabGlyph = glyph;
+                tab.Tag = page;
+                tab.Click += (_, _) => navigateHudPage?.Invoke(page);
+                toolTabs.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / categories.Length));
+                toolTabs.Controls.Add(tab, toolTabs.Controls.Count, 0);
+            }
+            main.Controls.Add(toolTabs);
             main.Controls.Add(filters);
             main.Controls.Add(profiles);
             InitializeHudReadings(main);
@@ -313,12 +336,19 @@ namespace GHelper
             void Navigate()
             {
                 HighlightHudDrop(null);
+                if(mixerWide!=(hudPage==HudPage.Mixer))
+                {
+                    mixerWide=hudPage==HudPage.Mixer;
+                    if(Visible)DockHud(Screen.FromControl(this));
+                }
                 viewport.SuspendLayout();
 
-                heading.Text = pageLinks.First(link => link.Page == hudPage).Button.AccessibleName;
+                heading.Text = pageLinks.First(link => link.Page == RailPage(hudPage)).Button.AccessibleName;
                 bool quick = hudPage == HudPage.Quick;
                 ApplyCosmicHudLayers();
 
+                toolTabs.Visible = RailPage(hudPage) == HudPage.Tools;
+                foreach (RButton tab in toolTabs.Controls) tab.Activated = tab.Tag is HudPage target && target == hudPage;
                 filters.Visible = quick;
                 profiles.Visible = quick && !editingHud && hudFilter is HudFilter.All or HudFilter.System;
                 edit.Visible = quick;
@@ -326,7 +356,7 @@ namespace GHelper
                 edit.Text = editingHud ? "Done" : "Edit layout";
                 hudPageIndex = 0;
                 foreach (var link in pageLinks)
-                    link.Button.Activated = link.Page == hudPage;
+                    link.Button.Activated = link.Page == RailPage(hudPage);
                 foreach (var link in filterLinks)
                     link.Button.Activated = link.Filter == hudFilter;
                 viewport.ResumeLayout();
@@ -367,7 +397,7 @@ namespace GHelper
                 (hudPage, hudFilter) = (previous.Page, previous.Filter);
                 Navigate();
                 if (!ControllerNavigation.RestoreFocus(viewport, previous.Focus))
-                    pageLinks.First(link => link.Page == hudPage).Button.Focus();
+                    pageLinks.First(link => link.Page == RailPage(hudPage)).Button.Focus();
                 return true;
             };
             returnToPerformance = () =>
@@ -406,21 +436,16 @@ namespace GHelper
             (HudPage Page, string Name, HudGlyph Icon)[] pages =
             [
                 (HudPage.Home, "Home & Game Library", HudGlyph.Home),
-                (HudPage.SmartLibrary, "Smart Library", HudGlyph.Shortcuts),
                 (HudPage.Recompiled, "Recomp Launcher", HudGlyph.Controller),
-                (HudPage.SyncSave, "Sync Save", HudGlyph.Streaming),
                 (HudPage.Quick, "Performance", HudGlyph.Frames),
                 (HudPage.Capture, "Screenshots & Recording", HudGlyph.Capture),
-                (HudPage.Social, "Social", HudGlyph.Social),
                 (HudPage.Media, "Media", HudGlyph.Media),
+                (HudPage.Mixer, "Audio Mixer", HudGlyph.Mixer),
                 (HudPage.Remote, "Streaming", HudGlyph.Streaming),
                 (HudPage.Shortcuts, "App Shortcuts", HudGlyph.Shortcuts),
-                (HudPage.Browser, "Browser", HudGlyph.Browser),
                 (HudPage.Tools, "Tools", HudGlyph.Tools),
                 (HudPage.Settings, "Settings", HudGlyph.Settings)
             ];
-            toolTip.InitialDelay = 650;
-            toolTip.ReshowDelay = 350;
             Color[] railColors = [CosmicAccents[0], CosmicAccents[1], CosmicAccents[2], CosmicAccents[3],
                 CosmicAccents[4], Color.SkyBlue, Color.CornflowerBlue, Color.MediumTurquoise, Color.Plum, Color.PeachPuff, Color.LightSalmon];
             foreach (var (page, name, icon) in pages)
@@ -430,10 +455,9 @@ namespace GHelper
                 button.Height = HudPixels(37);
                 button.Click += (_, _) =>
                 {
-                    toolTip.Hide(button);
                     navigateHudPage?.Invoke(page);
                 };
-                toolTip.SetToolTip(button, name);
+                button.AccessibleDescription = name;
                 railLinks.Controls.Add(button);
                 button.BringToFront();
                 pageLinks.Add((page, button));
@@ -455,7 +479,14 @@ namespace GHelper
             foreach (var (filter, name) in filterItems)
             {
                 var button = CreateHudLink(name, name);
-                button.Font = new Font(Font.FontFamily, 8.5f);
+                button.TabGlyph = filter switch
+                {
+                    HudFilter.Display => HudGlyph.Display, HudFilter.Frames => HudGlyph.Frames,
+                    HudFilter.Gpu => HudGlyph.Chip, HudFilter.System => HudGlyph.Settings,
+                    HudFilter.Scaling => HudGlyph.Scale, HudFilter.Battery => HudGlyph.Battery,
+                    HudFilter.Controller => HudGlyph.Controller, _ => HudGlyph.Layers
+                };
+                button.Font = new Font("Segoe UI Semibold", 8.5f);
                 button.Disposed += (_, _) => button.Font.Dispose();
                 button.Click += (_, _) => selectHudFilter(filter);
                 hudDropTargets.Add(button, source =>
@@ -485,6 +516,7 @@ namespace GHelper
 
         private Label CreateHudLabel(string text, int size, Color color) => size >= 13 ? new CosmicHeading
         {
+            UseMnemonic = false,
             Text = text,
             TextAlign = ContentAlignment.MiddleLeft,
             ForeColor = color,
@@ -531,7 +563,7 @@ namespace GHelper
 
         private Color HudTileAccent(HudGlyph icon, HudFilter filter)
         {
-            if (AppConfig.Get("cosmic_accent", 0) != 0) return HudAccent;
+            if (AppConfig.Get("cosmic_accent", 0) != 0) return CosmicAccent;
             if (icon is HudGlyph.Controller or HudGlyph.Settings) return CosmicAccents[3];
             if (filter.HasFlag(HudFilter.Scaling)) return CosmicAccents[2];
             if (filter.HasFlag(HudFilter.System) || filter == HudFilter.Frames) return CosmicAccents[1];
@@ -775,7 +807,13 @@ namespace GHelper
                     surface.Width = card.FullWidth ? total : half;
                     surface.PerformLayout();
                     int height = overview ? compactHeight : HudPixels(54);
-                    if (!summary && surface != card.Content)
+                    if (card.Page == HudPage.Mixer)
+                    {
+                        // The single mixer card owns the entire usable Side Hub viewport.
+                        height = Math.Max(surface.Padding.Vertical + 1, viewport.ClientSize.Height - gap * 2);
+                        card.Content.Dock = DockStyle.Fill;
+                    }
+                    else if (!summary && surface != card.Content)
                         height = Math.Max(height, surface.Padding.Vertical + card.Content.Height);
                     visibleCards.Add((surface, height, card.FullWidth));
                 }

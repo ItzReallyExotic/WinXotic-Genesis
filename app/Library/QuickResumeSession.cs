@@ -13,6 +13,11 @@ internal sealed class QuickResumeSession : IDisposable
     private Process? guard;
     internal const string SleepSetting = "scarlett_quick_resume_on_sleep";
     private bool disposed, suspendedForSleep;
+    internal int GameId => game.Id;
+    internal string? RomIdentity { get; private init; }
+    internal static string? Identity(int pid, string? executable) =>
+        current is { } active && active.GameId == pid && active.RomIdentity != null ? active.RomIdentity : executable;
+    internal bool PauseOnHub { get; set; }
     internal string Title { get; }
     internal bool Suspended => guard is { HasExited: false };
     internal static QuickResumeSession? Current => current;
@@ -23,9 +28,9 @@ internal sealed class QuickResumeSession : IDisposable
         this.game = game;
     }
 
-    internal static QuickResumeSession Track(string title, Process game)
+    internal static QuickResumeSession Track(string title, Process game, string? rom = null)
     {
-        var session = new QuickResumeSession(title, game);
+        var session = new QuickResumeSession(title, game) { RomIdentity = rom };
         current = session;
         return session;
     }
@@ -75,7 +80,7 @@ internal sealed class QuickResumeSession : IDisposable
 
     internal static async Task PrepareSleepAsync()
     {
-        if (AppConfig.Is(AppConfig.AntiCheatMode) || !AppConfig.IsNotFalse(SleepSetting) || current is not { } game || game.guard != null) return;
+        if (AppConfig.Is(AppConfig.AntiCheatMode) || !AppConfig.Is(SleepSetting) || current is not { } game || game.guard != null) return;
         try { await game.SuspendAsync(forSleep: true).ConfigureAwait(false); }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
         {

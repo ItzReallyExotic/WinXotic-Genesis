@@ -48,7 +48,6 @@ namespace GHelper
         private Button? selectedKey;
         private bool updatingBindings;
 
-        private readonly ToolTip keyToolTip = new();
 
         // test-only layout previewer (keyboard_test mode): reopen the form for any layout
         public static Action<AsusKeyboard>? RequestReopen;
@@ -704,7 +703,7 @@ namespace GHelper
                     key.Text = AuraKeyboardLayouts.Legend(def.Name, keyboard.MultiLayout);
                     key.Tag = led;
                     key.Click += KeyTile_Click;
-                    keyToolTip.SetToolTip(key, $"{def.Name} (LED {led})");
+                    key.AccessibleDescription = $"{def.Name} (LED {led})";
                     panelKeys.Controls.Add(key);
                     keyButtons.Add(key);
 
@@ -969,7 +968,6 @@ namespace GHelper
             keyboard.Disconnect -= Keyboard_Disconnect;
             previewTimer.Stop();
             previewTimer.Dispose();
-            keyToolTip.Dispose();
 
             if (!settingsChanged) return;
             // key colors are painted live over HID, persisted to config once here

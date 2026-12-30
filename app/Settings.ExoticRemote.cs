@@ -13,13 +13,16 @@ public partial class SettingsForm
         [
             ("Exotic Remote - private PCs", HudGlyph.Streaming, RemoteSection.Overview),
             ("PC hosts and profiles", HudGlyph.Browser, RemoteSection.Hosts),
-            ("Remote games", HudGlyph.Controller, RemoteSection.Games),
             ("Stream quality and video", HudGlyph.Display, RemoteSection.Video),
             ("Audio and input", HudGlyph.Media, RemoteSection.AudioInput),
             ("Network diagnostics", HudGlyph.Frames, RemoteSection.Network),
             ("Moonlight and Sunshine", HudGlyph.Tools, RemoteSection.Setup),
             ("Cloud gaming", HudGlyph.Browser, RemoteSection.Cloud)
         ];
+        var games = new ExoticRemotePage(this, RemoteSection.Games);
+        var launcher = games.EmbedLauncher(() => navigateHudPage?.Invoke(HudPage.Remote), HudPixels(315));
+        launcher.Disposed += (_, _) => games.Dispose();
+        AddHudSection(launcher, HudPage.Remote, HudGlyph.Streaming, "Exotic Remote", fullWidth: true);
         AddCosmicAction(HudPage.Remote, HudGlyph.Controller, "PlayStation - Chiaki-ng", () =>
         {
             using var page = new ExoticPlayStationPage(this);

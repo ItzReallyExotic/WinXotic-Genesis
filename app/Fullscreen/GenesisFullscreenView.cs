@@ -187,7 +187,6 @@ internal partial class GenesisFullscreenView : WC.UserControl
         {
             Height = 62, HorizontalContentAlignment = W.HorizontalAlignment.Left,
             HorizontalAlignment = W.HorizontalAlignment.Stretch, Padding = new W.Thickness(4),
-            ToolTip = "Axiom Intelligence"
         };
         System.Windows.Automation.AutomationProperties.SetName(button, "Axiom Intelligence");
         var panel = new WC.StackPanel { Orientation = WC.Orientation.Horizontal };
@@ -255,7 +254,7 @@ internal partial class GenesisFullscreenView : WC.UserControl
             Height = 38, FontSize = 17, Margin = new W.Thickness(8, 0, 8, 0), MaxLength = 80
         };
         System.Windows.Automation.AutomationProperties.SetName(searchBox, "Search library");
-        searchBox.ToolTip = "Search title, description, genre or developer";
+        System.Windows.Automation.AutomationProperties.SetHelpText(searchBox, "Search title, description, genre or developer");
         searchBox.TextChanged += (_, _) =>
         {
             search = searchBox.Text ?? "";
@@ -364,7 +363,7 @@ internal partial class GenesisFullscreenView : WC.UserControl
         detailsButton.Padding = new W.Thickness(8, 1, 8, 1);
         detailsButton.Margin = new W.Thickness(0, 3, 0, 0);
         detailsButton.HorizontalAlignment = W.HorizontalAlignment.Left;
-        detailsButton.ToolTip = "Show complete game information";
+        System.Windows.Automation.AutomationProperties.SetHelpText(detailsButton, "Show complete game information");
         LiveButton(detailsButton);
         info.Children.Add(titleText);
         info.Children.Add(metaText);
@@ -387,8 +386,9 @@ internal partial class GenesisFullscreenView : WC.UserControl
         seekSlider = new WC.Slider
         {
             Width = 520, Minimum = 0, Maximum = 1, IsMoveToPointEnabled = true,
-            VerticalAlignment = W.VerticalAlignment.Center, ToolTip = "Seek trailer"
+            VerticalAlignment = W.VerticalAlignment.Center
         };
+        System.Windows.Automation.AutomationProperties.SetName(seekSlider, "Seek trailer");
         seekSlider.ValueChanged += (_, _) =>
         {
             if (seekSlider.Tag == null && movie?.NaturalDuration.HasTimeSpan == true)
@@ -446,7 +446,7 @@ internal partial class GenesisFullscreenView : WC.UserControl
         exitButton.VerticalAlignment = W.VerticalAlignment.Top;
         exitButton.Margin = new W.Thickness(16);
         exitButton.Opacity = .85;
-        exitButton.ToolTip = "Return to HUD (Esc / B)";
+        System.Windows.Automation.AutomationProperties.SetHelpText(exitButton, "Return to HUD (Esc / B)");
         System.Windows.Automation.AutomationProperties.SetName(exitButton, "Return to HUD");
         LiveButton(exitButton);
         heroStage.Children.Add(exitButton);
@@ -462,7 +462,7 @@ internal partial class GenesisFullscreenView : WC.UserControl
         mediaToggleButton.VerticalAlignment = W.VerticalAlignment.Top;
         mediaToggleButton.Margin = new W.Thickness(16, 68, 16, 0);
         mediaToggleButton.Opacity = .85;
-        mediaToggleButton.ToolTip = "Show media controls";
+        System.Windows.Automation.AutomationProperties.SetHelpText(mediaToggleButton, "Show media controls");
         System.Windows.Automation.AutomationProperties.SetName(mediaToggleButton, "Media controls");
         LiveButton(mediaToggleButton);
         heroStage.Children.Add(mediaToggleButton);
@@ -949,7 +949,7 @@ internal partial class GenesisFullscreenView : WC.UserControl
         chip.Padding = new W.Thickness(12, 3, 12, 3);
         chip.Margin = new W.Thickness(3, 2, 3, 2);
         chip.VerticalAlignment = W.VerticalAlignment.Center;
-        chip.ToolTip = accessible;
+        System.Windows.Automation.AutomationProperties.SetHelpText(chip, accessible);
         System.Windows.Automation.AutomationProperties.SetName(chip, accessible);
         LiveButton(chip);
         categoryChips.Add((chip, platform, collection));
@@ -1048,7 +1048,7 @@ internal partial class GenesisFullscreenView : WC.UserControl
         if (mediaToggleButton != null)
         {
             mediaToggleButton.Opacity = show ? 1 : .85;
-            mediaToggleButton.ToolTip = show ? "Hide media controls" : "Show media controls";
+            System.Windows.Automation.AutomationProperties.SetHelpText(mediaToggleButton, show ? "Hide media controls" : "Show media controls");
         }
     }
 

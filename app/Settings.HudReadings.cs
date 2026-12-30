@@ -39,7 +39,7 @@ public partial class SettingsForm
         if (row.Publish(snapshot))
         {
             consoleHome?.Publish(row.Captions);
-            toolTip.SetToolTip(row, row.AccessibleName + Environment.NewLine + "Click to switch fan units. Customize in Settings.");
+            row.AccessibleDescription = "Click to switch fan units. Customize in Settings.";
         }
     }
 
@@ -100,7 +100,7 @@ public partial class SettingsForm
             return;
         }
         row.Configure(key);
-        toolTip.SetToolTip(row, row.AccessibleName + Environment.NewLine + "Click to switch fan units. Customize in Settings.");
+        row.AccessibleDescription = "Click to switch fan units. Customize in Settings.";
         sampleHudApu = row.Visible && row.WantsApu;
         RefreshSensors(true);
     }

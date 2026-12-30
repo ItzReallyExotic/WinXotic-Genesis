@@ -99,6 +99,13 @@ public static class HardwareControl
         public uint DefaultAlert2;
     }
 
+    internal static (double? remaining, double? full) EnergyNow()
+    {
+        var pack = GetNativeBatteryState();
+        if (pack is not { BatteryPresent:true } state) return (null, null);
+        return (BatteryIntelligence.EnergyWh(state.RemainingCapacity), BatteryIntelligence.EnergyWh(state.MaxCapacity));
+    }
+
     private static SYSTEM_BATTERY_STATE? GetNativeBatteryState()
     {
         int size = Marshal.SizeOf<SYSTEM_BATTERY_STATE>();

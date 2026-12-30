@@ -46,6 +46,8 @@ namespace GHelper
         [STAThread]
         public static void Main(string[] args)
         {
+            if (SettingsForm.RunMixerDefaultsGuard(args)) return;
+            if (SettingsForm.RunAudioSetupWizard(args)) return;
             AppDomain.CurrentDomain.UnhandledException += (_, e) =>
             {
                 if (e.ExceptionObject is Exception exception) Logger.Capture("Unhandled background exception", exception);
@@ -62,6 +64,7 @@ namespace GHelper
                     TrayRecovery.Watch(args, message => Logger.WriteLine(message));
                     return;
                 }
+                if (args is ["--pad-lease"]) { Library.PadBridge.Guard(); return; }
                 Run(args);
             }
             catch (Exception ex)
@@ -373,6 +376,8 @@ namespace GHelper
             Logger.WriteLine($"Startup timing: interfaces ready in {startupClock.ElapsedMilliseconds} ms");
             WinXoticHealth.Report("Application lifecycle", "Healthy", "Startup initialization completed");
             Application.ApplicationExit += OnExit;
+            settingsForm.InitializeSetups();
+            if (AppConfig.IsAlly() && AppConfig.Is("verified_pad_bridge")) Library.PadBridge.Start();
             settingsForm.StartBackgroundAxiom();
             Library.MediaDependencies.StartMaintenance();
             if (action == "console")
@@ -384,6 +389,16 @@ namespace GHelper
                 Application.Idle += OpenHudAtStartup;
             }
             var ui = SynchronizationContext.Current as WindowsFormsSynchronizationContext ?? new WindowsFormsSynchronizationContext();
+            using var heartbeat = new System.Windows.Forms.Timer { Interval = 2000 };
+            heartbeat.Tick += (_, _) => TrayRecovery.Heartbeat();
+            TrayRecovery.Heartbeat();
+            heartbeat.Start();
+            if (recovering && Environment.GetEnvironmentVariable("WINXOTIC_RECOVER_PULSE") == "1")
+            {
+                Environment.SetEnvironmentVariable("WINXOTIC_RECOVER_PULSE", null);
+                if (AppConfig.IsAlly() && allyControl is { IsAutoTdpActive: false } && !AppConfig.Is(AppConfig.AntiCheatMode))
+                    allyControl.ToggleAutoTDP();
+            }
             using var gamingPriority = new GamingPriority();
             instance.Listen(ui, () => SideHubVisibility?.Open("activation"),
                 () => settingsForm.OpenFullscreenLibrary());
@@ -602,6 +617,7 @@ namespace GHelper
         {
             if (e.Mode == PowerModes.Suspend)
             {
+                settingsForm?.SleepSnapshot();
                 Logger.WriteLine("Power Mode Changed:" + e.Mode.ToString());
                 gpuControl.StandardModeFix();
                 modeControl.ShutdownReset();
@@ -618,6 +634,7 @@ namespace GHelper
             }
 
             SchedulePowerCheck();
+            if (e.Mode == PowerModes.Resume) settingsForm?.WakeCheck();
         }
 
         public static void SettingsToggle(bool checkForFocus = true, bool trayClick = false)
@@ -649,6 +666,8 @@ namespace GHelper
         static void OnExit(object sender, EventArgs e)
         {
             WinXoticHealth.Report("Application lifecycle", "Healthy", "Shutdown started");
+            Library.PadBridge.Stop();
+            settingsForm?.EndSetups();
             if (allyControl?.IsAutoTdpActive == true) modeControl.ShutdownReset();
             try { SideHubVisibility?.Dispose(); } catch { }
             SideHubVisibility = null;

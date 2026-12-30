@@ -7,10 +7,10 @@ internal static class CosmicTypography
     internal static readonly Font Body = new("Segoe UI", 9f);
     internal static readonly Font Description = new("Segoe UI", 11f);
     internal static readonly Font Command = new("Segoe UI Semibold", 10f);
-    internal static readonly Font Primary = new("Bahnschrift", 12f, FontStyle.Bold);
+    internal static readonly Font Primary = new("Segoe UI Semibold", 12f);
     internal static readonly Font Instrument = new("Consolas", 11f, FontStyle.Bold);
 
-    internal static Font Heading(float points) => new("Bahnschrift", points, FontStyle.Bold);
+    internal static Font Heading(float points) => new("Segoe UI Semibold", points);
 
     private const TextFormatFlags MeasureFlags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix |
         TextFormatFlags.SingleLine;

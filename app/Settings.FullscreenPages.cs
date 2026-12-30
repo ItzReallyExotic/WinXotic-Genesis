@@ -60,6 +60,13 @@ public partial class SettingsForm
         if (home.IsDisposed || home.Disposing) return;
         try
         {
+            if (key.Equals("page:Mixer", StringComparison.OrdinalIgnoreCase))
+            {
+                var mixer = CreateAudioMixer();
+                home.OpenWorkspace("Audio Mixer", mixer, mixer.Dispose);
+                ControllerNavigation.FocusFirst(mixer);
+                return;
+            }
             var page = BuildNativeFeaturePage(home, key, title);
             home.OpenFeaturePage(page);
         }
@@ -83,7 +90,17 @@ public partial class SettingsForm
         if (id == "page:syncd" || id == "page:syncsave" || lower.Contains("save sync") || lower.Contains("sync save") || lower.Contains("save sync")) return SaveSyncPage();
         if (id == "page:remote" || id == "page:playstation" || lower.Contains("streaming") || lower.Contains("playstation") || lower.Contains("remote")) return StreamingPage();
         if (id == "page:shortcuts" || (lower.Contains("shortcut") && !lower.Contains("lossless"))) return ShortcutsPage(home, key, title);
-        if (id == "page:tools" || lower == "tools" || lower.Contains("anime matrix") || lower.Contains("rear light") || lower.Contains("utilities")) return ToolsPage();
+        if (id == "page:tools" || lower == "tools")
+        {
+            var groups = new FeaturePage { Title = "Tools", Subtitle = "Choose a category" };
+            groups.Add(
+                Act("Utilities", IconTools, "Lighting, hardware and diagnostics", () => OpenNativeFeaturePage(home,"page:utilities","Utilities")),
+                Act("Browser", "\uE774", "Open web addresses", () => OpenNativeFeaturePage(home,"page:browser","Browser")),
+                Act("Social", "\uE716", "Discord and Steam Friends", () => OpenNativeFeaturePage(home,"page:social","Social")),
+                Act("Sync Save", "\uE895", "Manage saves and devices", () => OpenNativeFeaturePage(home,"page:syncsave","Sync Save")));
+            return groups;
+        }
+        if (lower.Contains("anime matrix") || lower.Contains("rear light") || lower.Contains("utilities")) return ToolsPage();
         if (lower.Contains("afmf")) return AmdFeaturePage(AmdGraphicsFeatures.Afmf, "AFMF", "AMD Fluid Motion Frames");
         if (lower.Contains("rsr")) return AmdFeaturePage(AmdGraphicsFeatures.Rsr, "RSR", "Radeon Super Resolution");
         if (name.Equals("RIS", StringComparison.OrdinalIgnoreCase) || id.Contains("buttonris") || id.Contains(":ris")) return AmdFeaturePage(AmdGraphicsFeatures.Ris, "RIS", "Radeon Image Sharpening");
@@ -271,6 +288,7 @@ public partial class SettingsForm
             Status = () => status
         };
         page.Add(
+            Act("Exotic Remote", IconStreaming, "Choose a PC, refresh the catalog and start streaming", () => OpenRemoteSection(this, RemoteSection.Games)),
             Act("PlayStation - Chiaki-ng", IconController, "Open the PlayStation streaming page", () =>
             {
                 using var remote = new ExoticPlayStationPage(this);
@@ -278,7 +296,6 @@ public partial class SettingsForm
             }),
             Act("Exotic Remote - private PCs", IconStreaming, "Open the remote overview", () => OpenRemoteSection(this, RemoteSection.Overview)),
             Act("PC hosts and profiles", IconDisplay, "Manage paired PC hosts", () => OpenRemoteSection(this, RemoteSection.Hosts)),
-            Act("Remote games", IconController, "Choose remote game entries", () => OpenRemoteSection(this, RemoteSection.Games)),
             Act("Stream quality and video", IconDisplay, "Advanced video settings", () => OpenRemoteSection(this, RemoteSection.Video)),
             Act("Audio and input", IconMedia, "Audio and input settings", () => OpenRemoteSection(this, RemoteSection.AudioInput)),
             Act("Network diagnostics", IconFrames, "Inspect network diagnostics", () => OpenRemoteSection(this, RemoteSection.Network)),
@@ -339,7 +356,8 @@ public partial class SettingsForm
         error = null;
         try
         {
-            return JsonSerializer.Deserialize<List<CosmicShortcut>>(AppConfig.GetString("cosmic_shortcuts", "[]")) ?? [];
+            return (JsonSerializer.Deserialize<List<CosmicShortcut>>(AppConfig.GetString("cosmic_shortcuts", "[]")) ?? [])
+                .Where(item => item != null && !string.IsNullOrWhiteSpace(item.Path)).ToList();
         }
         catch (JsonException ex)
         {
@@ -395,7 +413,7 @@ public partial class SettingsForm
         {
             var shortcut = entry;
             string label = shortcut.ToString();
-            page.Add(Act("Launch " + label, IconPlay, shortcut.Path, () =>
+            var launch = Act(label, IconPlay, shortcut.Path, () =>
             {
                 string claim = "shortcut:" + shortcut.Path;
                 if (!LibraryLauncher.TryClaimLaunch(claim)) { status = "Launch already requested for " + label + "."; return; }
@@ -413,7 +431,9 @@ public partial class SettingsForm
                 }
                 catch (Exception ex) { status = "Could not launch " + label + ": " + ex.Message; releaseNow = true; }
                 finally { if (releaseNow) LibraryLauncher.ReleaseLaunch(claim); }
-            }));
+            });
+            launch.ShortcutPath = shortcut.Path;
+            page.Add(launch);
             page.Add(Act("Remove " + label, "\uE74D", "Remove this shortcut from the list", () =>
             {
                 entries.Remove(shortcut);
@@ -436,7 +456,7 @@ public partial class SettingsForm
         string status = "Hardware tools use the existing WinXotic services.";
         var page = new FeaturePage
         {
-            Title = "Tools", Subtitle = "Lighting, matrix, utilities and diagnostics",
+            Title = "Utilities", Subtitle = "Lighting, matrix, utilities and diagnostics",
             Status = () => status
         };
         page.Add(
@@ -526,6 +546,7 @@ public partial class SettingsForm
                 value =>
                 {
                     AppConfig.Set(AppConfig.AntiCheatMode, value ? 1 : 0);
+                    Program.allyControl?.UpdateFrameMonitoring();
                     if (value)
                     {
                         Program.hardwareOverlay?.StopOverlay();
@@ -1285,6 +1306,7 @@ public partial class SettingsForm
                 value =>
                 {
                     AppConfig.Set(AppConfig.AntiCheatMode, value ? 1 : 0);
+                    Program.allyControl?.UpdateFrameMonitoring();
                     if (value)
                     {
                         Program.hardwareOverlay?.StopOverlay();

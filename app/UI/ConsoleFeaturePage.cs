@@ -15,6 +15,7 @@ internal abstract class FeatureItem
 
 internal sealed class FeatureAction : FeatureItem
 {
+    internal string? ShortcutPath;
     internal Action Run = () => { };
     internal Func<string>? Detail;
 }
@@ -71,6 +72,7 @@ internal sealed class FeatureTile : Button, IDirectionalControl
     private readonly FeaturePageView owner;
     private bool hovered, sliderMouseDown;
 
+    private Bitmap? shortcutIcon;
     internal FeatureTile(FeatureItem item, FeaturePageView owner)
     {
         Item = item;
@@ -84,6 +86,7 @@ internal sealed class FeatureTile : Button, IDirectionalControl
         TabStop = true;
         AccessibleName = item.Title;
         AccessibleDescription = item.Hint;
+        if (item is FeatureAction { ShortcutPath: { } path }) ShortcutIcon.Attach(this, path, image => shortcutIcon = image);
         RefreshState();
     }
 
@@ -270,7 +273,8 @@ internal sealed class FeatureTile : Button, IDirectionalControl
         Color textColor = Enabled ? Color.White : Color.FromArgb(120, 140, 160);
         Color valueColor = !Enabled ? Color.FromArgb(110, 128, 148) : accent;
         int iconBox = (int)(54 * s);
-        Write(g, Item.Icon, new Rectangle((int)(14 * s), 0, iconBox, Height),
+        if (shortcutIcon is { } image) g.DrawImage(image, (int)(14*s), (Height-iconBox)/2, iconBox, iconBox);
+        else Write(g, Item.Icon, new Rectangle((int)(14 * s), 0, iconBox, Height),
             Math.Max(14, 26 * s), Enabled ? accent : Color.FromArgb(110, 128, 148), true, true);
 
         if (Item is FeatureSlider slider)

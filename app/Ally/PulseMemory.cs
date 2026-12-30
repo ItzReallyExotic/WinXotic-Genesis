@@ -30,6 +30,9 @@ internal static class PulseMemory
 
     internal static string Folder => Path.Combine(Environment.GetFolderPath(
         Environment.SpecialFolder.LocalApplicationData), "WinXotic", "Pulse");
+    internal static string ContextKey(string key, int width, int height) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{key}|{width}x{height}")));
+
     internal static int Read(string folder, string key, int ceiling)
     {
         try

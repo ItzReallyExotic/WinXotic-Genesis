@@ -59,6 +59,53 @@ namespace GHelper.Helpers
     {
         private readonly System.Windows.Forms.Timer timer = new() { Interval = 2000 };
         private Label? label;
+        private ModePopup? popup;
+
+        private sealed class ModePopup : Form
+        {
+            protected override bool ShowWithoutActivation => true;
+            protected override CreateParams CreateParams
+            {
+                get
+                {
+                    var p = base.CreateParams;
+                    p.ExStyle |= 0x08000000 | 0x80 | 0x20 | 0x80000;
+                    return p;
+                }
+            }
+            internal ModePopup()
+            {
+                FormBorderStyle = FormBorderStyle.None;
+                ShowInTaskbar = false;
+                TopMost = true;
+                StartPosition = FormStartPosition.Manual;
+                DoubleBuffered = true;
+                BackColor = TransparencyKey = Color.Magenta;
+                AutoScaleMode = AutoScaleMode.None;
+            }
+            internal void Display(string mode)
+            {
+                var area = Screen.FromHandle(Foreground()).Bounds;
+                var scale = Math.Clamp(area.Height / 900f, .9f, 1.8f);
+                var size = new Size((int)(245*scale),(int)(65*scale));
+                Text = "WinXotic · " + mode;
+                AccessibleName = mode;
+                Bounds = new Rectangle(area.Left+(area.Width-size.Width)/2,area.Top+(area.Height-size.Height)/2,size.Width,size.Height);
+                if (!Visible) Show();
+                Invalidate();
+            }
+            [System.Runtime.InteropServices.DllImport("user32.dll",EntryPoint="GetForegroundWindow")]
+            private static extern IntPtr Foreground();
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                var rect=Rectangle.Inflate(ClientRectangle,-2,-2);
+                UI.HudDrawing.Surface(e.Graphics,rect,14,Color.FromArgb(9,21,42),Color.Cyan,true);
+                UI.HudDrawing.Icon(e.Graphics,UI.HudGlyph.Controller,new Point(Width/6,Height/2),Height/2,Color.Cyan);
+                using var font = new Font("Segoe UI Semibold",Height*.36f,FontStyle.Regular,GraphicsUnit.Pixel);
+                TextRenderer.DrawText(e.Graphics,AccessibleName,font,new Rectangle(Width/4,0,Width*7/10,Height),
+                    Color.White,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine);
+            }
+        }
 
         public ToastForm()
         {
@@ -66,6 +113,7 @@ namespace GHelper.Helpers
             {
                 timer.Stop();
                 label?.Hide();
+                popup?.Hide();
                 if (Program.trayIcon is { } tray) tray.Text = "WinXotic Genesis";
             };
         }
@@ -75,6 +123,17 @@ namespace GHelper.Helpers
             if (AppConfig.Is("disable_osd") || Program.settingsForm is not { IsDisposed: false } settings) return;
             if (settings.InvokeRequired) { settings.BeginInvoke(() => RunToast(text, icon)); return; }
             timer.Stop();
+            if (icon == ToastIcon.Controller)
+            {
+                label?.Hide();
+                popup ??= new ModePopup();
+                popup.Display(text);
+                timer.Interval = 1350;
+                timer.Start();
+                return;
+            }
+            popup?.Hide();
+            timer.Interval = 2000;
             if (settings.Visible)
             {
                 if (label == null)

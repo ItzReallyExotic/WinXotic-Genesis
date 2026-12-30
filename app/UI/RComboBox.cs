@@ -54,7 +54,7 @@ namespace GHelper.UI
                 return;
             }
 
-            bool selected = (e.State & DrawItemState.Selected) != 0;
+            bool selected = (e.State & (DrawItemState.Selected | DrawItemState.Focus)) != 0;
             Color bg = selected ? RForm.borderMain : BackColor;
             Color fg = ForeColor;
 
@@ -68,7 +68,6 @@ namespace GHelper.UI
             TextRenderer.DrawText(e.Graphics, GetItemText(Items[e.Index]), e.Font, textRect, fg,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
 
-            e.DrawFocusRectangle();
         }
 
         private Color borderColor = Color.Gray;

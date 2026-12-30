@@ -42,17 +42,19 @@ public partial class SettingsForm
     private void InitializeCosmicPages()
     {
         InitializeExoticRemote();
-        AddCosmicAction(HudPage.SmartLibrary, HudGlyph.Shortcuts, "Find and import games", async () => await OpenSharedImporterAsync(false));
         AddCosmicAction(HudPage.Recompiled, HudGlyph.Controller, "Import existing recompilations", async () => await OpenSharedImporterAsync(true));
         AddCosmicAction(HudPage.Recompiled, HudGlyph.Home, "Browse the game library", () => OpenFullscreenLibrary());
         AddCosmicAction(HudPage.Home, HudGlyph.Home, "Full-screen Home", async () => await OpenConsoleHomeAsync());
         // The required sidebar library shortcut remains available on every page.
         AddCosmicAction(HudPage.Home, HudGlyph.Home, "Open Steam Library", () => OpenCosmicTarget("steam://open/games"));
         AddCosmicAction(HudPage.Home, HudGlyph.Controller, "Add ROM", async () => await OpenSharedImporterAsync(recompiledOnly: false, romOnly: true));
+        AddCosmicAction(HudPage.Home, HudGlyph.Shortcuts, "Smart Library", async () => await OpenSharedImporterAsync(false));
         AddGameShelf(HudPage.Home);
         AddGameShelf(HudPage.Recompiled);
-        AddCosmicLauncher(HudPage.Shortcuts, "Application Shortcuts", false);
+        AddShortcutGrid();
 
+        AddCosmicAction(HudPage.Settings, HudGlyph.Controller, "Game tools · X", OpenGameTools);
+        AddCosmicAction(HudPage.Settings, HudGlyph.Controller, "Offline only · Toggle pause on menu", ToggleMenuPause);
         AddCosmicAction(HudPage.Capture, HudGlyph.Capture, "Take a screenshot", () =>
         {
             HideAll();
@@ -70,6 +72,8 @@ public partial class SettingsForm
         });
         AddCosmicAction(HudPage.Social, HudGlyph.Social, "Open Discord", () => OpenCosmicTarget("https://discord.com/app"));
         AddCosmicAction(HudPage.Social, HudGlyph.Controller, "Steam Friends", () => OpenCosmicTarget("steam://open/friends"));
+        AddMoviePlayer();
+        AddHudSection(CreateAudioMixer(true), HudPage.Mixer, HudGlyph.Mixer, "Personal mix", fullWidth: true);
         AddSessionWidget("Spotify", "Spotify", OpenSpotify);
         AddCosmicAction(HudPage.Media, HudGlyph.Media, "Play / Pause", () => KeyboardHook.KeyPress(Keys.MediaPlayPause));
         AddCosmicAction(HudPage.Media, HudGlyph.Media, "Next track", () => KeyboardHook.KeyPress(Keys.MediaNextTrack));
@@ -253,6 +257,39 @@ public partial class SettingsForm
         var artworkLookup = new SemaphoreSlim(1);
         CancellationTokenSource? artwork = null;
 
+        int shelfHeight = 0;
+        int lastStart = 0;
+        bool changingRows = false;
+        void ScrollRow(int direction, int? target = null)
+        {
+            if (recompiled || changingRows || artwork == null || !section.Visible || section.IsDisposed) return;
+            int next = Math.Clamp(start + direction * columns, 0, lastStart);
+            if (next == start) return;
+            changingRows = true;
+            try
+            {
+                int focusIndex = target ?? Array.FindIndex(covers.Controls.Cast<Control>().ToArray(), c => c.ContainsFocus);
+                start = next;
+                LoadPage(true);
+                if (focusIndex >= 0 && covers.Controls.Count > 0)
+                {
+                    var destination = covers.Controls[Math.Min(focusIndex, covers.Controls.Count - 1)];
+                    destination.Controls.OfType<Button>().FirstOrDefault()?.Focus();
+                    UpdateRecentAudioFocus();
+                }
+            }
+            finally { changingRows = false; }
+        }
+        void Wheel(object? sender, MouseEventArgs args)
+        {
+            if (recompiled || args.Delta == 0) return;
+            if (args is HandledMouseEventArgs handled) handled.Handled = true;
+            ScrollRow(-Math.Sign(args.Delta));
+        }
+        if (!recompiled) {
+            covers.MouseWheel += Wheel;
+            previews!.ScrollRows = direction => ScrollRow(direction);
+        }
         previous.Click += (_, _) => ShowPage(start - batchSize);
         nextPage.Click += (_, _) => ShowPage(start + batchSize);
 
@@ -263,31 +300,47 @@ public partial class SettingsForm
             LoadPage();
         }
 
-        void LoadPage()
+        void LoadPage(bool scrolling = false)
         {
             if (artwork == null) return;
             var token = artwork.Token;
             if (start >= recent.Length) start = 0;
-            pager.Visible = recent.Length > batchSize;
+            lastStart = Math.Max(0, (recent.Length + columns - 1) / columns * columns - batchSize);
+            if (!recompiled) start = Math.Min(start, lastStart);
+            pager.Visible = recompiled && recent.Length > batchSize;
             previous.Enabled = start > 0;
             nextPage.Enabled = start + batchSize < recent.Length;
             number.Text = $"{start / batchSize + 1} / {(recent.Length + batchSize - 1) / batchSize}";
             covers.SuspendLayout();
             try
             {
-                foreach (Control old in covers.Controls.Cast<Control>().ToArray()) old.Dispose();
+                // Move one row at a time, retaining the six overlapping video hosts.
+                var window = recent.Skip(start).Take(batchSize).ToArray();
+                var retained = new Dictionary<int,Control>();
+                foreach (Control old in covers.Controls.Cast<Control>().ToArray())
+                {
+                    if (scrolling && old.Tag is int position && position >= start && position < start + window.Length)
+                        retained.Add(position,old);
+                    else old.Dispose();
+                }
                 covers.RowStyles.Clear();
                 covers.RowCount = 0;
                 coverTiles.Clear();
-                foreach (var item in recent.Skip(start).Take(batchSize))
+                for (int index = 0; index < window.Length; index++)
                 {
+                    var item = window[index];
                     var game = item.Game;
-                    int index = covers.Controls.Count;
                     if (index % columns == 0)
                         covers.RowStyles.Add(new RowStyle(SizeType.Absolute, HudPixels(156)));
+                    if (retained.TryGetValue(start + index,out var existing))
+                    {
+                        covers.Controls.SetChildIndex(existing,index);
+                        coverTiles[game.Path] = existing.Controls.OfType<PictureBox>().First();
+                        continue;
+                    }
                     var tile = new Panel
                     {
-                        Dock = DockStyle.Fill, Height = HudPixels(150), Margin = new Padding(HudPixels(3)),
+                        Tag = start + index, Dock = DockStyle.Fill, Height = HudPixels(150), Margin = new Padding(HudPixels(3)),
                         Padding = new Padding(HudPixels(4)), BackColor = HudBackground
                     };
                     var image = new PictureBox { Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom,
@@ -304,7 +357,15 @@ public partial class SettingsForm
                                 HudMuted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
                                 TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
                     };
-                    image.Click += (_, _) => OpenGame();
+                    int? pressY = null;
+                    image.MouseDown += (_, e) => { if (e.Button == MouseButtons.Left) pressY = Cursor.Position.Y; };
+                    image.MouseUp += (_, e) => {
+                        if (e.Button != MouseButtons.Left || pressY is not int first) return;
+                        pressY = null;
+                        int distance = first - Cursor.Position.Y;
+                        if (!recompiled && Math.Abs(distance) >= HudPixels(22)) ScrollRow(Math.Sign(distance));
+                        else if (image.ClientRectangle.Contains(e.Location)) OpenGame();
+                    };
                     var button = CosmicControl(game.Name, OpenGame);
                     button.Dock = DockStyle.Bottom;
                     button.AutoEllipsis = true;
@@ -313,6 +374,7 @@ public partial class SettingsForm
                     tile.Controls.Add(button);
                     image.Disposed += (_, _) => image.Image?.Dispose();
                     covers.Controls.Add(tile);
+                    covers.Controls.SetChildIndex(tile,index);
                     Action? editCover = null;
                     if (item.InLibrary)
                     {
@@ -340,7 +402,13 @@ public partial class SettingsForm
             finally
             {
                 // Keep the grid within the sidebar even when the last row is incomplete.
-                covers.Height = covers.RowStyles.Count * HudPixels(156);
+                int rows = covers.RowStyles.Count;
+                if (!recompiled && shelfHeight > 0 && rows > 0)
+                {
+                    for (int i=0; i<rows; i++) covers.RowStyles[i].Height = shelfHeight / rows + (i < shelfHeight % rows ? 1 : 0);
+                    covers.Height = shelfHeight;
+                }
+                else covers.Height = rows * HudPixels(156);
                 covers.ResumeLayout();
             }
             QueueHudLayout();
@@ -515,6 +583,13 @@ public partial class SettingsForm
 
             int index = covers.Controls.GetChildIndex(tile);
             int next = index + columns * direction;
+            if (!recompiled && (next < 0 || index / columns == (covers.Controls.Count - 1) / columns && direction > 0))
+            {
+                if (direction < 0 && start == 0) return false;
+                if (direction > 0 && start >= lastStart) return true;
+                ScrollRow(direction, index);
+                return true;
+            }
             if (direction > 0 && index / columns == (covers.Controls.Count - 1) / columns)
             {
                 if (start + batchSize >= recent.Length) return false;
@@ -540,6 +615,20 @@ public partial class SettingsForm
             int rows = covers.RowStyles.Count;
             if (rows == 0) return 0;
             int chrome = surface.Padding.Vertical + (pager.Visible ? pager.Height : 0);
+            if (!recompiled)
+            {
+                int height = Math.Max(rows * HudPixels(65),available - chrome);
+                if (height != shelfHeight || covers.Height != height || covers.RowStyles.Cast<RowStyle>().Sum(r=>r.Height) != height)
+                {
+                    shelfHeight = height;
+                    covers.SuspendLayout();
+                    for (int i=0; i<rows; i++) covers.RowStyles[i].Height = height / rows + (i < height % rows ? 1 : 0);
+                    covers.Height = height;
+                    covers.ResumeLayout(true);
+                    previews?.Queue();
+                }
+                return chrome + height;
+            }
             int rowHeight = RouteLayout.ShelfRow(available, chrome, rows, HudPixels(65), HudPixels(156));
             if (covers.Height != rowHeight * rows)
             {
@@ -722,7 +811,12 @@ public partial class SettingsForm
             RefreshCosmicBattery();
         };
         panelBattery.Padding = Padding.Empty;
-        var batteryDetails = CosmicStack(cosmicBatteryRuntime, runtimeTarget, panelBattery);
+        var reserve = new ControllerComboBox { DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Battery reserve" };
+        reserve.Items.AddRange(new object[] { "Reserve 0%", "Reserve 5%", "Reserve 10%", "Reserve 15%", "Reserve 20%" });
+        reserve.SelectedIndex = Math.Clamp(AppConfig.Get("runtime_reserve",10)/5, 0,4);
+        reserve.SelectionChangeCommitted += (_,_) => { AppConfig.Set("runtime_reserve",reserve.SelectedIndex*5); RefreshCosmicBattery(); };
+        var batteryDetails = CosmicStack(cosmicBatteryRuntime, runtimeTarget, reserve,
+            ActivityToggle("Pulse · use playtime target", "pulse_runtime_enabled"),panelBattery);
         var batteryToggle = CosmicExpansion("Battery details", batteryDetails);
         bool batteryHealthLoaded = false;
         batteryToggle.Click += async (_, _) =>
@@ -800,7 +894,8 @@ public partial class SettingsForm
         double? watts = onBattery && rate is < 0 and >= -250 ? (double)-rate.Value : null;
         double? smoothed = cosmicBatteryEstimate.Observe(watts, Environment.TickCount64);
         double? minutes = Battery.BatteryIntelligence.RuntimeMinutes(remaining, smoothed);
-        double? budget = Battery.BatteryIntelligence.PowerBudget(remaining, AppConfig.Get("cosmic_battery_target_hours", 0));
+        var usable = Battery.BatteryIntelligence.Usable(remaining, full, AppConfig.Get("runtime_reserve",10));
+        double? budget = Battery.BatteryIntelligence.PowerBudget(usable, AppConfig.Get("cosmic_battery_target_hours", 0));
         bool charging = status.Charging;
         string compactBattery;
         if (minutes.HasValue)
@@ -858,7 +953,10 @@ public partial class SettingsForm
         else if (configuredTdp > 0) lines.Add($"Configured profile TDP {configuredTdp} W");
         if (budget.HasValue && onBattery)
         {
-            lines.Add($"Target budget {budget:F1} W system draw");
+            lines.Add($"After reserve · {budget:F1} W total");
+            if (Ally.SessionReport.Overhead is double overhead) lines.Add($"Other hardware ~{overhead:F1} W");
+            if (Battery.BatteryIntelligence.RuntimeMinutes(usable,smoothed) is double available)
+                lines.Add($"{available:F0} min to reserve at recent draw");
             if (smoothed.HasValue)
                 lines.Add(smoothed <= budget ? "On pace at recent draw" : "Recent draw exceeds target budget");
         }
@@ -942,293 +1040,115 @@ public partial class SettingsForm
         AddHudSection(CosmicStack(limit, sync), HudPage.Quick, HudGlyph.Frames, "FPS Limit", HudFilter.Frames);
     }
 
-    private void AddCosmicLauncher(HudPage page, string title, bool games)
+    private void AddShortcutGrid()
     {
-        string key = games ? "cosmic_games" : "cosmic_shortcuts";
-        List<CosmicShortcut> entries;
-        try
-        {
-            entries = JsonSerializer.Deserialize<List<CosmicShortcut>>(AppConfig.GetString(key, "[]")) ?? [];
-        }
-        catch (JsonException ex)
-        {
-            Logger.WriteLine("Invalid WinXotic shortcuts: " + ex.Message);
-            entries = [];
-        }
-
-        var list = new RComboBox { DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = title };
-        var profiles = new RComboBox { DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Game power profile",
-            BindingContext = new BindingContext() };
-        var cover = new PictureBox { Name = "cosmicGameCover", SizeMode = PictureBoxSizeMode.Zoom,
-            Height = HudPixels(122), AccessibleName = "Game cover" };
-        var artworkStatus = CreateHudLabel("", 8, HudMuted);
-        artworkStatus.Height = HudPixels(28);
-        artworkStatus.AutoEllipsis = true;
-        var artwork = CreateHudLink("Game artwork", "Manage game artwork");
-        artwork.Height = HudPixels(30);
-        var attemptedArtwork = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        CancellationTokenSource? artworkOperation = null;
-        bool updatingList = false;
-        bool launching = false;
-        var launch = CreateHudLink("Launch", "Launch");
-        launch.Height = HudPixels(30);
-        launch.Click += async (_, _) =>
-        {
-            if (launching || list.SelectedItem is not CosmicShortcut shortcut) return;
-            launching = true;
-            launch.Enabled = false;
-            try
-            {
-                await LaunchSideHubShortcutAsync(shortcut.Path, shortcut.Profile, title, games);
-            }
-            finally
-            {
-                launching = false;
-                if (!IsDisposed) launch.Enabled = list.SelectedItem is CosmicShortcut;
-            }
-        };
+        const int capacity = 9;
+        int start = 0;
+        bool removing = false;
+        string? snapshot = null;
+        var grid = new TableLayoutPanel { ColumnCount = 3, Height = 0 };
+        for (int i = 0; i < 3; i++) grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / 3));
+        var add = CreateHudLink("＋ Add application", "Add application");
         var remove = CreateHudLink("Remove shortcut", "Remove shortcut");
-        var assign = CreateHudLink("Save game profile", "Save game profile");
-        remove.Height = assign.Height = HudPixels(30);
-        remove.Click += (_, _) =>
+        var actions = new TableLayoutPanel { Height = HudPixels(42), ColumnCount = 2, RowCount = 1 };
+        actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        actions.Controls.Add(add, 0, 0);
+        actions.Controls.Add(remove, 1, 0);
+        var pager = new Panel { Height = HudPixels(34) };
+        var prev = CreateHudLink("Previous", "Previous shortcuts");
+        var next = CreateHudLink("Next", "Next shortcuts");
+        prev.Dock = DockStyle.Left;
+        next.Dock = DockStyle.Right;
+        prev.Width = next.Width = HudPixels(95);
+        var status = CreateHudLabel("", 9, HudMuted);
+        status.TextAlign = ContentAlignment.MiddleCenter;
+        status.Dock = DockStyle.Fill;
+        pager.Controls.AddRange([status, prev, next]);
+        var section = CosmicStack(actions, grid, pager);
+        void Save(List<CosmicShortcut> items)
         {
-            int index = list.SelectedIndex;
-            if (index < 0) return;
-            entries.RemoveAt(index);
-            Save();
-            RefreshList(Math.Min(index, entries.Count - 1));
-        };
-        assign.Click += (_, _) =>
+            try { AppConfig.Set("cosmic_shortcuts", JsonSerializer.Serialize(items)); }
+            catch (Exception ex) { ShowMessage(ex.Message, "Could not save shortcuts"); }
+        }
+        void Render()
         {
-            int index = list.SelectedIndex;
-            if (index < 0 || profiles.SelectedItem is not KeyValuePair<int, string> profile) return;
-            entries[index] = entries[index] with { Profile = profile.Key >= 0 ? profile.Key : null };
-            Save();
-            RefreshList(index);
-        };
-
-        void Save() => AppConfig.Set(key, JsonSerializer.Serialize(entries));
-
-        async Task RefreshArtworkAsync(bool automaticallyFetch = true)
-        {
-            artworkOperation?.Cancel();
-            artworkOperation?.Dispose();
-            artworkOperation = new CancellationTokenSource();
-            var token = artworkOperation.Token;
-            cover.Image?.Dispose();
-            cover.Image = null;
-            cover.Visible = false;
-            if (!games || !list.Visible || list.SelectedItem is not CosmicShortcut shortcut) return;
-            string path = shortcut.Path;
-            bool attempted = false;
-            try
+            var items = ReadShortcuts(out var error);
+            snapshot = AppConfig.GetString("cosmic_shortcuts", "[]");
+            start = Math.Clamp(start, 0, Math.Max(0, (items.Count-1)/capacity * capacity));
+            prev.Visible = next.Visible = items.Count > capacity;
+            prev.Enabled = start > 0;
+            next.Enabled = start + capacity < items.Count;
+            remove.Enabled = items.Count > 0;
+            remove.Activated = removing;
+            remove.Text = removing ? "Cancel removal" : "Remove shortcut";
+            add.Enabled = error == null && !removing;
+            status.Text = error != null ? "Could not read shortcuts" : items.Count == 0 ? "Add an app for one-press launch" :
+                removing ? "Select to unlink" : $"{start / capacity + 1} / {(items.Count + capacity - 1) / capacity}";
+            pager.Visible = removing || items.Count == 0 || items.Count > capacity;
+            grid.SuspendLayout();
+            foreach (var old in grid.Controls.Cast<Control>().ToArray()) old.Dispose();
+            grid.RowStyles.Clear();
+            int rows = (Math.Min(capacity, items.Count - start) + 2) / 3;
+            grid.RowCount = rows;
+            for (int i = 0; i < rows; i++) grid.RowStyles.Add(new RowStyle(SizeType.Absolute, HudPixels(96)));
+            grid.Height = rows * HudPixels(96);
+            grid.Visible = rows > 0;
+            foreach (var item in items.Skip(start).Take(capacity))
             {
-                await ShowCoverAsync();
-                if (token.IsCancellationRequested || IsDisposed) return;
-                if (!automaticallyFetch || !attemptedArtwork.Add(path)) return;
-                attempted = true;
-                using var lookup = CancellationTokenSource.CreateLinkedTokenSource(token);
-                lookup.CancelAfter(TimeSpan.FromSeconds(20));
-                var lookupToken = lookup.Token;
-                foreach (var kind in Enum.GetValues<CosmicArtwork.Kind>())
+                string name = item.ToString();
+                if (string.IsNullOrWhiteSpace(name)) name = "Application";
+                var tile = CreateHudLink((removing ? "− " : "") + name, (removing ? "Remove " : "Launch ") + name);
+                tile.ShortcutTile = true;
+                tile.UseMnemonic = false;
+                tile.AccessibleDescription = item.Path;
+                ShortcutIcon.Attach(tile, item.Path, image => tile.ShortcutImage = image);
+                tile.Click += async (_, _) =>
                 {
-                    lookupToken.ThrowIfCancellationRequested();
-                    if (await Task.Run(() => File.Exists(CosmicArtwork.Slots(path, kind)), lookupToken)) continue;
-                    lookupToken.ThrowIfCancellationRequested();
-                    string title = shortcut.ToString();
-                    artworkStatus.Text = "Looking up artwork…";
-                    artworkStatus.Visible = true;
-                    try
+                    if (removing)
                     {
-                        var choices = await CosmicArtwork.SearchAsync(path, title, kind, true, lookupToken);
-                        string stem = Path.GetFileNameWithoutExtension(path);
-                        if (choices.Count == 0 && CosmicArtwork.Normalize(stem) != CosmicArtwork.Normalize(title))
-                            choices = await CosmicArtwork.SearchAsync(path, stem, kind, true, lookupToken);
-                        foreach (var match in choices)
-                        {
-                            try
-                            {
-                                await CosmicArtwork.SaveAsync(path, kind, match.Source, lookupToken, replace: false);
-                                break;
-                            }
-                            catch (Exception ex) when (!token.IsCancellationRequested && ex is IOException or HttpRequestException or ArgumentException)
-                            {
-                                Logger.WriteLine("Artwork candidate unavailable: " + ex.GetType().Name);
-                            }
-                        }
-                    }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
-                    {
-                        Logger.WriteLine("Game artwork lookup failed for " + kind + ": " + ex.GetType().Name);
-                    }
-                }
-                await ShowCoverAsync();
-            }
-            catch (OperationCanceledException) when (token.IsCancellationRequested)
-            {
-                if (attempted) attemptedArtwork.Remove(path);
-            }
-            catch (OperationCanceledException)
-            {
-                if (!IsDisposed && !token.IsCancellationRequested)
-                    artworkStatus.Text = "Artwork lookup paused. Open Game artwork to retry.";
-            }
-            catch (Exception ex)
-            {
-                if (!token.IsCancellationRequested && !IsDisposed)
-                    artworkStatus.Text = "Artwork unavailable. Open Game artwork to retry or import an image.";
-                Logger.WriteLine("Game artwork preview failed: " + ex.GetType().Name);
-            }
-
-            async Task ShowCoverAsync()
-            {
-                var image = await CosmicArtwork.ReadCachedAsync(path, CosmicArtwork.Kind.Cover, token);
-                if (token.IsCancellationRequested || IsDisposed)
-                {
-                    image?.Dispose();
-                    return;
-                }
-                cover.Image?.Dispose();
-                cover.Image = image;
-                cover.Visible = image != null;
-                artworkStatus.Text = image == null ? "No cover matched. Search or import artwork." : "";
-                artworkStatus.Visible = image == null;
-            }
-        }
-
-        void RefreshSelection()
-        {
-            var selected = list.SelectedItem as CosmicShortcut;
-            launch.Enabled = selected != null && !launching;
-            remove.Enabled = assign.Enabled = selected != null;
-            artwork.Enabled = selected != null;
-            if (!games) return;
-            profiles.SelectedValue = selected?.Profile ?? -1;
-            if (profiles.SelectedIndex < 0) profiles.SelectedIndex = 0;
-        }
-
-        void RefreshList(int index)
-        {
-            updatingList = true;
-            list.BeginUpdate();
-            try
-            {
-                list.Items.Clear();
-                list.Items.AddRange(entries.Cast<object>().ToArray());
-                list.SelectedIndex = index;
-            }
-            finally
-            {
-                list.EndUpdate();
-                updatingList = false;
-            }
-            RefreshSelection();
-            if (games) _ = RefreshArtworkAsync();
-        }
-
-        profiles.DisplayMember = "Value";
-        profiles.ValueMember = "Key";
-        list.SelectedIndexChanged += async (_, _) =>
-        {
-            if (updatingList) return;
-            RefreshSelection();
-            if (games) await RefreshArtworkAsync();
-        };
-        void RefreshProfiles()
-        {
-            var prior = profiles.SelectedValue ?? (list.SelectedItem as CosmicShortcut)?.Profile ?? -1;
-            var choices = Modes.GetDictonary().Prepend(new KeyValuePair<int, string>(-1, "Use current profile")).ToArray();
-            if (profiles.DataSource is KeyValuePair<int, string>[] existing && existing.SequenceEqual(choices)) return;
-            profiles.DataSource = choices;
-            profiles.SelectedValue = prior;
-            if (profiles.SelectedIndex < 0) profiles.SelectedIndex = 0;
-        }
-        if (games) RefreshProfiles();
-        RefreshList(entries.Count == 0 ? -1 : 0);
-
-        string addText = games ? "Add game executable" : "Add application";
-        var add = CreateHudLink(addText, addText);
-        add.Height = HudPixels(30);
-        add.Click += async (_, _) =>
-        {
-            using var picker = new OpenFileDialog
-            {
-                Filter = "Windows executables (*.exe)|*.exe", CheckFileExists = true, RestoreDirectory = true,
-                InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles)
-            };
-            if (GHelper.UI.ScreenNavigation.Pick(this, picker) != DialogResult.OK) return;
-            string path = picker.FileName;
-            add.Enabled = false;
-            try
-            {
-                int index = entries.FindIndex(item => string.Equals(item.Path, path, StringComparison.OrdinalIgnoreCase));
-                if (index < 0)
-                {
-                    if (games && new GameLibrary().Games().Any(item =>
-                        item.ImportIdentity.Equals(new LibraryGame(path, null, null).ImportIdentity, StringComparison.OrdinalIgnoreCase)))
-                    {
-                        ShowMessage("That game is already in your library.", "Add game executable");
+                        var current = ReadShortcuts(out var failure);
+                        if (failure == null && current.Remove(item)) Save(current);
+                        removing = false;
+                        Render();
+                        add.Focus();
                         return;
                     }
-                    string? product = games ? await Task.Run(() => ReadGameTitle(path)) : null;
-                    if (IsDisposed) return;
-                    index = entries.Count;
-                    entries.Add(new CosmicShortcut(path, null, product));
-                    Save();
-                    if (games)
-                    {
-                        if (fullscreenLibrary is { IsDisposed: false }) fullscreenLibrary.QueueHudGame(path);
-                        else LibraryMediaQueue.EnqueueHudGame(path);
-                    }
-                }
-                RefreshList(index);
+                    await LaunchSideHubShortcutAsync(item.Path, item.Profile, name, false);
+                };
+                int index = grid.Controls.Count;
+                grid.Controls.Add(tile, index % 3, index / 3);
             }
-            finally
-            {
-                if (!IsDisposed) add.Enabled = true;
-            }
-        };
-        var controls = new List<Control> { list, launch, add, remove };
-        if (games)
-        {
-            artwork.Click += async (_, _) =>
-            {
-                int index = list.SelectedIndex;
-                if (index < 0) return;
-                artworkOperation?.Cancel();
-                var game = entries[index];
-                using var dialog = new CosmicArtworkDialog(game.Path, game.ToString());
-                if (GHelper.UI.ScreenNavigation.Show(this, dialog) == DialogResult.OK && dialog.GameTitle.Length > 0 && dialog.GameTitle != game.ToString())
-                {
-                    entries[index] = game with { Title = dialog.GameTitle };
-                    attemptedArtwork.Remove(game.Path);
-                    Save();
-                    RefreshList(index);
-                }
-                await RefreshArtworkAsync(automaticallyFetch: false);
-            };
-            list.VisibleChanged += async (_, _) =>
-            {
-                if (list.Visible) RefreshProfiles();
-                await RefreshArtworkAsync();
-            };
-            Disposed += (_, _) =>
-            {
-                artworkOperation?.Cancel();
-                artworkOperation?.Dispose();
-                cover.Image?.Dispose();
-            };
-            controls.InsertRange(1, [cover, artworkStatus, artwork]);
-            controls.AddRange([profiles, assign]);
+            grid.ResumeLayout(true);
+            QueueHudLayout();
         }
-        AddHudSection(CosmicStack(controls.ToArray()), page, games ? HudGlyph.Controller : HudGlyph.Shortcuts, title);
-    }
-
-    private static string? ReadGameTitle(string path)
-    {
-        try { return FileVersionInfo.GetVersionInfo(path).ProductName; }
-        catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
-        { return null; }
+        add.Click += (_, _) =>
+        {
+            using var picker = new OpenFileDialog { Filter = "Windows executables (*.exe)|*.exe",
+                CheckFileExists = true, RestoreDirectory = true, InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) };
+            if (ScreenNavigation.Pick(this, picker) != DialogResult.OK) return;
+            var items = ReadShortcuts(out var error);
+            if (error != null) { ShowMessage(error, "Could not read shortcuts"); return; }
+            int index = items.FindIndex(x => string.Equals(x.Path, picker.FileName, StringComparison.OrdinalIgnoreCase));
+            if (index < 0)
+            {
+                index = items.Count;
+                items.Add(new CosmicShortcut(picker.FileName, null));
+                Save(items);
+            }
+            start = index / capacity * capacity;
+            Render();
+            if (grid.Controls.Count > index - start) grid.Controls[index - start].Focus();
+        };
+        remove.Click += (_, _) => { removing = !removing; Render(); };
+        prev.Click += (_, _) => { start -= capacity; Render(); };
+        next.Click += (_, _) => { start += capacity; Render(); };
+        section.VisibleChanged += (_, _) =>
+        {
+            if (!section.Visible) { if (removing) snapshot = null; removing = false; return; }
+            if (snapshot == null || snapshot != AppConfig.GetString("cosmic_shortcuts", "[]")) Render();
+        };
+        AddHudSection(section, HudPage.Shortcuts, HudGlyph.Shortcuts, "Application Shortcuts", fullWidth: true);
     }
 
     private Panel CosmicStack(params Control[] controls)
@@ -1292,39 +1212,16 @@ public partial class SettingsForm
         menu.Items.Add("Lock Windows", null, (_, _) => NativeMethods.LockScreen());
         menu.Items.Add("Finish downloads with screen off", null, async (_, _) => await FinishDownloadsWithScreenOffAsync());
         menu.Items.Add("Quick Resume…", null, (_, _) => OpenManagedSleepSettings());
-        menu.Items.Add("Sleep", null, async (_, _) => await SuspendWindowsAsync(PowerState.Suspend));
-        menu.Items.Add("Hibernate", null, async (_, _) => await SuspendWindowsAsync(PowerState.Hibernate));
-        menu.Items.Add("Restart", null, (_, _) => RequestWindowsShutdown(true));
-        menu.Items.Add("Shut down", null, (_, _) => RequestWindowsShutdown(false));
+        void Power(string label, PowerChoice choice) => menu.Items.Add(label,null,async (_,_) =>
+        {
+            try { await DirectPower.Run(choice); }
+            catch(Exception ex) { Program.toast.RunToast(ex.Message); }
+        });
+        Power("Sleep", PowerChoice.Sleep);
+        Power("Hibernate", PowerChoice.Hibernate);
+        Power("Restart", PowerChoice.Restart);
+        Power("Shut down", PowerChoice.Shutdown);
         return menu;
     }
 
-    private async Task SuspendWindowsAsync(PowerState state)
-    {
-        string action = state == PowerState.Hibernate ? "hibernate" : "sleep";
-        if (ShowMessage($"Put Windows into {action}?", "Power", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
-        await QuickResumeSession.PrepareSleepAsync();
-        bool accepted = false;
-        try { accepted = Application.SetSuspendState(state, false, false); }
-        finally
-        {
-            if (!accepted) QuickResumeSession.ResumeAfterSleep();
-        }
-        if (!accepted) ShowMessage($"Windows did not accept the {action} request.", "Power");
-    }
-
-    private void RequestWindowsShutdown(bool restart)
-    {
-        string prompt = restart ? "Restart Windows now?" : "Shut down Windows now?";
-        if (ShowMessage(prompt, "Power", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
-        try
-        {
-            Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "shutdown.exe"),
-                restart ? "/r /t 0" : "/s /t 0") { CreateNoWindow = true, UseShellExecute = false })?.Dispose();
-        }
-        catch (Exception ex)
-        {
-            ShowMessage(ex.Message, "Power");
-        }
-    }
 }

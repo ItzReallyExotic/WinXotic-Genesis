@@ -562,7 +562,7 @@ internal partial class GenesisFullscreenView
             card.VerticalContentAlignment = W.VerticalAlignment.Stretch;
             card.Padding = new W.Thickness(2);
             card.Margin = new W.Thickness(0);
-            card.ToolTip = item.Name + TrailerTip(item);
+            System.Windows.Automation.AutomationProperties.SetHelpText(card, item.Name + TrailerTip(item));
             card.Tag = "ShelfItem";
             card.IsTabStop = offset >= minBase && offset <= maxBase;
             track.Children.Add(card);
@@ -860,7 +860,7 @@ internal partial class GenesisFullscreenView
             if (string.Equals(source.Game.Path, item.Path, StringComparison.OrdinalIgnoreCase)) continue;
             source.Game = item;
             source.Caption.Text = item.Name;
-            source.Card.ToolTip = item.Name + TrailerTip(item);
+            System.Windows.Automation.AutomationProperties.SetHelpText(source.Card, item.Name + TrailerTip(item));
             System.Windows.Automation.AutomationProperties.SetName(source.Card, "Browse " + item.Name);
             LoadGameArt(source.Cover, item, 480, CosmicArtwork.Kind.Cover);
         }

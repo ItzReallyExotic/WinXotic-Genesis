@@ -50,13 +50,18 @@ namespace GHelper.Ally
         private Overlay.EtwFpsMonitor? pulseFrames;
         private int pulsePid;
         private string? memoryKey;
-        private (bool ac, int goal, int refresh) context;
+        private (bool ac, int goal, int refresh, int width, int height) context;
+        private int priorProven;
+        private string? legacyKey;
         internal string ForgetPulseMinimum()
         {
             lock (PowerGate)
             {
                 if (!autoTDP || memoryKey == null) return "Start Pulse with a game in focus first.";
                 if (!PulseMemory.Save(PulseMemory.Folder, memoryKey, 0)) return "Could not reset Pulse memory.";
+                PulseMemory.Save(PulseMemory.Folder, memoryKey + "-start", 0);
+                if (legacyKey != null) PulseMemory.Save(PulseMemory.Folder, legacyKey, 0);
+                priorProven = 0;
                 pulse.LoadMinimum(0);
                 budget.Reset();
                 pulseStatus = "Learning";
@@ -86,8 +91,31 @@ namespace GHelper.Ally
         private bool measuring;
         internal const string BudgetKey = "pulse_battery_watts";
         internal static int BudgetWatts => AppConfig.Get(BudgetKey, 0) is int watts && watts is >= 12 and <= 35 ? watts : 0;
-        internal int ActiveBudget => SystemInformation.PowerStatus.PowerLineStatus != PowerLineStatus.Offline ? 0 :
-            autoTDP ? BudgetWatts : 0;
+        private volatile int runtimeBudget;
+        internal int ActiveBudget => SystemInformation.PowerStatus.PowerLineStatus != PowerLineStatus.Offline || !autoTDP ? 0 :
+            BudgetWatts > 0 ? BudgetWatts : runtimeBudget;
+        private long nextEnergy, endEnergy;
+        private int plannedHours;
+        private void UpdateEnergy()
+        {
+            if (Environment.TickCount64 < nextEnergy) return;
+            nextEnergy = Environment.TickCount64 + 10000;
+            runtimeBudget = 0;
+            if (!AppConfig.Is("pulse_runtime_enabled") || SystemInformation.PowerStatus.PowerLineStatus != PowerLineStatus.Offline)
+            { plannedHours = 0; return; }
+            int hours = AppConfig.Get("cosmic_battery_target_hours",0);
+            if (hours is < 1 or > 6) { plannedHours = 0; return; }
+            if (plannedHours != hours)
+            {
+                plannedHours = hours;
+                endEnergy = Environment.TickCount64 + hours * 3600000L;
+            }
+            double remainingHours = (endEnergy - Environment.TickCount64) / 3600000d;
+            if (remainingHours <= 0) return;
+            var pack = HardwareControl.EnergyNow();
+            var usable = Battery.BatteryIntelligence.Usable(pack.remaining, pack.full, AppConfig.Get("runtime_reserve",10));
+            if (usable.HasValue) runtimeBudget = Math.Clamp((int)Math.Min(100,usable.Value / remainingHours), 1, 100);
+        }
         private void RefreshMonitoring()
         {
             bool enabled = _mode == ControllerMode.Auto || autoTDP;
@@ -402,20 +430,21 @@ namespace GHelper.Ally
                 int goal = autoTDP ? AppConfig.Get("cosmic_target_fps", 0) : 0;
                 if (goal is < 30 or > 120) goal = fpsLimit;
                 GetWindowThreadProcessId(GetForegroundWindow(), out int front);
-                float tail = 0;
+                float tail = 0, p99 = 0, low = 0;
                 bool ownMenu = front == Environment.ProcessId || front == 0;
                 var monitor = pulseFrames;
-                if (!ownMenu && monitor != null)
+                if (!ownMenu && monitor != null && !AppConfig.Is(AppConfig.AntiCheatMode))
                 {
                     monitor.TargetPid = front;
                     var pacing = monitor.ReadPacing();
-                    if (pacing.Fps > 0) { fps = pacing.Fps; tail = pacing.P95; }
+                    if (pacing.Fps > 0) { fps = pacing.Fps; tail = pacing.P95; p99 = pacing.P99; low = pacing.Low; }
                 }
                 int refresh = BudgetFps(0);
+                UpdateEnergy();
                 int watts = ActiveBudget;
                 int protectFps = watts > 0 && fps > 0 ? BudgetFps(goal) : 0;
                 decimal? draw = null;
-                if (watts > 0 && float.IsFinite(fps) && fps > 0)
+                if (!ownMenu && SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Offline)
                 {
                     try { draw = -Program.acpi.GetBatteryDischarge(); }
                     catch (Exception) { draw = null; }
@@ -430,18 +459,28 @@ namespace GHelper.Ally
                     // a startup limit so a saved floor isn't briefly undercut.
                     if (ownMenu) return;
                     int ceiling = PulseCeiling();
+                    var size = Screen.PrimaryScreen?.Bounds.Size ?? Size.Empty;
                     var current = (SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Online,
-                        goal is >= 30 and <= 120 ? goal : 0, refresh);
+                        goal is >= 30 and <= 120 ? goal : 0, refresh, size.Width, size.Height);
                     if (pulsePid != front || current != context)
                     {
                         pulsePid = front;
                         context = current;
-                        var pulseGame = PulseMemory.Identify(front);
-                        memoryKey = pulseGame == null ? null : PulseMemory.Key(pulseGame, context.ac, goal, refresh);
+                        var pulseGame = Library.QuickResumeSession.Identity(front, PulseMemory.Identify(front));
+                        legacyKey = pulseGame == null ? null : PulseMemory.Key(pulseGame, context.ac, goal, refresh);
+                        memoryKey = legacyKey == null ? null : PulseMemory.ContextKey(legacyKey, size.Width, size.Height);
+                        SessionReport.Begin(memoryKey);
                         int saved = memoryKey == null ? 0 : PulseMemory.Read(PulseMemory.Folder, memoryKey, ceiling);
+                        if (saved == 0 && legacyKey != null && memoryKey != null)
+                        {
+                            saved = PulseMemory.Read(PulseMemory.Folder, legacyKey, ceiling);
+                            if (saved > 0 && PulseMemory.Save(PulseMemory.Folder, memoryKey, saved))
+                                PulseMemory.Save(PulseMemory.Folder, legacyKey, 0);
+                        }
+                        priorProven = memoryKey == null ? 0 : PulseMemory.Read(PulseMemory.Folder, memoryKey + "-start", ceiling);
                         pulse.LoadMinimum(saved);
                         budget.Reset();
-                        pulseAllowance = Math.Min(ceiling, pulse.Initial);
+                        pulseAllowance = Math.Min(ceiling, saved > 0 || priorProven == 0 ? pulse.Initial : priorProven);
                         if (saved > 0) Logger.WriteLine($"Pulse restored {saved} W minimum");
                     }
                     int priorMinimum = pulse.Minimum;
@@ -451,10 +490,18 @@ namespace GHelper.Ally
                         bool stored = PulseMemory.Save(PulseMemory.Folder, memoryKey, pulse.Minimum);
                         Logger.WriteLine($"Pulse minimum {pulse.Minimum} W, saved={stored}");
                     }
+                    if (memoryKey != null && pulse.Proven > 0 && pulse.Proven != priorProven)
+                    {
+                        priorProven = pulse.Proven;
+                        PulseMemory.Save(PulseMemory.Folder, memoryKey + "-start", priorProven);
+                    }
                     if (pulse.Goal > 0) protectFps = pulse.Goal;
-                    int target = budget.Apply(pulseAllowance, watts, draw, tail > 1350f / Math.Max(1, protectFps) ? 0 : fps,
+                    int target = budget.Apply(pulseAllowance, pulse.Settling || pulse.Decision == "Waiting for gameplay" ? 0 : watts, draw, tail > 1350f / Math.Max(1, protectFps) ? 0 : fps,
                         protectFps, usage, cpu, apu);
                     target = pulse.Protect(target, ceiling);
+                    SessionReport.Add(new(Environment.TickCount64, float.IsFinite(fps) ? fps : 0, p99, low,
+                        apu is > 0 and < 100 ? apu.Value : 0, draw is > 0 and < 200 ? (float)draw : 0,
+                        target, usage ?? -1, target < pulseAllowance ? "Battery target" : pulse.Decision));
                     pulseStatus = pulse.Status + (pulse.Minimum > 0 ? $" · Min {pulse.Minimum} W" :
                         tail > 0 ? $" · p95 {tail:F1} ms" : "");
                     if (target != tdpCurrent || pulse.Status.StartsWith("No FPS") && pulsePid != 0 && !reportedMissing)
@@ -508,6 +555,10 @@ namespace GHelper.Ally
             {
                 if (!autoTDP) return;
                 autoTDP = false;
+                plannedHours = runtimeBudget = 0;
+                nextEnergy = 0;
+                TrayRecovery.PulseActive(false);
+                SessionReport.Finish();
                 var old = pulseFrames;
                 pulseFrames = null;
                 if (old != null) _ = Task.Run(old.Dispose);
@@ -545,11 +596,35 @@ namespace GHelper.Ally
                     memoryKey = null;
                     pulseAllowance = PulsePolicy.StartWatts;
                     budget.Reset();
-                    nextSample = 0;
+                    runtimeBudget = 0;
+                    nextEnergy = nextSample = 0;
                     tdpCurrent = -1;
                     pulsePid = 0;
                     reportedMissing = false;
                     pulseStatus = "Learning";
+                    autoTDP = true;
+                    TrayRecovery.PulseActive(true);
+                    UpdateFrameMonitoring();
+                    TdpTelemetry.Invalidate();
+                }
+                RefreshMonitoring();
+            }
+            settings.VisualiseAutoTDP(autoTDP);
+        }
+
+        internal void UpdateFrameMonitoring()
+        {
+            lock (PowerGate)
+            {
+                if (!autoTDP || AppConfig.Is(AppConfig.AntiCheatMode))
+                {
+                    var old = pulseFrames;
+                    pulseFrames = null;
+                    if (old != null) _ = Task.Run(old.Dispose);
+                    return;
+                }
+                if (pulseFrames == null)
+                {
                     var monitor = new Overlay.EtwFpsMonitor();
                     pulseFrames = monitor;
                     _ = Task.Run(() =>
@@ -557,12 +632,8 @@ namespace GHelper.Ally
                         try { monitor.Start(); }
                         catch (Exception ex) { Logger.WriteLine("Pulse using AMD FPS fallback: " + ex.Message); }
                     });
-                    autoTDP = true;
-                    TdpTelemetry.Invalidate();
                 }
-                RefreshMonitoring();
             }
-            settings.VisualiseAutoTDP(autoTDP);
         }
 
         public void Init()
@@ -597,7 +668,7 @@ namespace GHelper.Ally
             if (toast) Program.toast.RunToast("FPS Limit " + (fpsLimit <= 120 ? fpsLimit : "OFF"));
         }
 
-        internal int ReadFrameLimit() => amdControl.GetFPSLimit();
+        internal int ReadFrameLimit() => amdControl.GetFPSLimit(true);
 
         internal bool TrySetFrameLimit(int limit)
         {
@@ -922,6 +993,7 @@ namespace GHelper.Ally
         private void SetMode(ControllerMode mode, bool init = false)
         {
 
+            bool showMode = !init && _mode != mode;
             _mode = mode;
             AppConfig.Set("controller_mode", (int)mode);
 
@@ -930,6 +1002,7 @@ namespace GHelper.Ally
             RefreshMonitoring();
 
             settings.VisualiseController(mode);
+            if (showMode) Program.toast?.RunToast(mode.ToString(), ToastIcon.Controller);
         }
 
 
@@ -938,12 +1011,12 @@ namespace GHelper.Ally
             if (_applyMode == ControllerMode.Gamepad)
             {
                 SetMode(ControllerMode.Mouse);
-                Program.toast.RunToast("Mouse", ToastIcon.Controller);
+
             }
             else
             {
                 SetMode(ControllerMode.Gamepad);
-                Program.toast.RunToast("Gamepad", ToastIcon.Controller);
+
             }
         }
 

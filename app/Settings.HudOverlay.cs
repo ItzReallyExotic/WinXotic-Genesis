@@ -86,11 +86,59 @@ public partial class SettingsForm
         HudSetForegroundWindow(returnWindow);
     }
 
+    private Library.QuickResumeSession? menuPause;
+    private int releaseGeneration;
+    private async void UpdateOfflinePause(bool opening)
+    {
+        int ticket = ++releaseGeneration;
+        try
+        {
+            if (opening && !AppConfig.Is(AppConfig.AntiCheatMode) &&
+                Library.QuickResumeSession.Current is { PauseOnHub:true } game &&
+                game.GameId == returnOwner && !game.Suspended)
+            {
+                menuPause = game;
+                await game.SuspendAsync();
+                return;
+            }
+            if (menuPause is not { } paused || opening && paused.PauseOnHub) return;
+            // Give the closing button a chance to return to neutral. Never wait indefinitely.
+            for (int i = 0; i < 20 && Library.LibraryGamepad.Read() != 0; i++) await Task.Delay(25);
+            if (releaseGeneration == ticket && menuPause == paused)
+            {
+                menuPause = null;
+                paused.Resume();
+            }
+        }
+        catch (Exception ex)
+        {
+            try { menuPause?.Resume(); } catch { }
+            menuPause = null;
+            Logger.WriteLine("Offline menu pause unavailable: " + ex.GetType().Name);
+        }
+    }
+
+    private void ToggleMenuPause()
+    {
+        var game = Library.QuickResumeSession.Current;
+        if (game == null || game.GameId != returnOwner || AppConfig.Is(AppConfig.AntiCheatMode))
+        {
+            Program.toast.RunToast("Requires a tracked offline game and compatibility mode off");
+            return;
+        }
+        game.PauseOnHub = !game.PauseOnHub;
+        UpdateOfflinePause(game.PauseOnHub);
+        Program.toast.RunToast(game.PauseOnHub ? "Pause on menu for this session" : "Pause on menu off");
+    }
+
+    private bool gameInputReady;
     private void SetHudInput(bool enabled)
     {
         try
         {
+            Library.PadBridge.Menu = enabled;
             int result = WinXoticGamepadFocus(enabled);
+            gameInputReady = enabled && result >= 0;
             Logger.WriteLine($"GameInput foreground policy enabled={enabled} 0x{result:X8}");
         }
         catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
@@ -101,7 +149,12 @@ public partial class SettingsForm
 
     private void InitializeHudOverlayGuard()
     {
-        VisibleChanged += (_, _) => SetHudInput(Visible);
+        VisibleChanged += (_, _) => { SetHudInput(Visible); UpdateOfflinePause(Visible); };
+        Deactivate += (_, _) =>
+        {
+            if ((menuPause != null || menuCap > 0) && !IsDisposed && IsHandleCreated)
+                BeginInvoke(() => { if (!ContainsFocus && Form.ActiveForm == null) { ReleaseMenuCap(); UpdateOfflinePause(false); } });
+        };
         Disposed += (_, _) => SetHudInput(false);
         try
         {

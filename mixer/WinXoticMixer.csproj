@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <DefineConstants>$(DefineConstants);MIXER_DESKTOP</DefineConstants>
+    <ApplicationIcon>../app/favicon.ico</ApplicationIcon>
+    <Version>1.0.0</Version>
+    <Product>WinXotic Mixer</Product>
+    <AssemblyName>WinXoticMixer</AssemblyName>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../app/MixerAppPolicy.cs"/>
+    <Compile Include="../app/MixerDsp.cs;../app/MixerRecovery.cs;../app/Settings.MixerRecovery.cs;../app/MixerDefaultsBackup.cs;../app/MixerWorker.cs"/>
+    <Compile Include="../app/MixerProfileStore.cs;../app/Settings.MixSources.cs"/>
+    <Compile Include="../app/MixerSystemEndpoint.cs"/>
+    <Compile Include="../app/Settings.AudioMixer.cs;../app/Settings.MixDesk.cs;../app/Settings.MixerDevices.cs;../app/MixerMicrophone.cs;../app/Settings.Creator.cs;../app/Settings.SystemSounds.cs;../app/Settings.MicFilter.cs;../app/VoiceCleaner.cs;../app/MicMeter.cs;../app/MixerChrome.cs;../app/CreatorFeeds.cs;../app/UI/Slider.cs;../app/UI/HudDrawing.cs"/>
+    <Content Include="../app/RNNoise-LICENSE.txt" Link="RNNoise-LICENSE.txt" CopyToOutputDirectory="PreserveNewest"/>
+    <PackageReference Include="NAudio" Version="2.4.0"/>
+    <PackageReference Include="YellowDogMan.RRNoise.NET" Version="[0.1.9]"/>
+  </ItemGroup>
+</Project>

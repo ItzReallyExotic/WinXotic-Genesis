@@ -5,7 +5,7 @@ namespace GHelper.UI
     internal enum HudGlyph
     {
         None, Crown, Home, Power, Controller, Tools, Settings, Display, Frames, Chip, Scale, Sun, Battery, Keyboard,
-        Capture, Social, Media, Shortcuts, Browser, Shutdown, Streaming, Layers
+        Capture, Social, Media, Shortcuts, Browser, Shutdown, Streaming, Layers, Mixer
     }
 
     internal sealed record HudButtonAppearance(HudGlyph Icon, Color Surface, Color Selected, Color Border,
@@ -13,7 +13,18 @@ namespace GHelper.UI
 
     internal static class HudDrawing
     {
-        internal static void Surface(Graphics graphics, Rectangle bounds, int radius, Color fill, Color edge)
+        // Match GenesisFullscreenView.xaml Glass, Lit and Edge stops without a second animation loop.
+        private static readonly ColorBlend Glass = new(4) {
+            Colors = [Color.FromArgb(26,48,84), Color.FromArgb(9,21,42), Color.FromArgb(5,10,25), Color.FromArgb(18,34,66)],
+            Positions = [0f,.17f,.75f,1f] };
+        private static readonly ColorBlend Lit = new(4) {
+            Colors = [Color.FromArgb(113,70,255), Color.FromArgb(9,87,128), Color.FromArgb(6,25,56), Color.FromArgb(0,185,204)],
+            Positions = [0f,.25f,.67f,1f] };
+        private static readonly ColorBlend Edge = new(3) {
+            Colors = [Color.FromArgb(119,235,255), Color.FromArgb(38,83,129), Color.FromArgb(120,73,204)],
+            Positions = [0f,.56f,1f] };
+        internal static void Surface(Graphics graphics, Rectangle bounds, int radius, Color fill, Color edge,
+            bool lit = false, bool hover = false)
         {
             if (bounds.Width < 2 || bounds.Height < 2) return;
             var rect = new RectangleF(bounds.X + .5f, bounds.Y + .5f, bounds.Width - 1f, bounds.Height - 1f);
@@ -25,6 +36,23 @@ namespace GHelper.UI
             path.AddArc(rect.X, rect.Bottom - diameter, diameter, diameter, 90, 90);
             path.CloseFigure();
             graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            if (!SystemInformation.HighContrast && edge.A != 0 && fill.GetBrightness() < .55f && bounds.Height >= 22)
+            {
+                using var panel = new LinearGradientBrush(rect,Color.Black,Color.White,lit ? 44f : 80f);
+                panel.InterpolationColors = lit ? Lit : Glass;
+                graphics.FillPath(panel,path);
+                if (hover && !lit)
+                {
+                    using var tint = new SolidBrush(Color.FromArgb(172,29,66,101));
+                    graphics.FillPath(tint,path);
+                }
+                using var border = new LinearGradientBrush(rect,Color.Black,Color.White,50f) { InterpolationColors = Edge };
+                using var outline = lit || hover ? new Pen(lit ? Color.FromArgb(79,255,255) : Color.FromArgb(125,247,255),lit ? 2f : 1f)
+                    : new Pen(border);
+                outline.Alignment = PenAlignment.Inset;
+                graphics.DrawPath(outline,path);
+                return;
+            }
             using var brush = new LinearGradientBrush(rect, RButton.Shift(fill, Color.White, .035f), fill, LinearGradientMode.Vertical);
             graphics.FillPath(brush, path);
             if (edge.A == 0) return;
@@ -133,6 +161,14 @@ namespace GHelper.UI
                     graphics.DrawEllipse(pen, 14, 5, 6, 6);
                     graphics.DrawArc(pen, 2, 12, 12, 11, 180, 180);
                     graphics.DrawArc(pen, 13, 13, 9, 9, 180, 180);
+                    break;
+                case HudGlyph.Mixer:
+                    foreach (var (x, y) in new[] { (5, 8), (12, 16), (19, 6) })
+                    {
+                        graphics.DrawLine(pen, x, 3, x, y-2);
+                        graphics.DrawLine(pen, x, y+2, x, 21);
+                        graphics.DrawEllipse(pen, x-2, y-2, 4, 4);
+                    }
                     break;
                 case HudGlyph.Media:
                     Line(new(8, 18), new(8, 5), new(20, 2), new(20, 15));

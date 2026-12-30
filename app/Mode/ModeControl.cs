@@ -149,6 +149,7 @@ namespace GHelper.Mode
 
         private void ApplyMode(int oldMode, int mode, bool notify, bool persist)
         {
+            GHelper.Ally.SessionReport.Note($"Profile {oldMode} → {mode}");
 
             if (!Modes.Exists(mode)) mode = 0;
 

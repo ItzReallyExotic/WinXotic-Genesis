@@ -15,6 +15,19 @@ internal static class Program
     [STAThread]
     static void Main(string[] args)
     {
+        foreach (var choice in Enum.GetValues<GHelper.PowerChoice>())
+        {
+            var calls = new List<string>();
+            GHelper.DirectPower.Dispatch(choice,()=>{calls.Add("prepare");return Task.CompletedTask;},
+                state=>{calls.Add(state.ToString());return true;},()=>calls.Add("resume"),calls.Add).GetAwaiter().GetResult();
+            string expected = choice switch { GHelper.PowerChoice.Sleep=>"prepare,Suspend",GHelper.PowerChoice.Hibernate=>"prepare,Hibernate",
+                GHelper.PowerChoice.Restart=>"/r /t 0",_=>"/s /t 0" };
+            Check(string.Join(",",calls)==expected,"direct "+choice+" exactly once without forced app closure");
+        }
+        bool resumed = false;
+        try { GHelper.DirectPower.Dispatch(GHelper.PowerChoice.Sleep,()=>Task.CompletedTask,_=>false,()=>resumed=true,_=>throw new Exception()).GetAwaiter().GetResult(); }
+        catch(IOException) { }
+        Check(resumed,"declined sleep resumes tracked session");
         // All write paths use an in-memory power plan, never the native adapter.
         Guid plan=Guid.NewGuid(), active=plan;
         int ac=4, dc=1, writes=0, activations=0;

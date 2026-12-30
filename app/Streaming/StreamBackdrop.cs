@@ -30,7 +30,7 @@ internal sealed class StreamBackdrop : ListBox
         ItemHeight = 36;
         Font = UI.CosmicTypography.Command;
         SelectedIndexChanged += (_, _) => Invalidate();
-        BackColor = Color.FromArgb(17, 19, 28);
+        BackColor = Color.FromArgb(3, 7, 19);
         timer.Tick += async (_, _) => await UpdateFrame();
     }
 
@@ -179,9 +179,8 @@ internal sealed class StreamBackdrop : ListBox
             row.Inflate(-5, -2);
             if (selected)
             {
-                using var highlight = new SolidBrush(Color.FromArgb(180, 16, 55, 65));
+                using var highlight = new SolidBrush(Focused ? Color.FromArgb(210, 16, 75, 90) : Color.FromArgb(180, 16, 55, 65));
                 e.Graphics.FillRectangle(highlight, row);
-                if (Focused) ControlPaint.DrawFocusRectangle(e.Graphics, row, Color.White, Color.FromArgb(16, 55, 65));
             }
             row.Inflate(-inset, 0);
             TextRenderer.DrawText(e.Graphics, GetItemText(Items[index]), Font, row,

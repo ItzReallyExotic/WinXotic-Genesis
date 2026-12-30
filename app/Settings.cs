@@ -64,6 +64,7 @@ namespace GHelper
         {
 
             InitializeComponent();
+            StartSystemWatch();
             InitTheme(true);
 
             gpuControl = new GPUModeControl(this);
@@ -1620,11 +1621,12 @@ namespace GHelper
                 var target = capture.Target;
                 var binding = LosslessScalingHotkey.Current();
                 var chord = binding.Chord;
-                bool known = new Library.GameLibrary().Games().SelectMany(Library.LibraryLauncher.Actions)
+                bool tracked = Library.QuickResumeSession.Current?.GameId == target.Pid;
+                bool known = target.Eligible(tracked,false,File.Exists) || await Task.Run(() =>
+                    target.Eligible(false,new Library.GameLibrary().Games().SelectMany(Library.LibraryLauncher.Actions)
                     .Any(action => target.MatchesGame(action.TrackingExecutable,
-                        action.Kind is Library.LibraryActionKind.Emulator or Library.LibraryActionKind.Executable ? action.Target : null));
-                if (!known && ShowMessage($"Is {Path.GetFileName(target.Executable)} the game to receive {chord.Label}?",
-                    "Confirm game window", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+                        action.Kind is Library.LibraryActionKind.Emulator or Library.LibraryActionKind.Executable ? action.Target : null)),File.Exists));
+                if (!known) throw new InvalidOperationException("No recognized game in front. Open the Hub over a game or add it to the library.");
                 if (!target.IsCurrent || (!ContainsFocus && !PassiveOverlay) || AppConfig.Is(AppConfig.AntiCheatMode) || !scalingSession.Begin(capture)) return;
                 var hud = Handle;
                 if (Program.SideHubVisibility is { } visibilityController) visibilityController.Close("lossless-scaling");
@@ -1644,7 +1646,7 @@ namespace GHelper
             {
                 Logger.WriteLine("Lossless Scaling shortcut: " + ex.Message);
                 if (hidden) WinXoticHealth.Report("Lossless Scaling", "Action required", ex.Message);
-                else if (!IsDisposed) ShowMessage(ex.Message, "Lossless Scaling shortcut");
+                else if (!IsDisposed) Program.toast.RunToast(ex.Message);
             }
             finally { scalingSession.Finish(); sendingScalingShortcut = false; }
         }
@@ -2258,11 +2260,11 @@ namespace GHelper
         {
             if (InvokeRequired) { Invoke(() => VisualiseGPUMode(GPUMode)); return; }
 
-            if (toolTip.GetToolTip(pictureGPU) != (GPUModeControl.gpuError ?? ""))
+            if ((pictureGPU.AccessibleDescription ?? "") != (GPUModeControl.gpuError ?? ""))
             {
                 pictureGPU.BackgroundImage = GPUModeControl.gpuError is null ? Properties.Resources.icons8_video_card_32 : SystemIcons.Warning.ToBitmap();
                 pictureGPU.Cursor = GPUModeControl.gpuError is null ? Cursors.Default : Cursors.Hand;
-                toolTip.SetToolTip(pictureGPU, GPUModeControl.gpuError);
+                pictureGPU.AccessibleDescription = GPUModeControl.gpuError;
             }
 
             if (AppConfig.IsAlly())

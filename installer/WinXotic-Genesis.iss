@@ -46,16 +46,22 @@ SignedUninstallerDir={#SignedUninstallerOutput}
 Name: desktopicon; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"
 Name: startup; Description: "Start WinXotic Genesis and the Axiom background assistant when I sign in (local wake-word voice, controller-to-mouse control before the HUD opens)"; GroupDescription: "Startup:"
 Name: playstation; Description: "Set up Exotic PlayStation (official Chiaki-ng download, about 119 MB if needed)"; GroupDescription: "Optional streaming components:"
+Name: controllers; Description: "Open missing ViGEmBus and HidHide driver installers (administrator approval and restart may be required)"; GroupDescription: "Optional controller isolation:"; Flags: unchecked; Check: NeedsControllerSetup
 
 [Files]
-Source: "{#Payload}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Payload}\AudioSetup\vc_redist.x64.exe"; DestDir: "{app}\AudioSetup"; Flags: ignoreversion
+Source: "{#Payload}\ControllerSetup\ViGEmBus_1.22.0_x64_x86_arm64.exe"; DestDir: "{app}\ControllerSetup"; Flags: ignoreversion
+Source: "{#Payload}\ControllerSetup\HidHide_1.5.230_x64.exe"; DestDir: "{app}\ControllerSetup"; Flags: ignoreversion
+Source: "{#Payload}\*"; DestDir: "{app}"; Excludes: "vc_redist.x64.exe,ViGEmBus_1.22.0_x64_x86_arm64.exe,HidHide_1.5.230_x64.exe"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\{#ProductName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"
+Name: "{group}\Mixer audio setup"; Filename: "{app}\{#AppExe}"; Parameters: "--mixer-audio-setup"
 Name: "{group}\Uninstall {#ProductName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#ProductName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
+Filename: "{app}\{#AppExe}"; Parameters: "--mixer-audio-setup"; Description: "Check optional VB-Audio drivers and open setup"; Flags: postinstall unchecked skipifsilent waituntilterminated
 Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Description: "Launch {#ProductName}"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
@@ -65,6 +71,49 @@ Filename: "{app}\{#AppExe}"; Parameters: "remove-startup"; Flags: runhidden wait
 var
   LegacyUninstall: String;
   LegacyLocation: String;
+
+#include "MixerPrerequisites.iss"
+
+function DriverPresent(Name: String): Boolean;
+begin
+  Result := RegKeyExists(HKLM64, 'SYSTEM\CurrentControlSet\Services\' + Name) or
+    FileExists(ExpandConstant('{sys}\drivers\') + Name + '.sys');
+end;
+
+function NeedsControllerSetup: Boolean;
+begin
+  Result := not WizardSilent and (not DriverPresent('ViGEmBus') or not DriverPresent('HidHide'));
+end;
+
+function OfferDriver(Service, Filename, Expected: String): Boolean;
+var
+  ProgramPath: String;
+  Code: Integer;
+begin
+  Result := True;
+  if WizardSilent or DriverPresent(Service) then Exit;
+  Result := False;
+  ExtractTemporaryFile(Filename);
+  ProgramPath := ExpandConstant('{tmp}\') + Filename;
+  if CompareText(GetSHA256OfFile(ProgramPath), Expected) <> 0 then
+  begin
+    MsgBox(Service + ' integrity check failed. The driver was skipped.', mbError, MB_OK);
+    Exit;
+  end;
+  if not ShellExec('runas', ProgramPath, '/norestart', ExpandConstant('{tmp}'),
+                   SW_SHOWNORMAL, ewWaitUntilTerminated, Code) then Exit;
+  Result := (Code = 0) or (Code = 3010);
+end;
+
+procedure OfferControllers;
+begin
+  if WizardSilent or not WizardIsTaskSelected('controllers') or not NeedsControllerSetup then Exit;
+  if MsgBox('These optional system drivers can affect gamepad input. ViGEmBus is retired. HidHide can hide physical controllers when configured. Keep a keyboard or touch input available. Setup leaves isolation off and never removes a shared driver. Open the missing vendor installers now?',
+            mbConfirmation, MB_YESNO) <> IDYES then Exit;
+  if not OfferDriver('ViGEmBus', 'ViGEmBus_1.22.0_x64_x86_arm64.exe', '89220A7865076B342892F98865F3499FB7C4CFD673159E89D352C360FD014C6A') then Exit;
+  if not OfferDriver('HidHide', 'HidHide_1.5.230_x64.exe', 'F4BBBCB82E6258641B887C74BC81C4C5F66E4AA811808DFC304347687B7605F6') then Exit;
+  MsgBox('Restart Windows manually before testing controller isolation in Game tools. To undo driver changes, turn off device hiding first and use Windows Installed apps.', mbInformation, MB_OK);
+end;
 
 function ExtractExecutable(const Command: String): String;
 var
@@ -234,6 +283,7 @@ begin
   if CurStep <> ssPostInstall then Exit;
 
   VerifyIntelligencePayload;
+  OfferControllers;
 
   if MouseControlRequested and not StartupDisabledInConfig then
   begin

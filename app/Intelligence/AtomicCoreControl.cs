@@ -53,7 +53,6 @@ public sealed class AtomicCoreControl : WC.UserControl
         Cursor = System.Windows.Input.Cursors.Hand;
         AutomationProperties.SetName(this, "Axiom Intelligence");
         AutomationProperties.SetHelpText(this, "Open Axiom Intelligence");
-        ToolTip = "Axiom Intelligence";
         SnapsToDevicePixels = true;
         UseLayoutRounding = true;
         Content = new WC.Viewbox { Stretch = WM.Stretch.Uniform, Child = root };

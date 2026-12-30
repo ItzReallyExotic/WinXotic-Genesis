@@ -7,6 +7,14 @@ void Check(bool ok,string label)
     Console.WriteLine("PASS "+label);
 }
 var target=new Target((nint)10,12,101,"example.exe");
+var native = target with { Pid = Environment.ProcessId+1, Executable=@"C:\Steam\steamapps\common\Example\Example-game.exe" };
+Check(native.Eligible(false,false,_=>false),"external game layout");
+Check((native with {Executable=@"C:\Game\Binaries\Win64\Game-Win64-Shipping.exe"}).Eligible(false,false,_=>false),"Unreal game layout");
+foreach(string n in new[]{"WinXoticGenesis","LosslessScaling","explorer","chrome","steam","GameLauncher"})
+    Check(!(native with {Executable=@"C:\Apps\"+n+".exe"}).Eligible(true,true,_=>true),"blocked "+n);
+var unknown=native with {Executable=@"C:\Apps\Other.exe"};
+Check(!unknown.Eligible(false,false,_=>false) && unknown.Eligible(true,false,_=>false) && unknown.Eligible(false,true,_=>false),"only known target");
+Check(!(native with {Pid=Environment.ProcessId}).Eligible(true,true,_=>true),"self rejected");
 int sent=0;
 Action submit=()=>sent++;
 Check(await Target.WaitForTargetAsync(target,()=>target,()=>true,submit) && sent==1,"one dispatch to stable target");
@@ -52,7 +60,7 @@ if(args.Contains("--guards"))
     Blocked(()=>LosslessScalingHotkey.DispatchChecked(approved,()=>{eligible=false;return approved;},()=>eligible,Emit),
         "eligibility checked after resolution");
     Check(target.MatchesGame("EXAMPLE.exe","launcher.exe"),"tracked game recognized");
-    Check(!target.MatchesGame("other.exe","example.exe"),"launcher requires confirmation when tracking configured");
+    Check(!target.MatchesGame("other.exe","example.exe"),"launcher excluded when tracking configured");
     Check(target.MatchesGame("", "example.exe") && !target.MatchesGame("", null),"direct game only");
     var tool = new Target.Tool(32,5500,1);
     Check(Target.UniqueTool([],1)==null,"tool missing");

@@ -1,0 +1,107 @@
+param([Parameter(Mandatory)][string]$AssemblyPath)
+$ErrorActionPreference='Stop'
+Add-Type -AssemblyName System.Windows.Forms
+$asm=[Reflection.Assembly]::LoadFrom((Resolve-Path $AssemblyPath))
+$form=$asm.GetType('GHelper.SettingsForm',$true)
+$flags=[Reflection.BindingFlags]'NonPublic,Static'
+$g=$form.GetMethod('GainFor',$flags)
+$s=[Activator]::CreateInstance($form.GetNestedType('MixSnapshot','NonPublic'),$true)
+$scope=$form.GetNestedType('MixDesk','NonPublic').GetMethod('Scope',$flags)
+$s.Draft['Game']=.25
+$s.Draft['Game.aud']=.8
+$s.Draft['Audience']=.5
+$props='Personal','Live','Chat','Vod','Vod2','Vod3'
+$count=0
+foreach($bits in 0..63){
+foreach($row in 0..5){$s.Routes["Game.$row"]=[bool]($bits -band (1 -shl $row))}
+foreach($mode in -1..4){
+$mask=if($mode -eq -1){0}else{$scope.Invoke($null,@([int]$mode))}
+if($mask -ne @(0,63,1,2,4,56)[$mode+1]){throw "bad mask $mode"}
+$s.MutedBuses['Game']=$mask
+$r=$g.Invoke($null,@($s,'Game',$true))
+foreach($j in 0..5){
+$expected=if(($bits -band (-bnot $mask)) -band (1 -shl $j)){@(.25,.4,.8,.8,.8,.8)[$j]}else{0}
+if([Math]::Abs($expected-$r.($props[$j])) -gt .0001){throw "Mismatch $bits $mode $j $r"};$count++
+}
+}}
+$s.MutedBuses.Clear()
+$s.Preview=$true
+if([Math]::Abs($g.Invoke($null,@($s,'Game',$true)).Personal-.4) -gt .0001){throw "preview"}
+if($g.Invoke($null,@($s,'Game',$false)).Personal -ne 0){throw 'Duplicate direct sound'}
+"PASS $count route and mute assertions, preview, direct path"
+$s.Preview=$false
+foreach($row in 1..5){$s.Routes["Mic.$row"]=$true}
+foreach($armed in 0..31){
+    $s.MicSends=$armed -shl 1
+    $r=$g.Invoke($null,@($s,'Mic',$false))
+    foreach($row in 1..5){
+        $send=$r.($props[$row])
+        if(($send -gt 0) -ne [bool]($s.MicSends -band (1 -shl $row))){throw "Mic $row $armed"}
+    }
+}
+if([System.Text.Json.JsonSerializer]::Serialize($s,$s.GetType(),[System.Text.Json.JsonSerializerOptions]::Default) -match 'MicSends'){throw 'Live mic consent should not persist'}
+"PASS 160 Mic Relay send checks, saved microphone privacy"
+foreach($channel in 'Mic','System','Game'){
+    foreach($armed in 0,2,62){
+        $s.MicSends=$armed
+        foreach($row in 0..5){$s.Routes["$channel.$row"]=$true}
+        foreach($mask in 0,1,2,4,56,63){
+            $s.MutedBuses[$channel]=$mask
+            $s.Preview=$false
+            $personal=$g.Invoke($null,@($s,$channel,($channel -ne 'Mic')))
+            $s.Preview=$true
+            $preview=$g.Invoke($null,@($s,$channel,($channel -ne 'Mic')))
+            if($preview.Personal -ne $personal.Live){throw "Monitor mismatch $channel $mask"}
+            foreach($bus in $props[1..5]){
+                if($preview.$bus -ne $personal.$bus){throw "Monitor changed $bus"}
+            }
+            if($s.MicSends -ne $armed){throw "Monitor changed mic authorization"}
+        }
+    }
+}
+"PASS 54 listening switch scenarios · Audience, Chat, VOD and mic authorization unchanged"
+
+# A saved app that ignores endpoint policy remains part of the aggregate
+# System loopback. Only currently observed conflicts restrict shared sends.
+$safe=$form.GetMethod('SharedSystemGain',$flags)
+$sessionsType=$form.GetNestedType('SystemSessions','NonPublic')
+$observed=[Activator]::CreateInstance($sessionsType,$true)
+$active=$sessionsType.GetField('Active','NonPublic,Instance').GetValue($observed)
+$s=[Activator]::CreateInstance($form.GetNestedType('MixSnapshot','NonPublic'),$true)
+foreach($row in 0..5){$s.Routes["System.$row"]=$true}
+$s.Rules['PLAYER.EXE']='Music'
+$s.Rules['WEB.EXE']='Browser'
+if($safe.Invoke($null,@($s,$null)).Live -ne 0){throw 'Unsafe before first scan'}
+if($safe.Invoke($null,@($s,$observed)).Live -ne .5){throw 'Dormant rule affected System'}
+$active.Add(10,[ValueTuple[string,string]]::new('app:port:player','PLAYER.EXE'))
+$checks=0
+foreach($bits in 0..31){
+    foreach($row in 1..5){$s.Routes["Music.$row"]=[bool]($bits -band (1 -shl ($row-1)))}
+    foreach($mask in 0,2,4,56,63){
+        $s.MutedBuses['Music']=$mask
+        $result=$safe.Invoke($null,@($s,$observed))
+        foreach($row in 1..5){
+            $expected=[bool]((($bits -shl 1) -band (-bnot $mask)) -band (1 -shl $row))
+            if(($result.($props[$row]) -gt 0) -ne $expected){throw "Shared System leak $row $bits $mask"}
+            $checks++
+        }
+        if($result.Personal -ne .5){throw 'Shared System blocked local playback'}
+    }
+}
+$s.MutedBuses.Clear()
+$active.Add(11,[ValueTuple[string,string]]::new('app:port:web','WEB.EXE'))
+$s.Routes['Browser.2']=$true
+$s.Preview=$true
+$result=$safe.Invoke($null,@($s,$observed))
+if($result.Live -ne 0 -or $result.Personal -ne 0 -or $result.Chat -ne .5){throw 'Two conflicts or preview leak'}
+$active.Remove(11)|Out-Null
+if($safe.Invoke($null,@($s,$observed)).Live -ne .5){throw 'System did not recover after conflict left'}
+$s.Draft['Music.aud']=0
+if($safe.Invoke($null,@($s,$observed)).Live -ne 0){throw 'Zero-gain exclusion ignored'}
+$s.Rules.Clear()
+$s.Groups['app:port:player']='Music'
+if($safe.Invoke($null,@($s,$observed)).Live -ne 0){throw 'Legacy assignment ignored'}
+$active.Clear()
+$sessionsType.GetField('Incomplete','NonPublic,Instance').SetValue($observed,$true)
+if($safe.Invoke($null,@($s,$observed)).Chat -ne 0){throw 'Unverified session allowed'}
+"PASS $checks shared System send combinations, preview, incomplete scan, dormant rules and recovery"

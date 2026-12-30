@@ -5,7 +5,7 @@ namespace GHelper.Library;
 internal static class LibraryGamepad
 {
     [StructLayout(LayoutKind.Sequential)]
-    private struct State
+    internal struct State
     {
         public uint Packet;
         public ushort Buttons;
@@ -42,7 +42,11 @@ internal static class LibraryGamepad
     internal static bool TryBack(ushort input) => Pads.TryBack(input);
     internal static ushort Read() => Pads.Read(Environment.TickCount64, Poll);
 
+    internal static int Preferred = -1;
+    internal static State? Live(int slot) => XInputGetState((uint)slot, out var reading) == 0 ? reading : null;
+
     private static Sample? Poll(int index) =>
+        (Preferred < 0 || Preferred == index || Live(Preferred) == null) &&
         XInputGetState((uint)index, out var state) == 0 ? new Sample(state.Buttons, state.LeftX, state.LeftY) : null;
 
     internal readonly record struct Sample(ushort Buttons, short X = 0, short Y = 0);

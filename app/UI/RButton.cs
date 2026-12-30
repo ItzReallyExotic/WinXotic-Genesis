@@ -128,9 +128,10 @@ namespace GHelper.UI
                 pevent.Graphics.Clear(Parent?.BackColor ?? BackColor);
                 var fill = Shift(BackColor, accent, Activated ? .15f : .10f * depth);
                 HudDrawing.Surface(pevent.Graphics, bounds, BorderRadius, fill,
-                    Focused || Activated ? accent : FlatAppearance.BorderColor);
+                    Focused || Activated ? accent : FlatAppearance.BorderColor.A == 0 ? RForm.borderMain : FlatAppearance.BorderColor,
+                    Focused || Activated, depth > .3f);
                 bounds.Inflate(-Padding.Horizontal / 2 - 3, -Padding.Vertical / 2);
-                CosmicTypography.Draw(pevent.Graphics, Text, Font, bounds, ForeColor, accent, TextAlign, depth, sculpt: true);
+                CosmicTypography.Draw(pevent.Graphics, Text, Font, bounds, ForeColor, accent, TextAlign, depth, sculpt: false);
                 return;
             }
             base.OnPaint(pevent);

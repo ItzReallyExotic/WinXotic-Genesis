@@ -4,6 +4,8 @@ namespace GHelper.UI
 {
     public class RCheckBox : CheckBox
     {
+        protected override bool ShowFocusCues => false;
+
         private int borderRadius = 5;
         public int BorderRadius
         {
@@ -19,6 +21,11 @@ namespace GHelper.UI
         protected override void OnPaint(PaintEventArgs pevent)
         {
             base.OnPaint(pevent);
+            if (Focused && Enabled)
+            {
+                using var accent = new SolidBrush(RForm.CosmicAccent);
+                pevent.Graphics.FillRectangle(accent, Width / 4, Height - 3, Width / 2, 2);
+            }
 
             if (Parent == null || FlatAppearance.BorderColor.A == 0 || RForm.flatTheme) return;
 

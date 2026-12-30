@@ -26,6 +26,7 @@ internal sealed class RecentTrailerShelf : IDisposable
         internal bool Failed;
     }
 
+    internal Action<int>? ScrollRows { get; set; }
     private readonly Control viewport;
     private readonly Func<bool> enabled;
     private readonly List<Tile> tiles = [];
@@ -141,7 +142,8 @@ internal sealed class RecentTrailerShelf : IDisposable
         var video = new Video
         {
             LoadedBehavior = Behavior.Manual, UnloadedBehavior = Behavior.Close,
-            Stretch = Stretch.UniformToFill, IsMuted = true, Volume = 0, Focusable = false
+            Stretch = Stretch.Uniform, HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
+            VerticalAlignment = System.Windows.VerticalAlignment.Center, IsMuted = true, Volume = 0, Focusable = false
         };
         tile.Player = video;
         // The same host owns the preview and the optional audio-bearing focus clip.
@@ -179,10 +181,38 @@ internal sealed class RecentTrailerShelf : IDisposable
             if (Current() && args.StylusDevice == null) TrackPointer();
         };
         frame.MouseLeave += (_, _) => TrackPointer();
+        double? pressY = null;
+        frame.MouseWheel += (_, args) =>
+        {
+            if (!Current() || args.Delta == 0 || ScrollRows == null) return;
+            args.Handled = true;
+            int direction = -Math.Sign(args.Delta);
+            if (!viewport.IsDisposed && viewport.IsHandleCreated)
+                viewport.BeginInvoke(() => { if (!disposed && enabled()) ScrollRows?.Invoke(direction); });
+        };
+        frame.MouseLeftButtonDown += (_, args) =>
+        {
+            if (!Current()) return;
+            pressY = args.GetPosition(frame).Y;
+            frame.CaptureMouse();
+            args.Handled = true;
+        };
         frame.MouseLeftButtonUp += (_, args) =>
         {
             if (!Current()) return;
             args.Handled = true;
+            var end = args.GetPosition(frame);
+            frame.ReleaseMouseCapture();
+            if (pressY is not double start) return;
+            pressY = null;
+            double distance = start - end.Y;
+            if (Math.Abs(distance) >= 22 && ScrollRows != null)
+            {
+                if (!viewport.IsDisposed && viewport.IsHandleCreated)
+                    viewport.BeginInvoke(() => { if (!disposed && enabled()) ScrollRows?.Invoke(Math.Sign(distance)); });
+                return;
+            }
+            if (end.X < 0 || end.X > frame.ActualWidth || end.Y < 0 || end.Y > frame.ActualHeight) return;
             Silence();
             tile.Launch();
         };
@@ -261,7 +291,8 @@ internal sealed class RecentTrailerShelf : IDisposable
             var full = new Video
             {
                 LoadedBehavior = Behavior.Manual, UnloadedBehavior = Behavior.Close,
-                Stretch = Stretch.UniformToFill, IsMuted = true, Volume = 0,
+                Stretch = Stretch.Uniform, HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
+                VerticalAlignment = System.Windows.VerticalAlignment.Center, IsMuted = true, Volume = 0,
                 Focusable = false, IsHitTestVisible = false, Opacity = 0
             };
             tile.FocusPlayer = full;
@@ -281,6 +312,7 @@ internal sealed class RecentTrailerShelf : IDisposable
                     if (!Current()) return;
                     tile.PresentFocus = null;
                     full.Opacity = 1;
+                    video.Opacity = 0;
                     Logger.WriteLine($"Shelf full trailer playing tile={tiles.IndexOf(tile)} duration={full.NaturalDuration}");
                     EnableSound(full);
                 });
@@ -315,6 +347,7 @@ internal sealed class RecentTrailerShelf : IDisposable
         if (tile.PresentFocus != null) CompositionTarget.Rendering -= tile.PresentFocus;
         tile.PresentFocus = null;
         tile.FocusPlayer = null;
+        if (tile.Player is { } preview) preview.Opacity = 1;
         try { full.IsMuted = true; full.Close(); }
         catch (InvalidOperationException ex) { Logger.WriteLine("Focus trailer close: " + ex.GetType().Name); }
         finally { if (full.Parent is System.Windows.Controls.Grid frame) frame.Children.Remove(full); }

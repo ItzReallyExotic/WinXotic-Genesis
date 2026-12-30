@@ -355,7 +355,7 @@ internal sealed class ExoticRemotePage : RForm
                 var endpoint = await PrivateEndpoint.ResolveAsync(selected.Address, token);
                 if (Chosen != selected || token.IsCancellationRequested) return;
                 using var process = StreamingBackend.StartPairing(client, endpoint);
-                Note("Complete the PIN approval in Moonlight and Sunshine, then refresh Remote games.");
+                Note("Complete the PIN approval in Moonlight and Sunshine, then refresh the Streaming catalog.");
             }
             catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or IOException) { Note(ex.Message); }
         });
@@ -419,7 +419,7 @@ internal sealed class ExoticRemotePage : RForm
             Note("Waiting for Sunshine to respond…");
             var endpoint = await PrivateEndpoint.ResolveAsync(selected.Address, token);
             if (Chosen != selected || token.IsCancellationRequested) return;
-            Note(await WakeOnLan.WakeAsync(selected with { Address = endpoint }, token) ? "Sunshine responded. Refresh Remote games to verify access."
+            Note(await WakeOnLan.WakeAsync(selected with { Address = endpoint }, token) ? "Sunshine responded. Refresh the Streaming catalog to verify access."
                 : "Sunshine did not respond before the wake timeout.");
         });
         Button("Remove saved PC", () =>
@@ -448,6 +448,50 @@ internal sealed class ExoticRemotePage : RForm
         address.Text = entry.Host.Address;
         displayName.Text = entry.Host.Name[..Math.Min(48, entry.Host.Name.Length)];
         Note("Select Save PC to remember this address. Discovery does not authorize the host.");
+    }
+
+    private Action? returnToStreaming;
+    internal Panel EmbedLauncher(Action restore, int height)
+    {
+        returnToStreaming = restore;
+        var panel = new Panel { Dock = DockStyle.Top, Height = height };
+        var list = body.Controls.OfType<StreamBackdrop>().Single();
+        var buttons = body.Controls.OfType<RButton>().ToArray();
+        var picker = body.Controls.OfType<TableLayoutPanel>().Single();
+        var actions = new TableLayoutPanel { ColumnCount = 3, RowCount = 1, Dock = DockStyle.Bottom, Height = height / 7 };
+        string[] names = ["Start stream", "Live preview", "Disconnect"];
+        for (int i = 0; i < names.Length; i++)
+        {
+            var action = buttons[i+1];
+            action.AccessibleName = action.Text;
+            action.Text = names[i];
+            action.Dock = DockStyle.Fill;
+            actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / names.Length));
+            actions.Controls.Add(action, i, 0);
+        }
+        picker.Dock = buttons[0].Dock = DockStyle.Top;
+        picker.Height = buttons[0].Height = height / 8;
+        IButtonControl? previous = null;
+        list.Enter += (_, _) => { previous = hud.AcceptButton; hud.AcceptButton = buttons[1]; };
+        list.Leave += (_, _) => { if (hud.AcceptButton == buttons[1]) hud.AcceptButton = previous; };
+        list.Dock = DockStyle.Fill;
+        status.Height = height / 7;
+        status.Padding = new Padding(4);
+        panel.Controls.AddRange([list, actions, status, buttons[0], picker]);
+        void Reload()
+        {
+            if (!panel.Visible || busy) return;
+            var saved = RemoteSettings.Hosts();
+            var address = AppConfig.GetString("exotic_remote_last_host", "");
+            if (hosts.SequenceEqual(saved) && (string.IsNullOrEmpty(address) || Chosen?.Address == address)) return;
+            hosts.Clear();
+            hosts.AddRange(saved);
+            SelectHost();
+        }
+        panel.VisibleChanged += (_, _) => Reload();
+        panel.Enter += (_, _) => Reload();
+        Note(hosts.Count == 0 ? "Add a PC under PC hosts and profiles." : "Refresh the catalog to choose a game or desktop.");
+        return panel;
     }
 
     private void Games()
@@ -480,7 +524,7 @@ internal sealed class ExoticRemotePage : RForm
                 catalogHost = selected;
                 catalogTarget = target;
                 WinXoticHealth.Report("Moonlight catalog", "Healthy", "Authorized application list returned.");
-                if (apps.Length > 0 && ContainsFocus) ControllerNavigation.RestoreFocus(body, backdrop);
+                if (apps.Length > 0 && backdrop.Parent is { ContainsFocus: true } container) ControllerNavigation.RestoreFocus(container, backdrop);
                 Note($"{apps.Length} published apps from {selected.Name}.");
             }
             catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
@@ -543,6 +587,7 @@ internal sealed class ExoticRemotePage : RForm
                         {
                             hud.Show();
                             hud.ShowAll();
+                            returnToStreaming?.Invoke();
                             hud.Activate();
                             hidden = false;
                             backdrop.Follow(process.MainWindowHandle);
@@ -578,7 +623,8 @@ internal sealed class ExoticRemotePage : RForm
                 {
                     hud.Show();
                     hud.ShowAll();
-                    ControllerNavigation.RestoreFocus(body, backdrop);
+                    returnToStreaming?.Invoke();
+                    if (backdrop.Parent is { } container) ControllerNavigation.RestoreFocus(container, backdrop);
                 }
             }
         }

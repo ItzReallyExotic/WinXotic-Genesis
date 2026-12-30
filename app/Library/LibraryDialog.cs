@@ -57,8 +57,8 @@ internal class LibraryDialog : RForm
     internal void ApplyTrailerChrome()
     {
         FormBorderStyle = FormBorderStyle.None;
-        BackColor = Color.FromArgb(17, 19, 28);
-        var header = new Panel { Dock = DockStyle.Top, Height = 51, BackColor = Color.FromArgb(23, 26, 40), Padding = new Padding(14, 8, 9, 8) };
+        BackColor = Color.FromArgb(3, 7, 19);
+        var header = new Panel { Dock = DockStyle.Top, Height = 51, BackColor = Color.FromArgb(6, 16, 40), Padding = new Padding(14, 8, 9, 8) };
         var title = new CosmicHeading
         {
             Text = Text, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true,

@@ -100,7 +100,7 @@ internal sealed class CosmicAppearancePage : RForm
     private static RButton Button(string text, Action action)
     {
         var button = new RButton { Text = text, Font = CosmicTypography.Command, Dock = DockStyle.Fill,
-            HudAppearance = new HudButtonAppearance(HudGlyph.None, Color.FromArgb(26, 29, 42), Color.FromArgb(32, 43, 58),
+            HudAppearance = new HudButtonAppearance(HudGlyph.None, Color.FromArgb(9, 21, 42), Color.FromArgb(32, 43, 58),
                 Color.FromArgb(56, 62, 84), Color.White, Color.Silver, CosmicAccent, false, true) };
         button.Click += (_, _) => action();
         return button;

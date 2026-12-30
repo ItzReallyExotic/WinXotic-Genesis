@@ -7,6 +7,7 @@
     <Nullable>annotations</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../app/Library/LibraryGamepad.cs;../../app/UI/ControllerNavigation.cs;../../app/UI/RComboBox.cs;../../app/UI/ControllerComboBox.cs"/>
+    <Compile Include="../../app/Library/PadTopology.cs"/>
+    <Compile Include="../../app/Library/PadGate.cs;../../app/Library/LibraryGamepad.cs;../../app/UI/ControllerNavigation.cs;../../app/UI/RComboBox.cs;../../app/UI/ControllerComboBox.cs"/>
   </ItemGroup>
 </Project>

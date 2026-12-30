@@ -507,10 +507,10 @@ namespace GHelper
             checkKeystoneSound.Checked = Keystone.IsEnabled();
             checkKeystoneSound.CheckedChanged += CheckKeystoneSoundCheckedChanged;
 
-            toolTip.SetToolTip(checkAutoToggleClamshellMode, Properties.Strings.ClamshellModeTooltip);
-            toolTip.SetToolTip(checkNVPlatform, Properties.Strings.NVPlatformTooltip);
-            toolTip.SetToolTip(checkAspm, Properties.Strings.DisablePCIeASPMTooltip);
-            toolTip.SetToolTip(checkStandbyNetworking, Properties.Strings.DisableStandbyNetworkingTooltip);
+            checkAutoToggleClamshellMode.AccessibleDescription = Properties.Strings.ClamshellModeTooltip;
+            checkNVPlatform.AccessibleDescription = Properties.Strings.NVPlatformTooltip;
+            checkAspm.AccessibleDescription = Properties.Strings.DisablePCIeASPMTooltip;
+            checkStandbyNetworking.AccessibleDescription = Properties.Strings.DisableStandbyNetworkingTooltip;
 
             InitCores();
             InitHibernate();

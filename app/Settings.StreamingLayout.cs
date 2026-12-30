@@ -4,7 +4,7 @@ namespace GHelper;
 
 public partial class SettingsForm
 {
-    internal enum HudPage { Home, Quick, Capture, Social, Media, Remote, PlayStation, Shortcuts, Browser, Tools, Settings, SmartLibrary, Recompiled, SyncSave, LibraryShortcut, PowerMenu }
+    internal enum HudPage { Home, Quick, Capture, Social, Media, Remote, PlayStation, Shortcuts, Browser, Tools, Settings, SmartLibrary, Recompiled, SyncSave, LibraryShortcut, PowerMenu, Mixer }
     internal sealed record SidebarItem(HudPage Page, HudGlyph Icon, bool Hidden = false);
 
     internal static IEnumerable<SidebarItem> MergeStreamingEntries(IEnumerable<SidebarItem> saved)

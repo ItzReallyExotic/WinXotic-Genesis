@@ -1,6 +1,7 @@
 using GHelper.UI;
 using Pad = GHelper.Library.LibraryGamepad;
 using Sample = GHelper.Library.LibraryGamepad.Sample;
+using Layout = GHelper.Library.PadTopology;
 
 int passed=0;
 void Check(bool ok,string name)
@@ -9,6 +10,57 @@ void Check(bool ok,string name)
     Console.WriteLine($"PASS {++passed} {name}");
 }
 
+const string ally="VID_0B05&PID_1B4C",external="VID_045E&PID_0B13",mirror=Layout.Mirror;
+string?[] single=[ally,null,null,null],dual=[ally,null,external,null];
+Check(Layout.Supported(single) && Layout.Supported(dual),"supported single and external controllers");
+Check(!Layout.Supported([null,null,null,null]),"waiting for reconnect");
+Check(!Layout.Supported([ally,ally,null,null]),"duplicate models cannot be isolated");
+Check(!Layout.Supported([ally,external,"third",null]),"no spare mirror slots");
+Check(!Layout.Supported([ally,mirror,null,null]),"never mirror a virtual device");
+Check(Layout.Intact(single,[ally,mirror,null,null]),"one physical and one virtual");
+Check(!Layout.Intact(single,[ally,null,null,null]),"missing virtual controller");
+Check(!Layout.Intact(single,[ally,mirror,external,null]),"external arrival requires rebinding");
+Check(Layout.Intact(dual,[ally,mirror,external,mirror]),"both controllers assigned");
+Check(!Layout.Intact(dual,[ally,mirror,null,mirror]),"external disconnect releases both leases");
+Check(!Layout.Intact(dual,[external,mirror,ally,mirror]),"slot swap never relays wrong player");
+Check(!Layout.MayLease(true,false,false,false) && !Layout.MayLease(false,true,false,false)
+    && !Layout.MayLease(false,false,true,false) && !Layout.MayLease(false,false,false,true),
+    "respect existing active, inverse, blocked and allowlisted settings");
+Check(Layout.MayLease(false,false,false,false),"clean filter available");
+Check(Layout.Capturing(true,false,false,false) && Layout.Capturing(false,true,true,false),"visible Hub captures");
+Check(!Layout.Capturing(false,true,false,false) && !Layout.Capturing(false,true,true,true),
+    "stale hidden or minimized foreground releases input");
+var gate = new GHelper.Library.PadGate();
+Check(gate.WaitingForNeutral && GHelper.Library.PadGate.Neutral(new Pad.State{LeftTrigger=30,RightTrigger=30,LeftX=7848,RightX=-8688}),"calibrated idle counts as neutral");
+Check(!GHelper.Library.PadGate.Neutral(new Pad.State{LeftX=7849}) && !GHelper.Library.PadGate.Neutral(new Pad.State{RightY=short.MinValue}),"stick edge and extreme are active");
+var full = new Pad.State { Packet=13,Buttons=0xffff,LeftTrigger=255,RightTrigger=255,LeftX=-32768,LeftY=32000,RightX=23456,RightY=30000 };
+Check(gate.Route(full,false).Equals(default(Pad.State)),"startup held buttons blocked");
+gate.Route(default,false);
+Check(!gate.WaitingForNeutral,"release clears pending gate");
+Check(gate.Route(full,false).Equals(full),"game receives full packet");
+for(int n=0;n<5000;n++)
+    if(!gate.Route(full,true).Equals(default(Pad.State)))throw new Exception("Menu leaked input");
+Check(gate.Route(full,false).Equals(default(Pad.State)),"closing controls gated");
+Check(gate.WaitingForNeutral,"closing hold reports pending neutral");
+Check(gate.Route(new Pad.State{RightTrigger=31,LeftX=short.MinValue},false).RightTrigger==0,"held trigger remains blocked");
+Check(gate.Route(new Pad.State{LeftX=short.MinValue},false).LeftX==0,"held stick remains blocked");
+gate.Route(default,false);
+Check(gate.Route(full,false).Equals(full),"neutral restores all controls after 5000 menu samples");
+gate.Route(full,true);
+var drift=new Pad.State{LeftX=9000,Buttons=Pad.Back};
+Check(gate.Route(drift,false).Equals(default(Pad.State)),"drift and closing button stay blocked");
+var stillDrifting=new Pad.State{LeftY=15000,Buttons=Pad.Back|0x1000,LeftTrigger=250,RightTrigger=240,RightY=23000};
+var playable=gate.Route(stillDrifting,false);
+Check(playable.LeftX==0 && playable.LeftY==0 && playable.Buttons==0x1000,"one held stick and B do not suppress a fresh A");
+Check(playable.RightY==23000 && playable.LeftTrigger==250 && playable.RightTrigger==240,"fresh stick and both triggers survive drift");
+gate.Route(new Pad.State{Buttons=Pad.Back},false);
+Check(gate.Route(new Pad.State{LeftX=21000,Buttons=Pad.Back},false).LeftX==21000,"released stick rearmed while closing button stays held");
+gate.Route(default,false);
+Check(gate.Route(new Pad.State{Buttons=Pad.Back},false).Buttons==Pad.Back,"closing button forwarded after release");
+gate.Route(full,true);
+gate.Route(new Pad.State{LeftTrigger=100},false);
+var second=gate.Route(new Pad.State{LeftTrigger=255,RightTrigger=220,LeftX=-26000,Buttons=0x2000},false);
+Check(second.LeftTrigger==0 && second.RightTrigger==220 && second.LeftX==-26000 && second.Buttons==0x2000,"held left trigger cannot block game controls");
 var router=new Pad.Router();
 Sample?[] pads=[new Sample(0),new Sample(0),null,null];
 int[] calls=new int[4];

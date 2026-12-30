@@ -50,8 +50,8 @@ public partial class SettingsForm
             };
             var shortcuts = new (HudPage page, string name, string icon)[]
             {
-                (HudPage.Remote,"Streaming","\uE701"), (HudPage.Media,"Media","\uE8B2"),
-                (HudPage.SyncSave,"Save sync","\uE895"), (HudPage.Capture,"Capture","\uE722"),
+                (HudPage.Remote,"Streaming","\uE701"), (HudPage.Media,"Media","\uE8B2"), (HudPage.Mixer,"Audio Mixer","\uE9E9"),
+                (HudPage.Capture,"Capture","\uE722"),
                 (HudPage.Shortcuts,"Shortcuts","\uE8A7"), (HudPage.Tools,"Tools","\uE90F"),
                 (HudPage.Settings,"Settings","\uE713")
             };

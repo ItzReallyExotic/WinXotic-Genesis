@@ -12,12 +12,13 @@ public partial class SettingsForm : RForm
     private SettingsForm()
     {
         StartPosition=FormStartPosition.Manual;
-        Bounds=new Rectangle(-20000,-20000,250,490);
+        Bounds=new Rectangle(-20000,-20000,250,410);
         ShowInTaskbar=false;
         Opacity=0;
         Controls.Add(rail);
         LoadHudLayout();
-        foreach(var page in Enum.GetValues<HudPage>().Where(page=>page!=HudPage.PlayStation))
+        foreach(var page in new[]{HudPage.Home,HudPage.Recompiled,HudPage.Quick,HudPage.Capture,HudPage.Media,
+            HudPage.Mixer,HudPage.Remote,HudPage.Shortcuts,HudPage.Tools,HudPage.Settings,HudPage.LibraryShortcut,HudPage.PowerMenu})
         {
             var button=new HudSidebarButton{Height=40,Text=page.ToString()};
             rail.Controls.Add(button);
@@ -56,19 +57,19 @@ public partial class SettingsForm : RForm
             Console.WriteLine($"PASS {++passed} {name}");
         }
         var original=LoadSidebarLayout();
-        Check(original.Count==15 && original.All(x=>!x.Hidden),"default rail");
-        var malformed="""[{"Page":3,"Icon":2},{"Page":"bad"},{"Icon":3},{"Page":6,"Icon":3},{"Page":5,"Hidden":true},{"Page":0,"Hidden":true},{"Page":2,"Hidden":true},null]""";
+        Check(original.Count==12 && original.All(x=>!x.Hidden),"default rail");
+        var malformed="""[{"Page":3,"Icon":2},{"Page":9,"Icon":2},{"Page":"bad"},{"Icon":3},{"Page":6,"Icon":3},{"Page":5,"Hidden":true},{"Page":0,"Hidden":true},{"Page":2,"Hidden":true},null]""";
         AppConfig.Set(SidebarLayoutKey,malformed);
         var recovered=LoadSidebarLayout();
-        Check(recovered[0].Page==HudPage.Social && recovered[0].Icon==HudGlyph.Cloud,"retain valid order and custom glyph");
-        Check(recovered[1].Page==HudPage.Remote && recovered[1].Icon==HudGlyph.Gear && recovered.Count==15,"one legacy streaming tile");
+        Check(recovered[0].Page==HudPage.Tools && recovered[0].Icon==HudGlyph.Cloud,"retain valid order and custom glyph");
+        Check(recovered[1].Page==HudPage.Remote && recovered[1].Icon==HudGlyph.Gear && recovered.Count==12,"one legacy streaming tile");
         Check(!recovered[2].Hidden && recovered[3].Hidden,"required page visible and optional choice retained");
         Check(AppConfig.GetString(SidebarLayoutKey,"")==malformed,"read leaves malformed settings intact");
         SaveSidebarLayout(recovered);
         using(var again=new SettingsForm())
             Check(again.LoadSidebarLayout().SequenceEqual(recovered),"preferences survive form recreation");
         RestoreDefaultSidebarLayout();
-        var tile=sidebarEntries[2].Button;
+        var tile=sidebarEntries.Single(entry=>entry.Page==HudPage.Capture).Button;
         tile.Focus();
         MoveSidebar(HudPage.Capture,HudPage.LibraryShortcut,true);
         Application.DoEvents();
@@ -88,7 +89,7 @@ public partial class SettingsForm : RForm
         arrangeSidebar!();
         var start=rail.PointToScreen(new Point(20,tile.Top+10));
         tile.BeginReorder!(start);
-        tile.PreviewReorder!(start+new Size(0,120));
+        tile.PreviewReorder!(start+new Size(0,3*tile.Height));
         Check(tile.HudDropHighlighted && !tile.CanReorder!(),"second drag blocked");
         rail.Hide();
         Check(!tile.HudDropHighlighted && tile.CanReorder!() && sidebarEntries.All(e=>e.Button.HudInsertionAfter==null),
@@ -97,28 +98,23 @@ public partial class SettingsForm : RForm
         Application.DoEvents();
         Check(LoadSidebarLayout().SequenceEqual(original),"hidden gesture never committed");
         tile.BeginReorder!(start);
-        tile.PreviewReorder!(start+new Size(0,120));
-        tile.EndReorder!(start+new Size(0,120));
-        Check(LoadSidebarLayout()[5].Page==HudPage.Capture && tile.TabIndex==5,"gesture updates saved order and controller tabs");
-        Check(sidebarEntries.Select(x=>x.Button.Top).Distinct().Count()==15,"no overlap after commit");
+        tile.PreviewReorder!(start+new Size(0,3*tile.Height));
+        tile.EndReorder!(start+new Size(0,3*tile.Height));
+        Check(LoadSidebarLayout()[6].Page==HudPage.Capture && tile.TabIndex==6,"gesture updates saved order and controller tabs");
+        Check(sidebarEntries.Select(x=>x.Button.Top).Distinct().Count()==12,"no overlap after commit");
         var back=tile.PointToScreen(new Point(20,10));
         tile.BeginReorder!(back);
-        tile.PreviewReorder!(back-new Size(0,120));
-        tile.EndReorder!(back-new Size(0,120));
+        tile.PreviewReorder!(back-new Size(0,3*tile.Height));
+        tile.EndReorder!(back-new Size(0,3*tile.Height));
         Check(LoadSidebarLayout().SequenceEqual(original),"reverse center drop restores original order");
         var edge=rail.PointToScreen(new Point(20,rail.ClientSize.Height-2));
         tile.BeginReorder!(start);
         tile.PreviewReorder!(edge);
-        var until=Environment.TickCount64+1500;
-        while(Environment.TickCount64<until && rail.VerticalScroll.Value==0)
-        {
-            Application.DoEvents();
-            Thread.Sleep(10);
-        }
-        Check(rail.VerticalScroll.Value>0,"holding drag at viewport edge scrolls");
+        Application.DoEvents();
+        Check(sidebarEntries.All(e=>e.Button.Top>=0 && e.Button.Bottom<=rail.ClientSize.Height),"all tiles fit without scrolling");
         tile.EndReorder!(null);
         var offset=rail.AutoScrollPosition;
-        until=Environment.TickCount64+350;
+        var until=Environment.TickCount64+350;
         while(Environment.TickCount64<until) { Application.DoEvents();Thread.Sleep(10); }
         Check(rail.AutoScrollPosition==offset && LoadSidebarLayout().SequenceEqual(original),"cancel stops edge scrolling without saving");
     }
@@ -146,7 +142,7 @@ public partial class SettingsForm : RForm
 
     private void Sample(int hz,int frames,bool report,DeadlineTimer? timer=null)
     {
-        var tile=sidebarEntries[2].Button;
+        var tile=sidebarEntries.Single(entry=>entry.Page==HudPage.Capture).Button;
         var times=new double[frames];
         var memory=new long[frames];
         var start=rail.PointToScreen(new Point(30,90));

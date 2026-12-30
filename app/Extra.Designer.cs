@@ -129,7 +129,6 @@ namespace GHelper
             numericHibernateAfter = new NumericUpDownWithUnit();
             labelHibernateAfter = new GHelper.UI.CosmicLabel();
             pictureHibernate = new PictureBox();
-            toolTip = new ToolTip(components);
             panelAPU = new Panel();
             comboAPU = new RComboBox();
             pictureAPUMem = new PictureBox();
@@ -1877,7 +1876,6 @@ namespace GHelper
         private PictureBox pictureHibernate;
         private Label labelHibernateAfter;
         private NumericUpDownWithUnit numericHibernateAfter;
-        private ToolTip toolTip;
         private CheckBox checkBootSound;
         private CheckBox checkKeystoneSound;
         private Panel panelAPU;

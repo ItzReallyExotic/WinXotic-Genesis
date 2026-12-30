@@ -269,6 +269,10 @@ public partial class SettingsForm
                 Hidden = item.Hidden && !SidebarRequired(item.Page)
             });
         }
+        // A layout saved before the mixer existed should keep Power at the end.
+        int media = accepted.FindIndex(item => item.Page == HudPage.Media);
+        if (media >= 0 && defaults.Remove(HudPage.Mixer, out var mixer))
+            accepted.Insert(media + 1, mixer);
         return [.. accepted, .. defaults.Values];
     }
 

@@ -1,0 +1,61 @@
+using GHelper;
+
+// Simulated endpoint lists only. This executable never opens an audio device.
+var cetra=("h", "Headset (ROG CETRA TRUE WIRELESS)");
+var array=("a", "Microphone Array (Realtek(R) Audio)");
+var cable=("c", "CABLE Output (VB-Audio Virtual Cable)");
+var speakers=("s", "Stereo Mix (Realtek(R) Audio)");
+int checks=0;
+void Expect(string scenario, string? expected, string? preferred, string? normal,
+    string? comms, params (string Id,string Name)[] active)
+{
+    string? actual=MixerMicrophone.Pick(preferred,normal,comms,active);
+    if(actual!=expected)
+        throw new InvalidOperationException($"{scenario}: expected {expected??"none"}, got {actual??"none"}");
+    checks++;
+}
+
+Expect("first run", "a", null, "a", "h", cetra, array);
+Expect("communications fallback", "h", null, null, "h", array, cetra);
+Expect("stable fallback", "a", null, null, null, cetra, array);
+Expect("reordered endpoints", "a", null, null, null, array, cetra);
+Expect("no physical source", null, null, "c", "s", speakers, cable);
+Expect("no endpoints", null, null, null, null);
+Expect("blank data", null, "", "b", " ", (" ", "Headset"), ("b", "  "));
+Expect("explicit virtual source rejected", "a", "c", "a", "h", array, cable, cetra);
+Expect("virtual Windows defaults", "a", null, "c", "s", array, speakers, cable);
+Expect("same model, distinct endpoint", "second", "second", "h", "a", cetra, ("second",cetra.Item2));
+
+const string saved="H";
+Expect("saved preference beats both defaults", "h", saved, "a", "a", array, cetra);
+Expect("unplug", "a", saved, "h", "a", array, cable);
+Expect("all disconnected", null, saved, "c", null, cable);
+Expect("replug", "h", saved, "a", "a", cable, array, cetra);
+Expect("identity casing", "h", null, "H", "a", array, cetra);
+foreach(string name in new[]{
+    "Voice Chat Mic (BEACN Mix Create)", "Mic (NVIDIA Broadcast)", "SteelSeries Sonar - Microphone",
+    "Voicemeeter Out B2", "Wave Link MicrophoneFX", "Voicemod Virtual Audio Device", "Stereo Mix",
+    "Loopback", "Microphone (Steam Streaming Microphone)", "CABLE Output (VB-Audio Virtual Cable)"})
+{
+    Expect(name+" excluded", null, null, "v", "v", ("v",name));
+    Expect(name+" invalid selection", "h", "v", "h", "h", ("v",name), cetra);
+}
+foreach(string name in new[]{"BEACN Mic", "Elgato Wave XLR", "USB Audio Device", "SteelSeries Arctis"})
+    Expect(name+" physical", "m", null, "m", null, ("m",name));
+
+Expect("Cetra missing with other default","a",saved,"u","u",("u","USB Microphone"),array);
+foreach(var test in new[]{(cetra.Item2,5,true),(array.Item2,4,true),(cable.Item2,2,false),("Line In",2,false),("Steam Streaming Microphone",4,false),("Mic (USB)",4,true),("Speakers",1,false)}){
+    if(MixerMicrophone.Input(test.Item1,test.Item2)!=test.Item3)throw new Exception(test.Item1);
+    checks++;
+}
+foreach(var test in new[]{("Headphones (Cetra)",3,true),("Speakers (Realtek)",1,true),("Voicemeeter In 4",1,false),("CABLE Input (VB-Audio)",1,false),("Steam Streaming Speakers",1,false)}){
+    if(MixerMicrophone.Output(test.Item1,test.Item2)!=test.Item3)throw new Exception(test.Item1);
+    checks++;
+}
+for(int mask=0;mask<32;mask++)
+{
+    var routes=new Dictionary<string,bool>{{"Mic.1",(mask&1)!=0},{"Mic.2",(mask&2)!=0},{"Mic.3",(mask&4)!=0},{"Mic.4",(mask&8)!=0},{"Mic.5",(mask&16)!=0},{"Game.1",true}};
+    if(MixerMicrophone.HasRoute(routes)!=(mask!=0))throw new Exception("Mic routing guard failed");
+    checks++;
+}
+Console.WriteLine($"PASS {checks} microphone selection and routing checks");

@@ -20,7 +20,7 @@ internal static class WinXoticBrand
         using var bitmap = new Bitmap(size, size);
         using var graphics = Graphics.FromImage(bitmap);
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        using var plate = new SolidBrush(accent == Color.Black ? Color.WhiteSmoke : Color.FromArgb(17, 19, 28));
+        using var plate = new SolidBrush(accent == Color.Black ? Color.WhiteSmoke : Color.FromArgb(3, 7, 19));
         graphics.FillEllipse(plate, 0, 0, size - 1, size - 1);
         HudDrawing.Icon(graphics, HudGlyph.Crown, new Point(size / 2, size / 2), 26, accent);
         nint handle = bitmap.GetHicon();

@@ -285,7 +285,7 @@ internal static partial class ScreenNavigation
                         if (ReferenceEquals(saved.Control, control)) return saved;
                 return (control, control.Enabled, control.Visible);
             }).ToArray();
-            var header = new Panel { Dock = DockStyle.Top, Height = 52, BackColor = Color.FromArgb(26, 27, 43), Padding = new Padding(10, 8, 10, 8) };
+            var header = new Panel { Dock = DockStyle.Top, Height = 52, BackColor = Color.FromArgb(6, 16, 40), Padding = new Padding(10, 8, 10, 8) };
             var back = new RButton { Text = "Back", AccessibleName = "Back to previous screen", Dock = DockStyle.Left, Width = 78 };
             back.Click += (_, _) => Back();
             if (!fullscreen)

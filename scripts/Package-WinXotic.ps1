@@ -17,6 +17,8 @@ if ((Test-Path $setup) -or (Test-Path $portable)) { throw 'Choose an output dire
 
 # Reject local profiles, recordings, machine settings and generated caches before packaging.
 if ($output.StartsWith($payload.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase) -or $output -eq $payload) { throw 'Output must be outside the payload.' }
+& "$PSScriptRoot/Stage-MixerAudio.ps1" -Payload $payload
+& "$PSScriptRoot/Stage-ControllerDrivers.ps1" -Payload $payload
 $items = @(Get-ChildItem -LiteralPath $payload -Recurse -Force)
 foreach ($item in $items) {
     if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
@@ -66,9 +68,20 @@ if ($Production) {
     foreach ($file in $uninstallers) { & $sign Verify $file.FullName }
     foreach ($file in $firstParty) { & $sign Verify $file.FullName }
 }
-$tar = Join-Path $env:SystemRoot 'System32\tar.exe'
-& $tar -a -cf $portable -C $payload .
-if ($LASTEXITCODE -ne 0 -or !(Test-Path $portable)) { throw 'Portable packaging failed.' }
+# Preserve Unicode filenames and ZIP64 support without copying the model tree.
+$partial="$portable.$([guid]::NewGuid().ToString('N')).tmp"
+try {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $archive=[IO.Compression.ZipFile]::Open($partial,[IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach($item in $items){
+            if($item.PSIsContainer){continue}
+            $entry='WinXotic Genesis/'+$item.FullName.Substring($payload.TrimEnd('\').Length+1).Replace('\','/')
+            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,$item.FullName,$entry,[IO.Compression.CompressionLevel]::Fastest)
+        }
+    } finally { $archive.Dispose() }
+    [IO.File]::Move($partial,$portable)
+} finally { if([IO.File]::Exists($partial)){[IO.File]::Delete($partial)} }
 if ($Production) {
     git -C $root diff --exit-code HEAD
     if ($LASTEXITCODE -ne 0) { throw 'Production source has tracked changes. Package a clean commit.' }

@@ -97,6 +97,7 @@ public partial class SettingsForm
         compatibility.CheckedChanged += (_, _) =>
         {
             AppConfig.Set(AppConfig.AntiCheatMode, compatibility.Checked ? 1 : 0);
+            Program.allyControl?.UpdateFrameMonitoring();
             if (compatibility.Checked)
             {
                 Program.hardwareOverlay?.StopOverlay();

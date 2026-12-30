@@ -10,7 +10,7 @@ internal sealed partial class CosmicLibraryForm
 
     private static ContextMenuStrip NewMenu() => new()
     {
-        BackColor = Color.FromArgb(27, 29, 42), ForeColor = Color.FromArgb(239, 246, 249),
+        BackColor = Color.FromArgb(11, 23, 48), ForeColor = Color.FromArgb(239, 246, 249),
         ShowImageMargin = false
     };
 

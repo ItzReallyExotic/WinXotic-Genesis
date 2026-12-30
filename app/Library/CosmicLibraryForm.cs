@@ -40,7 +40,7 @@ internal sealed partial class CosmicLibraryForm : RForm
     private Action? updateBrowsingLayout;
     private readonly System.Windows.Forms.Timer gamepad = new() { Interval = 65 };
     private readonly List<(LibraryGame Game, RButton Button, PictureBox Cover)> visibleGames = [];
-    private readonly LibraryBackdrop heroArt = new() { Dock = DockStyle.Fill, BackColor = Color.FromArgb(17, 19, 28) };
+    private readonly LibraryBackdrop heroArt = new() { Dock = DockStyle.Fill, BackColor = Color.FromArgb(3, 7, 19) };
     private readonly LibraryBackdrop heroLogo = new() { Dock = DockStyle.Top, Height = 88, SizeMode = PictureBoxSizeMode.Zoom,
         Visible = false, FillFrame = false };
     private CancellationTokenSource? heroLoad;
@@ -168,8 +168,8 @@ internal sealed partial class CosmicLibraryForm : RForm
             target.Enter += (_, _) => { if (fullscreenBrowsing && actionBar.Enabled) RestoreBrowsing(true); };
         }
         var content = new Panel { Dock = DockStyle.Fill };
-        var info = new Panel { BackColor = Color.FromArgb(22, 22, 32), Padding = new Padding(6, 12, 6, 6) };
-        var shelf = new Panel { BackColor = Color.FromArgb(17, 19, 28) };
+        var info = new Panel { BackColor = Color.FromArgb(6, 16, 40), Padding = new Padding(6, 12, 6, 6) };
+        var shelf = new Panel { BackColor = Color.FromArgb(3, 7, 19) };
         var backdrop = new Panel
         {
             Name = "LibraryTrailerBackground", Bounds = ClientRectangle, BackColor = heroArt.BackColor,
@@ -295,10 +295,10 @@ internal sealed partial class CosmicLibraryForm : RForm
             trailerSettings.Visible = fullscreenBrowsing;
             gameHeading.Visible = fullscreenBrowsing;
             metadataPanel.Visible = true;
-            info.BackColor = UseTrailerLoversLayout ? Color.FromArgb(15, 18, 25) : Color.FromArgb(22, 22, 32);
+            info.BackColor = UseTrailerLoversLayout ? Color.FromArgb(15, 18, 25) : Color.FromArgb(6, 16, 40);
             details.BackColor = info.BackColor;
             details.ForeColor = Color.FromArgb(235, 240, 250);
-            shelf.BackColor = UseTrailerLoversLayout ? Color.FromArgb(12, 15, 22) : Color.FromArgb(17, 19, 28);
+            shelf.BackColor = UseTrailerLoversLayout ? Color.FromArgb(12, 15, 22) : Color.FromArgb(3, 7, 19);
             favorite.Visible = artwork.Visible = !fullscreenBrowsing;
             browsingMode.Text = browsingMode.AccessibleName = fullscreenBrowsing ? "Library tools" : "Fullscreen browsing";
             heroLogo.Height = LibraryPixels(fullscreenBrowsing ? 66 : 88);
@@ -347,7 +347,7 @@ internal sealed partial class CosmicLibraryForm : RForm
         Controls.SetChildIndex(consolePrompt, 0);
         backdrop.SendToBack();
         foreach (var surface in new Control[] { content, header, toolbar, actionBar })
-            surface.BackColor = Color.FromArgb(17, 19, 28);
+            surface.BackColor = Color.FromArgb(3, 7, 19);
         foreach (var layer in new Control[] { content, actionBar })
             layer.HandleCreated += (_, _) => ApplyTrailerLayerOpacity();
         // Navigation labels and buttons stay on ordinary WinForms windows.
@@ -487,7 +487,7 @@ internal sealed partial class CosmicLibraryForm : RForm
     {
         internal CosmicLibraryButton(Color accent, bool primary)
         {
-            var surface = primary ? Color.FromArgb(14, 57, 64) : Color.FromArgb(26, 29, 42);
+            var surface = primary ? Color.FromArgb(14, 57, 64) : Color.FromArgb(9, 21, 42);
             HudAppearance = new HudButtonAppearance(HudGlyph.None, surface, Shift(surface, accent, .16f),
                 primary ? accent : Shift(accent, Color.FromArgb(45, 48, 65), .35f),
                 Color.White, Color.FromArgb(155, 162, 184), accent, false, true);
@@ -642,7 +642,7 @@ internal sealed partial class CosmicLibraryForm : RForm
         {
             int index = visibleGames.Count;
             var tile = new LibraryCoverTile { Margin = new Padding(LibraryPixels(6)), Padding = new Padding(LibraryPixels(5)),
-                BackColor = Color.FromArgb(33, 34, 50) };
+                BackColor = Color.FromArgb(18, 34, 66) };
             var image = new PictureBox { Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom };
             var button = new RButton { Dock = DockStyle.Bottom, Text = game.Name, AccessibleName = game.Name,
                 AutoEllipsis = true, Height = LibraryPixels(34) };
@@ -701,7 +701,7 @@ internal sealed partial class CosmicLibraryForm : RForm
         {
             var old = visibleGames[selected].Button;
             old.Activated = false;
-            old.Parent.BackColor = Color.FromArgb(33, 34, 50);
+            old.Parent.BackColor = Color.FromArgb(18, 34, 66);
         }
         selected = index >= 0 && index < visibleGames.Count ? index : -1;
         var game = Current;
@@ -1167,7 +1167,7 @@ internal sealed partial class CosmicLibraryForm : RForm
                 }
                 HideForGameplay();
                 using var quickResume = action.Kind is LibraryActionKind.Executable or LibraryActionKind.Emulator or LibraryActionKind.Storefront
-                    ? QuickResumeSession.Track(game.Name, observed) : null;
+                    ? QuickResumeSession.Track(game.Name, observed, action.Kind == LibraryActionKind.Emulator ? game.Path : null) : null;
                 // Scope a profile to a verified process, never to a fire-and-forget launcher or save sync.
                 using (game.Profile is int profile && !observed.HasExited ? applyProfile(profile) : null)
                     await observed.WaitForExitAsync(token);

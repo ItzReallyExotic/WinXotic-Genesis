@@ -7,7 +7,7 @@ internal sealed partial class CosmicLibraryForm
 {
     private readonly AmbientPanel consolePrompt = new()
     {
-        Dock = DockStyle.Fill, Visible = false, BackColor = Color.FromArgb(23, 27, 41)
+        Dock = DockStyle.Fill, Visible = false, BackColor = Color.FromArgb(6, 16, 40)
     };
     internal static bool ReduceMotion => AppConfig.Is("cosmic_console_reduce_motion") ||
         AppConfig.Is("cosmic_console_low_power");
@@ -87,36 +87,17 @@ internal sealed partial class CosmicLibraryForm
         ShowConsolePanel("Power", SystemInformation.PowerStatus.BatteryLifePercent is >= 0 and <= 1 and var charge
             ? $"Battery {charge:P0}" : "Choose a power action.",
             Button("Back", OpenConsoleSettings, 7), Button("Return to desktop", ReturnToDesktop, 1),
-            Button("Sleep", () => ConfirmPower("Sleep", () =>
-            {
-                if (!Application.SetSuspendState(PowerState.Suspend, false, false))
-                    throw new InvalidOperationException("Windows declined the sleep request.");
-            }), 2),
-            Button("Restart", () => ConfirmPower("Restart", () => RequestShutdown("/r")), 4),
-            Button("Shut down", () => ConfirmPower("Shut down", () => RequestShutdown("/s")), 6));
+            Button("Sleep", () => RunPower(PowerChoice.Sleep), 2),
+            Button("Hibernate", () => RunPower(PowerChoice.Hibernate), 3),
+            Button("Restart", () => RunPower(PowerChoice.Restart), 4),
+            Button("Shut down", () => RunPower(PowerChoice.Shutdown), 6));
         consoleBack = OpenConsoleSettings;
     }
 
-    private void ConfirmPower(string title, Action action)
+    private async void RunPower(PowerChoice choice)
     {
-        ShowConsolePanel(title, "Save your work before continuing.", Button("Cancel", OpenPowerMenu, 7),
-            Button(title, () =>
-            {
-                try { action(); }
-                catch (Exception ex)
-                {
-                    ShowConsolePanel("Power action failed", ex.Message, Button("Back", OpenPowerMenu, 7));
-                }
-            }, 6));
-        consoleBack = OpenPowerMenu;
-    }
-
-    private static void RequestShutdown(string operation)
-    {
-        using var process = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "shutdown.exe"))
-        {
-            UseShellExecute = false, CreateNoWindow = true, ArgumentList = { operation, "/t", "0" }
-        }) ?? throw new InvalidOperationException("Windows did not start the power command.");
+        try { await DirectPower.Run(choice); }
+        catch (Exception ex) { if (!IsDisposed) Program.toast.RunToast(ex.Message); }
     }
 
     private void ReturnToDesktop()

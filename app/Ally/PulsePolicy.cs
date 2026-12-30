@@ -53,13 +53,27 @@ internal sealed class PulsePolicy
     private int high, low, quiet, cooldown, retry, settle, referenceWatts, missing;
     private float referenceFps;
     private int learned, count, priorGoal;
-    private readonly int[] samples = new int[5];
+    private readonly int[] samples = new int[8];
+    private int stableSeconds, misses, advice, transit, stableWatts;
+    private float recent;
+    internal int Suggested => advice;
+    internal int Proven { get; private set; }
+    internal bool Settling => settle != 0 || Goal == 0;
+    internal string Decision { get; private set; } = "Starting";
+    internal static int Sustainable(float fps)
+    {
+        foreach (int option in new[] { 120,90,75,60,50,45,40,30 })
+            if (fps >= option) return option;
+        return 0;
+    }
     internal int Goal { get; private set; }
     internal string Status { get; private set; } = "Learning";
     internal void Reset()
     {
         high = low = quiet = cooldown = retry = settle = referenceWatts = missing = 0;
-        learned = count = priorGoal = Goal = 0;
+        learned = count = priorGoal = Goal = stableSeconds = stableWatts = misses = advice = transit = Proven = 0;
+        recent = 0;
+        Decision = "Learning";
         Status = "Learning";
     }
 
@@ -69,14 +83,25 @@ internal sealed class PulsePolicy
         int floor = Math.Min(Math.Max(8, Minimum), ceiling);
         watts = Math.Clamp(watts, floor, ceiling);
         if (goal != priorGoal) { Reset(); priorGoal = goal; }
+        Decision = "Hold";
         bool measured = apu is > 0 and <= 100;
         bool busy = cpu is >= 65 and <= 100 || gpu is >= 90 and <= 100;
         bool constrained = measured && apu >= watts - 1;
         bool spare = measured && apu < watts - 2 && !busy;
+        if (referenceWatts > watts && (!float.IsFinite(fps) || fps < 15 || p95 > 100))
+        {
+            int restore = referenceWatts;
+            cooldown = 45;
+            referenceWatts = settle = high = low = stableSeconds = 0;
+            Status = Decision = "Restore after interrupted trial";
+            return Math.Clamp(restore,floor,ceiling);
+        }
         if (!float.IsFinite(fps) || fps is < 5 or > 500)
         {
             // A full power envelope alone says nothing about missed frames.
             Status = "No FPS · demand only";
+            Decision = "No FPS";
+            count = stableSeconds = misses = 0;
             high = low = settle = referenceWatts = 0;
             if (++missing < 3) return watts;
             if (missing >= 15) learned = count = Goal = 0;
@@ -90,6 +115,14 @@ internal sealed class PulsePolicy
             else quiet = 0;
             return watts;
         }
+        // Discard stalls and isolated transitions. Never cut power on an unreliable frame stream.
+        if (fps < 15 || p95 > 100 || (!busy && !constrained && gpu is >= 0 and < 20 && cpu is >= 0 and < 20))
+        {
+            count = high = low = stableSeconds = 0;
+            Status = Decision = "Waiting for gameplay";
+            if (++transit < 5 || fps < 15 || p95 > 100) return watts;
+        }
+        else transit = 0;
         quiet = missing = 0;
         if (goal is < 30 or > 120)
         {
@@ -97,10 +130,13 @@ internal sealed class PulsePolicy
             if (learned == 0)
             {
                 Status = "Learning FPS";
-                samples[count++] = (int)Math.Round(fps);
+                Decision = "Learning";
+                int value = (int)Math.Round(fps);
+                if (count > 0 && Math.Abs(samples[count - 1] - value) > Math.Max(8, value * .25)) count = 0;
+                samples[count++] = value;
                 if (count < samples.Length) return watts;
                 Array.Sort(samples);
-                learned = Math.Clamp(samples[2], 30, refresh is >= 30 and <= 120 ? refresh : 60);
+                learned = Math.Clamp((samples[3] + samples[4]) / 2, 30, refresh is >= 30 and <= 120 ? refresh : 60);
             }
             goal = learned;
         }
@@ -109,6 +145,13 @@ internal sealed class PulsePolicy
         bool behind = fps < goal * .95f;
         bool pressure = busy || constrained;
         Status = $"{fps:F0}/{goal} FPS" + (uneven ? " · uneven" : "");
+        recent = recent <= 0 ? fps : recent + .1f * (fps - recent);
+        misses = behind ? misses + 1 : Math.Max(0, misses - 2);
+        if (misses >= 60) advice = Sustainable(recent);
+        if (misses == 0) advice = 0;
+        if (watts != stableWatts || behind || uneven) { stableSeconds = 0; stableWatts = watts; }
+        else if (++stableSeconds >= 30 && (Proven == 0 || watts < Proven)) Proven = watts;
+        if (advice > 0 && advice < goal) Status += $" · Try {advice} FPS";
         if (cooldown > 0) cooldown--;
         if (retry > 0) retry--;
 
@@ -119,6 +162,7 @@ internal sealed class PulsePolicy
             if (cut && (behind || uneven))
             {
                 cooldown = 45;
+                Decision = "Restore after dip";
                 int restore = referenceWatts;
                 // A later combat spike should not permanently raise an established baseline.
                 if (Minimum == 0) Minimum = Math.Min(restore, ceiling);
@@ -130,6 +174,7 @@ internal sealed class PulsePolicy
             referenceWatts = 0;
             if (!cut && fps < referenceFps + Math.Max(1, referenceFps * .02f))
             {
+                Decision = "No FPS gain";
                 retry = 20;
                 return Math.Clamp(previous, floor, ceiling);
             }
@@ -140,6 +185,7 @@ internal sealed class PulsePolicy
         bool raise = high >= 3 && watts < ceiling && retry == 0;
         bool trim = low >= 8 && cooldown == 0 && watts > floor;
         if (!raise && !trim) return watts;
+        Decision = raise ? "Frame deficit" : "Stable trial";
         referenceWatts = watts;
         referenceFps = fps;
         high = low = 0;
