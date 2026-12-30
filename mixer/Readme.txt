@@ -3,6 +3,8 @@ WinXotic Mixer 1.0.1 | Windows 11 x64
 The standalone app includes the .NET runtime and runs independently of Genesis. Quit an existing instance before upgrading.
 
 AUDIO SETUP
+Genesis 2.2.5 users should choose Mixer during installation. New setups use Potato directly and automatically verify playback names. The manual installer and labeling steps below apply to standalone Mixer 1.0.1.
+
 The complete packages include unmodified Voicemeeter Banana (www.voicemeeter.com) and VB-CABLE (www.vb-cable.com) by VB-Audio. Both are donationware. All contributions are welcome. See https://vb-audio.com/Services/licensing.htm for vendor terms, including professional distribution.
 Open Audio setup to check devices and launch the supplied vendor installers if missing. Do not replace a working Potato installation. Setup requires administrator approval. Save work and restart Windows after driver changes. Use Assignments to check recording, playback and communications defaults. Keep speakers or headphones as default playback. Choose a mic below the Mic faders or leave it on Auto. WinXotic remembers a manual selection, uses another available physical input while it is disconnected, and restores your choice when it returns. If the live microphone changes, check the input before restarting outputs. Personal mic monitoring requires headphones.
 To remove a driver, close audio apps, use Windows Installed apps or the original vendor installer to remove that product, restart, then restore Windows Sound defaults. Removing the mixer leaves shared audio drivers in place.
