@@ -1,9 +1,9 @@
 # WinXotic Genesis
-**ROG Ally & Ally X · Windows 11 x64 · Genesis 2.2.3 + Mixer 1.0.1**
+**ROG Ally & Ally X · Windows 11 x64 · Genesis 2.2.4 + Mixer 1.0.1**
 
 Turn up the soundtrack in your headphones. Keep voice chat clear for the stream. Leave music out of the replay. Do it all from the same Side Hub you use to launch games and tune your Ally.
 
-**[Download Genesis for Windows](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.3/WinXotic-Genesis-Setup-v2.2.3.exe)**　 [Desktop Mixer](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.3/WinXotic-Mixer-Setup-1.0.1-x64.exe)　 [Portable edition](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.3/WinXotic-Genesis-Portable-v2.2.3.zip)　 [Checksums](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.3/SHA256SUMS.txt)
+**[Download Genesis for Windows](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.4/WinXotic-Genesis-Setup-v2.2.4.exe)**　 [Desktop Mixer](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.4/WinXotic-Mixer-Setup-1.0.1-x64.exe)　 [Portable edition](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.4/WinXotic-Genesis-Portable-v2.2.4.zip)　 [Checksums](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.4/SHA256SUMS.txt)
 
 Genesis includes the mixer. Choose the standalone Mixer if you only want desktop audio controls. The installers are unsigned. [Read the setup guide](docs/README.md) before installing drivers.
 

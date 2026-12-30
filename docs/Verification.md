@@ -1,6 +1,10 @@
-# WinXotic Genesis 2.2.3 and Mixer 1.0.1
+# WinXotic Genesis 2.2.4 and Mixer 1.0.1
 
-Windows x64, unsigned. Source is included at the v2.2.3 tag.
+Windows x64, unsigned. Source is included at the v2.2.4 tag.
+
+## 2.2.4 link maintenance
+
+Genesis now uses the public Genesis repository for the community theme catalog, support button and installer publisher link. Mixer 1.0.1 is unchanged. Hardware observations below are from the 2.2.3 cycle. No new hardware validation is implied.
 
 ## Mixer and controller validation
 
