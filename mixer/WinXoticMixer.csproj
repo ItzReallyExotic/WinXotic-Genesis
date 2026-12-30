@@ -13,6 +13,8 @@
     <DefineConstants>$(DefineConstants);MIXER_DESKTOP</DefineConstants>
     <ApplicationIcon>../app/favicon.ico</ApplicationIcon>
     <Version>1.0.1</Version>
+    <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
+    <DebugSymbols Condition="'$(Configuration)' == 'Release'">false</DebugSymbols>
     <Product>WinXotic Mixer</Product>
     <AssemblyName>WinXoticMixer</AssemblyName>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
