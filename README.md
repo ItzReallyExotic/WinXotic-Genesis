@@ -1,11 +1,13 @@
 # WinXotic Genesis
-**ROG Ally & Ally X · Windows 11 x64 · Genesis 2.2.5 + Mixer 1.0.1**
+**ROG Ally & Ally X · Windows 11 x64 · Genesis 2.2.5 + Mixer 1.0.4**
 
 Turn up the soundtrack in your headphones. Keep voice chat clear for the stream. Leave music out of the replay. Do it all from the same Side Hub you use to launch games and tune your Ally.
 
-**[Download Genesis for Windows](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.5/WinXotic-Genesis-Setup-v2.2.5.exe)**　 [Desktop Mixer](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.5/WinXotic-Mixer-Setup-1.0.1-x64.exe)　 [Portable edition](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.5/WinXotic-Genesis-Portable-v2.2.5.zip)　 [Checksums](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.5/SHA256SUMS.txt)
+**[Download Genesis for Windows](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.5/WinXotic-Genesis-Setup-v2.2.5.exe)**　 [Download standalone Mixer 1.0.4](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.5/WinXotic-Mixer-Setup-1.0.4-x64.exe)　 [Portable edition](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.5/WinXotic-Genesis-Portable-v2.2.5.zip)　 [Checksums](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.5/SHA256SUMS.txt)
 
-Genesis includes the mixer. Choose the standalone Mixer if you only want desktop audio controls. The installers are unsigned. [Read the setup guide](docs/README.md) before installing drivers.
+**Choose one installer.** Genesis includes the mixer. Standalone Mixer runs on Windows 11 x64 without Genesis or an Ally and includes its own .NET runtime. Internet access is needed to download Potato for a new virtual audio setup.
+
+**December 30, 2026 refresh.** If you installed a previous 2.2.5, compare the installer with the current checksums. Quit Genesis and Axiom and run the new installer manually if the hash differs. The updater skips same-version builds. The installers are unsigned. [Read the setup guide](docs/README.md) before installing drivers.
 
 ![WinXotic Genesis — Your handheld. Your rules.](docs/winxotic-banner.jpg)
 
