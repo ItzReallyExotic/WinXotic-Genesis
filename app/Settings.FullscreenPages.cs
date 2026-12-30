@@ -1074,7 +1074,7 @@ public partial class SettingsForm
                         if (AppConfig.IsAlly())
                         {
                             int profile = Modes.GetCurrent();
-                            var limits = ModeControl.ReadAllyLimits().ChangeTotal(value);
+                            var limits = ModeControl.ReadAllyLimits().ChangeTotal(value,ModeControl.AllyLimitsLinked);
                             string message = await Program.modeControl.ApplyAllyLimits(profile, limits);
                             if (message.Length > 0 && profile == Modes.GetCurrent()) status = message;
                             return;

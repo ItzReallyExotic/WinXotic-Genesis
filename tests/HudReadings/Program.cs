@@ -104,15 +104,40 @@ internal sealed class Harness : Form
             for (int profile = 0; profile <= 2; profile++)
             for (int watts = 5; watts <= 50; watts++)
             {
-                var limits = stale.ChangeTotal(watts);
-                var patch = limits.ForProfile(profile);
+                var limits = stale.ChangeTotal(watts,true);
+                var patch = limits.ForProfile(profile,true);
                 if (limits.Sustained != limits.Slow || limits.Slow != limits.Fast ||
-                    patch.Count != 4 || patch[$"auto_apply_power_{profile}"] != 1 ||
+                    patch.Count != 5 || patch[$"auto_apply_power_{profile}"] != 1 ||
+                    patch[$"power_limits_linked_{profile}"]!=1 ||
                     patch[$"limit_total_{profile}"] != watts || patch[$"limit_fast_{profile}"] != limits.Fast ||
                     patch[$"limit_slow_{profile}"] != limits.Slow)
                     throw new Exception("Profile mismatch");
             }
-            Console.WriteLine("138 profile edits and inverted boost recovery passed");
+            var separate=new GHelper.Mode.AllyLimits(13,17,25);
+            if(separate.ChangeTotal(12,false)!=new GHelper.Mode.AllyLimits(12,17,25) ||
+               separate.ChangeSlow(19,false)!=new GHelper.Mode.AllyLimits(13,19,25) ||
+               separate.ChangeFast(30,false)!=new GHelper.Mode.AllyLimits(13,17,30) ||
+               separate.ChangeSlow(10,false)!=new GHelper.Mode.AllyLimits(10,10,25) ||
+               separate.ChangeFast(16,false)!=new GHelper.Mode.AllyLimits(13,16,16))
+                throw new Exception("Independent edits affected an unrelated rail");
+            int cases=0;
+            foreach(int profile in new[]{0,1,2,3,12})
+            foreach(bool linked in new[]{false,true})
+            for(int w=5;w<=50;w++)
+            foreach(var edit in new[]{separate.ChangeTotal(w,linked),separate.ChangeSlow(w,linked),separate.ChangeFast(w,linked)})
+            {
+                if(edit.Sustained>edit.Slow || edit.Slow>edit.Fast || edit.Sustained<5 || edit.Fast>50 ||
+                   linked && edit!=new GHelper.Mode.AllyLimits(w,w,w))throw new Exception("Invalid rail ordering");
+                var values=edit.ForProfile(profile,linked);
+                var read=GHelper.Mode.AllyLimits.FromProfile(profile,values[$"power_limits_linked_{profile}"],
+                    values[$"limit_total_{profile}"],values[$"limit_slow_{profile}"],values[$"limit_fast_{profile}"],5,50);
+                if(read!=edit)throw new Exception("Stored limits or lock lost");
+                cases++;
+            }
+            if(GHelper.Mode.AllyLimits.FromProfile(0,-1,13,17,25,5,50)!=new GHelper.Mode.AllyLimits(13,13,13) ||
+               GHelper.Mode.AllyLimits.FromProfile(3,-1,13,17,25,5,50)!=separate)
+                throw new Exception("Legacy profiles changed before editing");
+            Console.WriteLine($"138 locked profile edits and {cases} independent/linked rail round trips passed");
             return 0;
         }
         if (args.Contains("--display-fit"))

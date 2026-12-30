@@ -67,6 +67,7 @@ public partial class SettingsForm
     }
     private void MixerChanged(MixerChange change,string? id)
     {
+        checkMissingRoles=0;
         bool power=change is MixerChange.Suspend or MixerChange.Resume;
         if(power)sleeping=change==MixerChange.Suspend;
         if(!power && sleeping)return;

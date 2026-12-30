@@ -23,6 +23,16 @@ internal static class MixerMicrophone
             s=>name.Contains(s,StringComparison.OrdinalIgnoreCase))));
     internal static bool Output(string name,int form)=>Hardware(name) && form is not (4 or 6);
 
+    internal static string? PickListener(string? preferred,string? alternate,string? last,string? normal,
+        IReadOnlyList<(string Id,string Name)> active)
+    {
+        var devices=active.Where(d=>Hardware(d.Name) && !string.IsNullOrWhiteSpace(d.Id)).ToArray();
+        string? onboard=devices.FirstOrDefault(d=>d.Name.Contains("Realtek",StringComparison.OrdinalIgnoreCase)).Id;
+        foreach(var id in new[]{preferred,alternate,preferred!=null?onboard:null,normal,last,onboard})
+            if(id!=null && devices.Any(d=>d.Id==id))return id;
+        return devices.OrderBy(d=>d.Id,StringComparer.OrdinalIgnoreCase).FirstOrDefault().Id;
+    }
+
     internal static string? Pick(string? preferred, string? normal, string? communications,
         IReadOnlyList<(string Id,string Name)> active)
     {

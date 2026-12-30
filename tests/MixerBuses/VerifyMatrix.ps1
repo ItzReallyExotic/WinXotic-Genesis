@@ -21,8 +21,8 @@ foreach($name in 'Mic','System','Chat','Music','Browser','Game','Aux','Alerts'){
             $pair.Draft["$name.aud"]=.75
             $personal=$write.Invoke($null,@($pair,$name,$right,[single]0.375))
             $mix=$g.Invoke($null,@($pair,$name,$true))
-            $leftGain=if($linked -or !$right){.375}else{.25}
-            $rightGain=if($linked -or $right){.375}else{.75}
+            $leftGain=if(!$right){.375}elseif($linked){0}else{.25}
+            $rightGain=if($right){.375}elseif($linked){.875}else{.75}
             if($personal -ne ($linked -or !$right) -or $mix.Live -ne $rightGain -or $mix.Personal -ne $leftGain){
                 throw "Bad pair $name linked=$linked right=$right"
             }
@@ -31,6 +31,36 @@ foreach($name in 'Mic','System','Chat','Music','Browser','Game','Aux','Alerts'){
     }
 }
 "PASS $count linked and independent fader cases"
+$toggle=$form.GetNestedType('MixDesk','NonPublic').GetMethod('TogglePair',$flags)
+foreach($sign in 1,-1){
+    $pair=[Activator]::CreateInstance($form.GetNestedType('MixSnapshot','NonPublic'),$true)
+    [void]$pair.Unlinked.Add('Music')
+    $left=[single](.5-$sign*.125)
+    $right=[single](.5+$sign*.125)
+    $pair.Draft['Music']=$left
+    $pair.Draft['Music.aud']=$right
+    $toggle.Invoke($null,@($pair,'Music',$left))
+    if($pair.Draft['Music'] -ne $left -or $pair.Draft['Music.aud'] -ne $right){throw 'Link moved a fader'}
+    foreach($moveRight in $true,$false){
+        foreach($v in 0,1,.5,.125,.875,.5){
+            [void]$write.Invoke($null,@($pair,'Music',$moveRight,[single]$v))
+            $p=if($moveRight){[Math]::Clamp([double]($v-$sign*.25),0.0,1.0)}else{$v}
+            $a=if($moveRight){$v}else{[Math]::Clamp([double]($v+$sign*.25),0.0,1.0)}
+            if($pair.Draft['Music'] -ne $p -or $pair.Draft['Music.aud'] -ne $a -or $pair.LinkOffsets['Music'] -ne $sign*.25){throw 'Clipped pair lost its offset'}
+            $options=[System.Text.Json.JsonSerializerOptions]::Default
+            $json=[System.Text.Json.JsonSerializer]::Serialize($pair,$pair.GetType(),$options)
+            if(!$form.GetMethod('ValidMixerProfile',$flags).Invoke($null,@($json))){throw 'Profile rejected signed offset'}
+            $pair=[System.Text.Json.JsonSerializer]::Deserialize($json,$pair.GetType(),$options)
+        }
+    }
+    $toggle.Invoke($null,@($pair,'Music',$pair.Draft['Music']))
+    if(!$pair.Unlinked.Contains('Music') -or $pair.LinkOffsets.ContainsKey('Music')){throw 'Stale offset after unlink'}
+    [void]$write.Invoke($null,@($pair,'Music',$true,[single]0.5))
+    [void]$write.Invoke($null,@($pair,'Music',$false,[single]0.5))
+    $toggle.Invoke($null,@($pair,'Music',[single]0.5))
+    if($pair.LinkOffsets['Music'] -ne 0){throw 'Re-link failed'}
+}
+'PASS 24 signed offset, clamp, reversal and reload checks plus unlink and re-link'
 $s.Draft['Game']=.25
 $s.Draft['Game.aud']=.8
 $s.Draft['Audience']=.5

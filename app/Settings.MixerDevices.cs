@@ -492,6 +492,7 @@ public partial class SettingsForm
                 else
                 {
                     SetWindowsDevice(DataFlow.Render,false,id);
+                    RememberSystemDefault(false);
                     if(Data.LockDefaults)Data.PreferredPlayback=id;
                 }
                 // Never leave a mic monitor playing on the old headset when the
@@ -521,9 +522,11 @@ public partial class SettingsForm
         {
             string? id=alternate?Data.ListenerB:Data.ListenerA;
             if(alternate==Data.UseB && listenerNames.ContainsKey(activeListener))id=activeListener;
-            if(id==null || id==activeListener && alternate!=Data.UseB)
-                id=listenerNames.Keys.FirstOrDefault(k=>k!=activeListener);
-            return id!=null && listenerNames.TryGetValue(id,out var label)?(id,label):(null,id==null?"Choose device":"Device disconnected");
+            if(id==null || !listenerNames.ContainsKey(id) || id==activeListener && alternate!=Data.UseB)
+                id=listenerNames.Where(k=>k.Key!=activeListener)
+                    .OrderByDescending(k=>k.Value.Contains("Realtek",StringComparison.OrdinalIgnoreCase))
+                    .Select(k=>k.Key).FirstOrDefault()??activeListener;
+            return id!=null && listenerNames.TryGetValue(id,out var label)?(id,label):(null,"No physical output");
         }
         private void ActivateListener(bool alternate)
         {
@@ -576,7 +579,7 @@ public partial class SettingsForm
         private async void EnsureDefaults()
         {
             UpdateDefaultsWatch();
-            if(SystemOn() || checkingLock || !Data.LockDefaults || Data.PreferredPlayback is not string main ||
+            if(SystemOn() || checkingLock || !Data.LockDefaults || KeepSystemDefault() || Data.PreferredPlayback is not string main ||
                Data.PreferredComms is not string chat)return;
             checkingLock=true;
             try
@@ -614,6 +617,7 @@ public partial class SettingsForm
                         CurrentDevice(system,DataFlow.Render,Role.Multimedia);
                     string chat=reset?main:CurrentDevice(system,DataFlow.Render,Role.Communications);
                     PhysicalLabel(system,main);PhysicalLabel(system,chat);
+                    RememberSystemDefault(false);
                     if(reset)SetWindowsDevice(DataFlow.Render,false,main,chat);
                     Data.PreferredPlayback=main;Data.PreferredComms=chat;
                 }
@@ -630,6 +634,7 @@ public partial class SettingsForm
             try
             {
                 if(Data.LockDefaults){Data.LockDefaults=false;UpdateDefaultsWatch();Commit();}
+                RememberSystemDefault(false);
                 int skipped=RestoreDefaults(true,_=>true);
                 ReadDefaults();Rescan();
                 Notice(skipped==0?"Original Windows audio restored":
@@ -657,6 +662,15 @@ public partial class SettingsForm
             catch(Exception){Notice("Windows audio backup unavailable.");return;}
             Popup([
                 ((automatic?"✓ ":"")+"Restore mixer changes on exit or crash",ToggleDefaultsRecovery),
+                ((KeepSystemDefault()?"✓ ":"")+"Keep WinXotic System Sounds as default",()=>{
+                    try{
+                        bool keep=!KeepSystemDefault();
+                        if(keep && MixerSystemEndpoint.Find()==null){Notice("Apply WinXotic labels in Audio setup first.");return;}
+                        RememberSystemDefault(keep);
+                        if(keep && Data.LockDefaults){Data.LockDefaults=false;UpdateDefaultsWatch();Commit();}
+                        Notice(keep?"System Sounds will follow the active mixer":"Windows playback unlocked");
+                    }catch(Exception){Notice("Could not save Windows playback preference");}
+                }),
                 ("Restore Original Windows Audio",RestoreOriginalAudio),
                 ("Use WinXotic names in Windows",()=>Notice(RenameAudio(true))),
                 ("Restore Voicemeeter names",()=>Notice(RenameAudio(false))),
@@ -682,6 +696,7 @@ public partial class SettingsForm
                     else
                     {
                         SetWindowsDevice(flow,chat,id!);
+                        if(flow==DataFlow.Render && !chat)RememberSystemDefault(false);
                         if(flow==DataFlow.Render && Data.LockDefaults)
                         {
                             if(chat)Data.PreferredComms=id;else Data.PreferredPlayback=id;

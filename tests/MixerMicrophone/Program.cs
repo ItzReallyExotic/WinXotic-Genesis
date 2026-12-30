@@ -6,6 +6,24 @@ var array=("a", "Microphone Array (Realtek(R) Audio)");
 var cable=("c", "CABLE Output (VB-Audio Virtual Cable)");
 var speakers=("s", "Stereo Mix (Realtek(R) Audio)");
 int checks=0;
+var headphones=("h","Headphones (ROG CETRA TRUE WIRELESS)");
+var onboard=("r","Speakers (Realtek(R) Audio)");
+var usb=("u","USB DAC");
+var system=("v","WinXotic System Sounds (VB-Audio Voicemeeter VAIO)");
+void Listener(string? expected,string? preferred,string? alternate,string? normal,params (string Id,string Name)[] active)
+{
+    var id=MixerMicrophone.PickListener(preferred,alternate,null,normal,active);
+    if(id!=expected)throw new Exception($"Listener expected {expected}, got {id}");
+    checks++;
+}
+Listener("h","h","r","v",system,onboard,headphones);
+Listener("r","h","r","v",system,onboard,usb);
+Listener("r","h",null,"u",usb,onboard);
+Listener("h","h","r","r",headphones,onboard);
+Listener("u",null,null,"u",usb,onboard);
+Listener("r",null,null,"v",system,onboard);
+Listener("u","h","u","v",system,onboard,usb);
+Listener(null,"h",null,"v",system);
 void Expect(string scenario, string? expected, string? preferred, string? normal,
     string? comms, params (string Id,string Name)[] active)
 {

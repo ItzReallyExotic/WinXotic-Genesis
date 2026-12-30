@@ -10,6 +10,7 @@ namespace GHelper.Mode
             { "limit_total", "int" },
             { "limit_slow", "int" },
             { "limit_fast", "int" },
+            { AllyLimits.LockKey, "int" },
             { "limit_cpu", "int" },
             { "limit_crossload", "int" },
             { "limit_gpucpu", "int" },

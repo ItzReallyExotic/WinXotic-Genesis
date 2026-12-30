@@ -91,18 +91,43 @@ public partial class SettingsForm
             }
             Redraw();
         }
+        private static void TogglePair(MixSnapshot state,string key,float personal)
+        {
+            state.Draft[key]=personal;
+            if(state.Unlinked.Remove(key))
+                state.LinkOffsets[key]=state.Draft.GetValueOrDefault(key+".aud",.5f)-personal;
+            else{
+                state.Unlinked.Add(key);
+                state.LinkOffsets.Remove(key);
+            }
+        }
         private static bool WritePair(MixSnapshot state,string key,bool audience,float value)
         {
-            bool linked=!state.Unlinked.Contains(key);
-            if(audience||linked)state.Draft[key+".aud"]=value;
-            if(!audience||linked)state.Draft[key]=value;
-            return !audience||linked;
+            string right=key+".aud";
+            value=Math.Clamp(value,0,1);
+            if(state.Unlinked.Contains(key)){
+                state.Draft[audience?right:key]=value;
+                return !audience;
+            }
+
+            // Older profiles have no saved offset. Derive it before the first move.
+            // Clamp only the follower, never recompute the gap from clipped levels.
+            if(!state.LinkOffsets.TryGetValue(key,out var delta)){
+                delta=state.Draft.GetValueOrDefault(right,.5f)-state.Draft.GetValueOrDefault(key,.5f);
+                state.LinkOffsets[key]=delta;
+            }
+            state.Draft[key]=audience?Math.Clamp(value-delta,0,1):value;
+            state.Draft[right]=audience?value:Math.Clamp(value+delta,0,1);
+            return true;
         }
         private void Level(string key,bool audience,float v)
         {
             v=Math.Clamp(v,0,1);
-            if(WritePair(Data,key,audience,v) && !Studio(key) && Members(key).Length>0)
-                Set(key,v,null);
+            bool direct=!Studio(key)&&Members(key).Length>0;
+            if(direct && !Data.Unlinked.Contains(key) && !Data.LinkOffsets.ContainsKey(key))
+                Data.Draft[key]=Members(key).Max(m=>meters.TryGetValue(m.Key,out var sample)?sample.Level:Data.Draft.GetValueOrDefault(key,.5f));
+            if(WritePair(Data,key,audience,v) && direct)
+                Set(key,Data.Draft[key],null);
             else Commit();
             Redraw();
         }
@@ -734,8 +759,7 @@ public partial class SettingsForm
                     }
                 }
                 Add(link,"Link "+name,()=>{
-                    if(!Data.Unlinked.Remove(name))Data.Unlinked.Add(name);
-                    else WritePair(Data,name,false,gain);
+                    TogglePair(Data,name,gain);
                     Commit();
                     Notice(Label(name)+(Data.Unlinked.Contains(name)?" · Independent faders":" · Personal and Audience linked"));
                 });

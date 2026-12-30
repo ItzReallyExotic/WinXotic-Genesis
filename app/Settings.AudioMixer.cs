@@ -34,6 +34,7 @@ public partial class SettingsForm
         public HashSet<string> Extras { get; set; } = new() { "Game" };
         public Dictionary<string,bool> Routes { get; set; } = new();
         public Dictionary<string,float> Draft { get; set; } = new();
+        public Dictionary<string,float> LinkOffsets { get; set; } = new();
         public HashSet<string> Unlinked { get; set; } = new();
         public Dictionary<string,int> Modes { get; set; } = new();
         public Dictionary<string,MixValue> Levels { get; set; } = new();
@@ -50,7 +51,8 @@ public partial class SettingsForm
             return data is { MutedBuses:not null,Labels:not null,Accents:not null,Leds:not null,
                 Symbols:not null,Rules:not null,Levels:not null,Groups:not null,Pins:not null,
                 Names:not null,Extras:not null,Routes:not null,Draft:not null,Modes:not null,
-                StripOrder:not null,Unlinked:not null }
+                StripOrder:not null,Unlinked:not null,LinkOffsets:not null }
+                && data.LinkOffsets.Values.All(v=>float.IsFinite(v) && Math.Abs(v)<=1)
                 && data.Draft.Values.All(v=>float.IsFinite(v) && v>=0 && v<=1)
                 && data.Levels.Values.All(v=>v!=null && float.IsFinite(v.Gain))
                 && !data.StripOrder.Any(string.IsNullOrWhiteSpace)
@@ -175,7 +177,7 @@ public partial class SettingsForm
             try
             {
                 var data=JsonSerializer.Deserialize<MixSnapshot>(Preference(key));
-                return data is { MutedBuses:not null,Labels:not null,Accents:not null,Leds:not null,Symbols:not null,Rules:not null,Levels:not null,Groups:not null,Pins:not null,Names:not null,Extras:not null,Routes:not null,Draft:not null,Modes:not null,Unlinked:not null } ? data : null;
+                return data is { MutedBuses:not null,Labels:not null,Accents:not null,Leds:not null,Symbols:not null,Rules:not null,Levels:not null,Groups:not null,Pins:not null,Names:not null,Extras:not null,Routes:not null,Draft:not null,Modes:not null,Unlinked:not null,LinkOffsets:not null } ? data : null;
             }
             catch(JsonException) { return null; }
         }
@@ -200,10 +202,8 @@ public partial class SettingsForm
             storeTimer.Stop();
             if(dirty && !Store(liveKey) && !panel.IsDisposed)storeTimer.Start();
         }
-        long retryRouting=0;
-        bool paused=false;
         void EnsureRouting(){
-            if(paused || feeds!=null || panel.IsDisposed || voiceFilter!=null && filterOutput!=null || Environment.TickCount64<retryRouting)return;
+            if(routingPaused || feeds!=null || panel.IsDisposed || voiceFilter!=null && filterOutput!=null || Environment.TickCount64<retryRouting)return;
             retryRouting=Environment.TickCount64+6000;
             ToggleFeeds(state);
         }
@@ -306,9 +306,9 @@ public partial class SettingsForm
             Redirect=ApplyPolicy,Rebind=ChangeListener, SystemOn=()=>SystemActive,RenameAudio=RenamePorts,
             Meter=pid=>(feeds??systemOnly)?.Meter(pid)??default,
             BusReady=row=>row switch {3=>feeds?.HasVod==true,4=>feeds?.HasVod2==true,5=>feeds?.HasVod3==true,2=>feeds?.HasChat==true,_=>true},
-            Paused=()=>paused, OutputSetup=()=>{
-                paused=!paused;
-                if(paused){state.MicSends=0;StopFeeds();StopMicMonitor();feedNote="Routing paused";}
+            Paused=()=>routingPaused, OutputSetup=()=>{
+                routingPaused=!routingPaused;
+                if(routingPaused){state.MicSends=0;StopFeeds();StopMicMonitor();feedNote="Routing paused";}
                 else {retryRouting=0;EnsureRouting();}
                 Reload();}, OutputStatus=MixerRecoveryStatus, OutputOn=()=>feeds!=null, ChatAvailable=()=>feeds?.HasChat==true,
             Filter=()=>{ShowMicFilter(surface.FindForm()??this);if(surface.Visible)Reload();}, FilterActive=()=>voiceFilter!=null,
@@ -615,7 +615,7 @@ public partial class SettingsForm
             if(state.Preview!=audience){ApplyMonitorChoice(state,audience);desk.Redraw();}
             if(!scanning && !writing && !desk.Busy && Control.MouseButtons==MouseButtons.None)Run(SyncProfile);
             if(!panel.Visible && detached?.Visible!=true || surface.FindForm()?.WindowState==FormWindowState.Minimized)return;
-            if(feeds==null && !paused && Environment.TickCount64>=retryRouting)EnsureRouting();
+            if(feeds==null && !routingPaused && Environment.TickCount64>=retryRouting)EnsureRouting();
             if(levels.Visible)UpdateLevels();
             else if(desk.Visible)desk.Sample();
             if(scanning || Environment.TickCount64<scan || !CanScan())return;

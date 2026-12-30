@@ -213,7 +213,10 @@ public partial class SettingsForm
                 try{label=MixerSessionName(session);}catch(ArgumentException){continue;}
                 if(label==null || label.StartsWith("Streamlabs",StringComparison.OrdinalIgnoreCase) || label=="obs64")continue;
                 string key="app:"+device.ID+":"+label;
-                if(snapshot.Rules.Count>0 && Identity(pid) is string exe && snapshot.Rules.ContainsKey(exe))key="exe:"+exe;
+                if(snapshot.Rules.Count>0 && Identity(pid) is string exe && snapshot.Rules.TryGetValue(exe,out var savedGroup)){
+                    key="exe:"+exe;
+                    snapshot.Groups[key]=savedGroup;
+                }
                 else if(snapshot.Groups.ContainsKey(key) && snapshot.Rules.Any(rule=>string.Equals(System.IO.Path.GetFileNameWithoutExtension(rule.Key),label,StringComparison.OrdinalIgnoreCase)))continue;
                 if(!snapshot.Groups.TryGetValue(key,out var name) || name=="Solo")continue;
                 // Process loopback cannot distinguish two endpoints owned by one PID.
@@ -266,7 +269,7 @@ public partial class SettingsForm
             var keys=new Dictionary<int,string>();
             long version=current.Version;
             var local=new HashSet<int>();
-            bool routed=snapshot.Groups.Values.Any(name=>name!="Solo" && GainFor(snapshot,name,true)!=default);
+            bool routed=NeedsAppRouting(snapshot);
             var selectedSystem=systemPort;
             var observed=new SystemSessions();
             var desired=routed || selectedSystem!=null?await MixerWorker.Run(()=>DiscoverFeeds(snapshot,current.HasChat,current.VodEndpoint,keys,local,selectedSystem,observed)):new Dictionary<int,FeedGain>();
@@ -289,6 +292,7 @@ public partial class SettingsForm
                 }
             }
             foreach(var (pid,key) in keys){
+                if(key.StartsWith("exe:") && state.Rules.TryGetValue(key[4..],out var savedGroup))state.Groups[key]=savedGroup;
                 if(!key.StartsWith("exe:") || local.Contains(pid) || feedKeys.GetValueOrDefault(pid)==key)continue;
                 if(!ApplyPolicyForProcess(key[4..],pid,state.Groups[key]))Logger.WriteLine("Direct playback remains active");
             }

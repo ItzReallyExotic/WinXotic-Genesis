@@ -22,7 +22,7 @@ The Ally and Ally X app includes the Side Hub, game library, power profiles and 
 
 Select **Saved listening devices** to switch between speakers and headphones. The Ally volume buttons adjust the active listening device. **Personal** and **Audience** select which mix you hear.
 
-Each channel has a left fader for Personal and a right fader for Audience. A cyan ∞ links the pair. Click it to separate the faders. Linking again matches Audience to Personal. Keep the microphone muted until you have checked its destinations.
+Each channel has a left fader for Personal and a right fader for Audience. A cyan ∞ links the pair. Click it to separate the faders. Linking again keeps the gap you set, even after a fader reaches its limit. Keep the microphone muted until you have checked its destinations.
 
 **Expand** opens a normal desktop window. **Dock** returns to the Side Hub. The Assignments tab changes Windows playback and recording defaults and lists active applications.
 

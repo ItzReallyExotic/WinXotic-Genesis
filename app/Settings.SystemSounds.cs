@@ -12,7 +12,45 @@ public partial class SettingsForm
     private MixSnapshot? systemProfile;
     private string? systemPort,lastPhysical,systemListener;
     private System.Windows.Forms.Timer? systemWatch;
-    private bool observingSystem;
+    private bool observingSystem,routingPaused;
+    private long retryRouting;
+    private long startupProfileStamp=long.MinValue;
+
+    // The Windows endpoint policy outlives the HUD. Recover the actual app taps
+    // at tray startup, even if no mixer control has ever created its handle.
+    private void ResumeSavedMix()
+    {
+        long now=Environment.TickCount64;
+        if(feeds!=null || sleeping || routingPaused || playbackRetry.Pending || recoverMix!=null ||
+           IsDisposed || Disposing || now<retryRouting || voiceFilter!=null && filterOutput!=null)return;
+        retryRouting=now+6000;
+        try{
+            var store=MixerProfileStore.User;
+            long stamp=store.Stamp("wx_mix_0");
+            if(stamp!=startupProfileStamp){
+                var json=store.Read("wx_mix_0",AppConfig.GetString("wx_mix_0","null"));
+                if(ValidMixerProfile(json))systemProfile=JsonSerializer.Deserialize<MixSnapshot>(json);
+                startupProfileStamp=stamp;
+            }
+            if(systemProfile is not {} saved || !NeedsAppRouting(saved))return;
+            if(systemOnly==null && EventWaitHandle.TryOpenExisting(@"Local\WinXoticMixer.DedicatedOutputs",out var busy)){
+                busy.Dispose();return;
+            }
+            // Never re-arm microphone sends or audience monitoring on startup.
+            saved.MicSends=0;
+            saved.Preview=false;
+            ToggleFeeds(saved);
+            if(feeds!=null)Logger.WriteLine("Mixer resumed saved application routes in background");
+            else retryRouting=now+30000;
+        }catch(Exception ex){Logger.WriteLine("Mixer background recovery: "+ex.GetType().Name);}
+    }
+    private static bool NeedsAppRouting(MixSnapshot saved) =>
+        saved.Rules.Values.Any(v=>v is not ("Solo" or "Mic")) ||
+        saved.Groups.Any(p=>(p.Key.StartsWith("exe:") || p.Key.StartsWith("app:")) && p.Value is not ("Solo" or "Mic"));
+    private const string SystemDefaultKey="wx_system_default";
+    private long systemDefaultRetry;
+    private static bool KeepSystemDefault()=>MixerProfileStore.User.Read(SystemDefaultKey,"")=="1";
+    private static void RememberSystemDefault(bool keep)=>MixerProfileStore.User.Write(SystemDefaultKey,keep?"1":"0");
     private bool SystemActive=>systemPort!=null && (systemOnly!=null || feeds!=null);
     // The Windows volume keys normally target the default endpoint. While
     // listening elsewhere, redirect only those keys to the physical master.
@@ -71,12 +109,45 @@ public partial class SettingsForm
             if(direction>0 && master.Mute)master.Mute=false;
         }catch(Exception ex){Logger.WriteLine("Listening volume unavailable "+ex.GetType().Name);}
     }
+    private long checkMissingRoles;
+    private bool checkingRoles;
+    private async void CheckMissingRoles()
+    {
+        if(sleeping || checkingRoles || IsDisposed || Disposing || Environment.TickCount64<checkMissingRoles)return;
+        checkingRoles=true;
+        checkMissingRoles=Environment.TickCount64+30000;
+        try{
+            string? mic=preferredMic??MixerProfileStore.User.Read("wx_mic_device","");
+            string? playback=(feeds??systemOnly)?.ListenerId;
+            await MixerWorker.Run(()=>{
+                using var system=new MMDeviceEnumerator();
+                foreach(var flow in new[]{DataFlow.Render,DataFlow.Capture})
+                foreach(var role in new[]{Role.Multimedia,Role.Console,Role.Communications}){
+                    if(!MissingDefault(system,flow,role))continue;
+                    var id=flow==DataFlow.Capture?ResolveMic(system,mic):BestListener(system,playback,null,null);
+                    if(id==null || !MissingDefault(system,flow,role))continue;
+                    // There is no prior endpoint for this role. Leave every valid role intact.
+                    var policy=(IEndpointPolicy)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("870AF99C-171D-4F9E-AF0D-E63DF40C2BC9"),true)!)!;
+                    try{
+                        Marshal.ThrowExceptionForHR(policy.SetDefaultEndpoint(id,role));
+                        if(CurrentDevice(system,flow,role)!=id)throw new InvalidOperationException();
+                    }finally{Marshal.ReleaseComObject(policy);}
+                }
+            });
+        }catch(Exception ex){Logger.WriteLine("Missing audio role recovery: "+ex.GetType().Name);}
+        finally{checkingRoles=false;}
+    }
+    private static bool MissingDefault(MMDeviceEnumerator system,DataFlow flow,Role role)
+    {
+        try{using var d=system.GetDefaultAudioEndpoint(flow,role);return d==null || d.State!=DeviceState.Active;}
+        catch(COMException ex) when(ex.HResult==unchecked((int)0x80070490)){return true;}
+    }
     private void StartSystemWatch()
     {
         if(systemWatch!=null)return;
         StartDefaultsBackup();
         systemWatch=new(){Interval=900};
-        systemWatch.Tick+=(_,_)=>{SyncSuppression();CheckSystemPort();};
+        systemWatch.Tick+=(_,_)=>{SyncSuppression();CheckMissingRoles();ResumeSavedMix();CheckSystemPort();};
         systemWatch.Start();
         StartMixerRecovery();
         Application.ApplicationExit+=EndSystemWatch;
@@ -98,14 +169,16 @@ public partial class SettingsForm
         if(systemPort!=null)try{feeds?.DetachSystem();}catch(Exception){Logger.WriteLine("System device already detached");}
         systemOnly?.Dispose();systemOnly=null;systemPort=null;systemListener=null;
     }
-    private string? ListeningId(MMDeviceEnumerator devices,MixSnapshot state)
+    private string? ListeningId(MMDeviceEnumerator devices,MixSnapshot state)=>
+        BestListener(devices,state.UseB?state.ListenerB:state.ListenerA,state.UseB?state.ListenerA:state.ListenerB,lastPhysical);
+    private static string? BestListener(MMDeviceEnumerator devices,string? preferred,string? alternate,string? last)
     {
         var physical=new List<(string Id,string Name)>();
         foreach(var d in devices.EnumerateAudioEndPoints(DataFlow.Render,DeviceState.Active))
         using(d)if(MixerMicrophone.Output(d.FriendlyName,EndpointKind(d)))physical.Add((d.ID,d.FriendlyName));
-        foreach(var id in new[]{state.UseB?state.ListenerB:state.ListenerA,lastPhysical,CurrentDevice(devices,DataFlow.Render,Role.Multimedia)})
-            if(id!=null && physical.Any(d=>d.Id==id))return id;
-        return physical.OrderByDescending(d=>d.Name.Contains("Realtek",StringComparison.OrdinalIgnoreCase)).FirstOrDefault().Id;
+        string? normal=null;
+        try{normal=CurrentDevice(devices,DataFlow.Render,Role.Multimedia);}catch(COMException){}
+        return MixerMicrophone.PickListener(preferred,alternate,last,normal,physical);
     }
     private void CheckSystemPort()
     {
@@ -117,7 +190,10 @@ public partial class SettingsForm
             using var devices=new MMDeviceEnumerator();
             using var current=devices.GetDefaultAudioEndpoint(DataFlow.Render,Role.Multimedia);
             windowsOutput=current.ID;
-            if(!current.FriendlyName.StartsWith("WinXotic System Sounds",StringComparison.OrdinalIgnoreCase)){
+            bool selected=current.FriendlyName.StartsWith("WinXotic System Sounds",StringComparison.OrdinalIgnoreCase);
+            long now=Environment.TickCount64;
+            bool restore=!selected && !routingPaused && now>=systemDefaultRetry && KeepSystemDefault();
+            if(!selected && !restore){
                 systemRetry.Cancel();
                 if(systemPort!=null)ReleaseSystem();
                 if(MixerMicrophone.Hardware(current.FriendlyName))lastPhysical=current.ID;
@@ -133,8 +209,13 @@ public partial class SettingsForm
             }
 #endif
             if(systemOnly?.Fault==true){RetrySystem(null);return;}
-            if(systemPort==current.ID && SystemActive)return;
-            if(MixerSystemEndpoint.Find()!=current.ID)return;
+            if(selected && systemPort==current.ID && SystemActive)return;
+            if(restore)systemDefaultRetry=now+5000;
+            var target=MixerSystemEndpoint.Find();
+            if(target==null || (selected && target!=current.ID)){
+                if(systemPort!=null)ReleaseSystem();
+                return;
+            }
             if(feeds==null && EventWaitHandle.TryOpenExisting(@"Local\WinXoticMixer.DedicatedOutputs",out var busy)){
                 busy.Dispose();return;
             }
@@ -143,19 +224,32 @@ public partial class SettingsForm
                 try{state=JsonSerializer.Deserialize<MixSnapshot>(MixerProfileStore.User.Read("wx_mix_0",AppConfig.GetString("wx_mix_0","null")));}catch(Exception){}
                 systemProfile=state??=new();
             }
-            var listen=ListeningId(devices,state);
+            var listen=feeds?.ListenerId??ListeningId(devices,state);
             if(listen==null){RetrySystem(null);return;}
-            systemPort=current.ID;
-            systemListener=listen;
-            if(feeds==null){
+            if(feeds==null && systemOnly==null){
                 systemOnly=new CreatorFeeds();
                 systemOnly.Open(listen,personalOnly:true);
             }
+            var router=(feeds??systemOnly)!;
+            if(!router.HasPersonal || router.Fault)throw new InvalidOperationException("Listener unavailable");
             sharedSystem=null;
-            (feeds??systemOnly)!.AttachSystem(current.ID,SharedSystemGain(state,null));
+            // Open the loopback and the physical listener before moving Windows.
+            router.AttachSystem(target,SharedSystemGain(state,null));
+            if(restore){
+                SetWindowsDevice(DataFlow.Render,false,target);
+                windowsOutput=target;
+            }
+            systemPort=target;
+            systemListener=router.ListenerId;
+            systemDefaultRetry=0;
             systemRetry.Cancel();
+            if(selected){
+                try{if(MixerProfileStore.User.Read(SystemDefaultKey,"")=="")RememberSystemDefault(true);}
+                catch(Exception){Logger.WriteLine("Could not remember System Sounds preference");}
+            }
         }
         catch(Exception ex){
+            if(systemPort==null)feeds?.DetachSystem();
             if(ex.Message!="Another mixer is using the outputs")RetrySystem(ex);
             else ReleaseSystem();
             Logger.WriteLine("Windows System route unavailable "+ex.GetType().Name);

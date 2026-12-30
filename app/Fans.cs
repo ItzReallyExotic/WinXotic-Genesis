@@ -185,8 +185,8 @@ namespace GHelper
                 checkApplyPower.Visible = false;
                 restoreStockPower = new RButton
                 {
-                    Text = "Restore stock power", AccessibleName = "Restore stock power for this profile",
-                    Dock = DockStyle.Top, Height = checkApplyPower.Height, TabIndex = checkApplyPower.TabIndex
+                    Text = "Restore stock", AccessibleName = "Restore stock power for this profile",
+                    Dock = DockStyle.Fill, Margin=new Padding(2,0,0,0), TabIndex = 1
                 };
                 restoreStockPower.Click += (_, _) =>
                 {
@@ -197,7 +197,22 @@ namespace GHelper
                     TdpTelemetry.Invalidate();
                     modeControl.SetPerformanceMode();
                 };
-                panelApplyPower.Controls.Add(restoreStockPower);
+                linkPower = new RButton
+                {
+                    Name="linkPower",AccessibleName="Lock all three power limits to the same wattage",
+                    Dock=DockStyle.Fill, Margin=new Padding(0,0,2,0), TabIndex=0
+                };
+                linkPower.Click+=(_,_)=>TogglePowerLink();
+                var powerActions=new TableLayoutPanel
+                {
+                    Dock=DockStyle.Top, ColumnCount=2, RowCount=1, Height=checkApplyPower.Height,
+                    TabIndex=checkApplyPower.TabIndex, Margin=Padding.Empty
+                };
+                powerActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));
+                powerActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));
+                powerActions.Controls.Add(linkPower,0,0);
+                powerActions.Controls.Add(restoreStockPower,1,0);
+                panelApplyPower.Controls.Add(powerActions);
                 powerSettle = new System.Windows.Forms.Timer { Interval = 180 };
                 powerSettle.Tick += (_, _) => CommitAllyPower();
                 FormClosing += (_, _) => CommitAllyPower();
@@ -967,6 +982,40 @@ namespace GHelper
 
 
         private readonly RButton? restoreStockPower;
+        private readonly RButton? linkPower;
+        private AllyLimits CurrentLimits=>new(trackTotal.Value,trackSlow.Value,trackFast.Value);
+        private void ShowPowerLink(bool linked)
+        {
+            if(linkPower==null)return;
+            linkPower.Activated=linked;
+            linkPower.Text=linked?"Lock all · On":"Lock all · Off";
+        }
+        private void TogglePowerLink()
+        {
+            if(linkPower==null)return;
+            if(powerProfile!=Modes.GetCurrent()){InitPower();return;}
+            bool linked=!linkPower.Activated;
+            var before=CurrentLimits;
+            ShowPowerLink(linked);
+            if(linked && (before.Sustained!=before.Slow || before.Sustained!=before.Fast))
+            {
+                trackSlow.Value=trackFast.Value=before.Sustained;
+                StagePower();
+            }
+            if(powerEdited)
+            {
+                CommitAllyPower();
+            }
+            else if(AppConfig.IsApplyPower())
+                AppConfig.SetIntegers(before.ForProfile(powerProfile,linked));
+            else AppConfig.Set(AllyLimits.LockKey+"_"+powerProfile,linked?1:0);
+        }
+
+        private void PreviewLimits(AllyLimits limits)
+        {
+            (trackTotal.Value,trackSlow.Value,trackFast.Value)=limits;
+            StagePower();
+        }
         private int powerProfile;
         private bool powerEdited;
         private int powerEdit;
@@ -999,7 +1048,7 @@ namespace GHelper
             labelPowerLimits.Text = "Applying…";
             try
             {
-                string message = await modeControl.ApplyAllyLimits(powerProfile, limits);
+                string message = await modeControl.ApplyAllyLimits(powerProfile, limits,linkPower?.Activated);
                 if (!IsDisposed && !Disposing && edit == powerEdit && message.Length > 0)
                     labelPowerLimits.Text = message;
             }
@@ -1225,7 +1274,12 @@ namespace GHelper
 
             if (AppConfig.IsAlly())
                 (limit_total, limit_slow, limit_fast) = ModeControl.ReadAllyLimits();
-            if (AppConfig.IsAlly()) trackSlow.Enabled = trackFast.Enabled = Modes.GetCurrent() is < 0 or > 2;
+            if (linkPower!=null)
+            {
+                trackSlow.Enabled = trackFast.Enabled = true;
+                linkPower.Visible=modeA && !modeB0 && CpuInfo.IsAMD && modeC1;
+                ShowPowerLink(ModeControl.AllyLimitsLinked);
+            }
             trackTotal.Value = limit_total;
             trackSlow.Value = limit_slow;
             trackCPU.Value = limit_cpu;
@@ -1275,8 +1329,11 @@ namespace GHelper
 
         private void TrackTotal_Scroll(object? sender, EventArgs e)
         {
-            if (AppConfig.IsAlly() && Modes.GetCurrent() is >= 0 and <= 2)
-                trackFast.Value = trackSlow.Value = trackTotal.Value;
+            if(linkPower!=null)
+            {
+                PreviewLimits(CurrentLimits.ChangeTotal(trackTotal.Value,linkPower.Activated));
+                return;
+            }
             if (trackTotal.Value > trackSlow.Value) trackSlow.Value = trackTotal.Value;
             if (trackTotal.Value > trackFast.Value) trackFast.Value = trackTotal.Value;
             if (trackTotal.Value < trackCPU.Value) trackCPU.Value = trackTotal.Value;
@@ -1285,6 +1342,11 @@ namespace GHelper
 
         private void TrackSlow_Scroll(object? sender, EventArgs e)
         {
+            if(linkPower!=null)
+            {
+                PreviewLimits(CurrentLimits.ChangeSlow(trackSlow.Value,linkPower.Activated));
+                return;
+            }
             if (trackSlow.Value < trackTotal.Value) trackTotal.Value = trackSlow.Value;
             if (trackSlow.Value > trackFast.Value) trackFast.Value = trackSlow.Value;
             StagePower();
@@ -1292,6 +1354,11 @@ namespace GHelper
 
         private void TrackFast_Scroll(object? sender, EventArgs e)
         {
+            if(linkPower!=null)
+            {
+                PreviewLimits(CurrentLimits.ChangeFast(trackFast.Value,linkPower.Activated));
+                return;
+            }
             if (trackFast.Value < trackSlow.Value) trackSlow.Value = trackFast.Value;
             if (trackFast.Value < trackTotal.Value) trackTotal.Value = trackFast.Value;
             StagePower();
