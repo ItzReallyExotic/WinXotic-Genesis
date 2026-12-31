@@ -10,7 +10,7 @@ internal sealed class MixerProfileStore(string root)
     private string FileName(string key)
     {
         if(key is not ("wx_mix_0" or "wx_mix_1" or "wx_mix_2" or "wx_mix_3" or
-            "wx_filter_heavy" or "wx_mic_resume" or "wx_mic_device" or "wx_system_default" or "wx_speaker_mic" or "wx_resume_outputs"))
+            "wx_follow_master" or "wx_filter_heavy" or "wx_mic_resume" or "wx_mic_device" or "wx_system_default" or "wx_speaker_mic" or "wx_resume_outputs"))
             throw new ArgumentException("Unknown mixer preference",nameof(key));
         return Path.Combine(root,key+".json");
     }
@@ -23,13 +23,29 @@ internal sealed class MixerProfileStore(string root)
     }
     private static bool Valid(string key,string value)
     {
-        if(key is "wx_filter_heavy" or "wx_system_default" or "wx_speaker_mic" or "wx_resume_outputs")return value is "0" or "1";
+        if(key is "wx_follow_master" or "wx_filter_heavy" or "wx_system_default" or "wx_speaker_mic" or "wx_resume_outputs")return value is "0" or "1";
         if(!key.StartsWith("wx_mix_",StringComparison.Ordinal))return true;
         if(!int.TryParse(key.AsSpan(7),out var slot))return value=="null" || JsonNode.Parse(value) is JsonObject;
         if(value=="null")return slot!=0;
         return JsonNode.Parse(value) is JsonObject obj && obj.ContainsKey("Routes") &&
             SettingsForm.ValidMixerProfile(value);
     }
+#if !MIXER_DESKTOP
+    internal bool TryReadCurrentRoutes(out string json)
+    {
+        json="null";
+        try{
+            using var stream=new FileStream(FileName("wx_mix_0"),FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete);
+            if(stream.Length>MaxProfileBytes)return false;
+            using var reader=new StreamReader(stream);
+            json=reader.ReadToEnd();
+            return Valid("wx_mix_0",json);
+        }catch(Exception ex) when(ex is FileNotFoundException or DirectoryNotFoundException){
+            json=AppConfig.GetString("wx_mix_0","null");
+            return true;
+        }catch(Exception){return false;}
+    }
+#endif
     internal string Read(string key,string fallback)
     {
         var file=FileName(key);

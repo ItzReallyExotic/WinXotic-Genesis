@@ -134,13 +134,24 @@ public partial class SettingsForm
             AccessibleName = "Resize video vertically. Double-click to reset.", AccessibleRole = AccessibleRole.Grip };
         const string sizeKey = "cinema_bottom_permille";
         int edge = Math.Clamp(AppConfig.Get(sizeKey, 650), 0, 1000);
+        void SizePlayer(int value)
+        {
+            edge=value;
+            AppConfig.Set(sizeKey,edge);
+            navigateHudPage?.Invoke(HudPage.Media);
+            QueueHudLayout();
+        }
+        AddHudSection(CosmicStack(
+            CosmicControl("Compact",()=>SizePlayer(400)),
+            CosmicControl("Standard",()=>SizePlayer(650)),
+            CosmicControl("Large",()=>SizePlayer(950))),
+            HudPage.Settings,HudGlyph.Media,"Cinema player size",area:SettingsArea.Media);
         int? grab = null;
         grip.Paint += (_, e) =>
         {
-            using var pen = new Pen(grip.Capture ? HudAccent : HudMuted, HudPixels(3))
-                { StartCap = System.Drawing.Drawing2D.LineCap.Round, EndCap = System.Drawing.Drawing2D.LineCap.Round };
-            int x = grip.Width / 2, y = grip.Height / 2;
-            e.Graphics.DrawLine(pen, x - HudPixels(26), y, x + HudPixels(26), y);
+            TextRenderer.DrawText(e.Graphics,"↕  Drag to resize  ·  Double-click to reset",grip.Font,
+                grip.ClientRectangle,grip.Capture ? HudAccent : HudText,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
         };
         grip.MouseDown += (_, e) =>
         {

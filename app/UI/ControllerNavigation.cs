@@ -140,6 +140,12 @@ internal static class ControllerNavigation
     {
         if (direction is 1 or 2 or 4 or 8 && scope is IDirectionalNavigator navigator)
             return navigator.Navigate(focus, direction);
+        return Destination(scope, focus, direction, preferredScope) is { } nextControl && Focus(nextControl);
+    }
+
+    internal static Control? Destination(Control scope, Control? focus, int direction, Control? preferredScope = null)
+    {
+        if (direction is not (1 or 2 or 4 or 8)) return null;
         // During sidebar rearrangement the visual coordinates are still moving.
         // TabIndex is the committed order. Consume vertical edge presses inside the rail.
         if (direction is 1 or 2 && focus is HudSidebarButton { Parent: { } rail } && scope.Contains(focus))
@@ -149,15 +155,9 @@ internal static class ControllerNavigation
             if (current >= 0)
             {
                 int next = current + (direction == 1 ? -1 : 1);
-                return next < 0 || next >= buttons.Length || Focus(buttons[next]);
+                return next < 0 || next >= buttons.Length ? focus : buttons[next];
             }
         }
-        return Destination(scope, focus, direction, preferredScope) is { } nextControl && Focus(nextControl);
-    }
-
-    internal static Control? Destination(Control scope, Control? focus, int direction, Control? preferredScope = null)
-    {
-        if (direction is not (1 or 2 or 4 or 8)) return null;
         var candidates = Candidates(scope).ToArray();
         if (candidates.Length == 0) return null;
         if (focus == null || focus.IsDisposed || !focus.Visible || !focus.Enabled || !scope.Contains(focus))
@@ -223,7 +223,8 @@ internal static class ControllerNavigation
         return FocusFirst(scope);
     }
 
-    internal static bool FocusFirst(Control scope) => Candidates(scope).FirstOrDefault() is { } first && Focus(first);
+    internal static Control? FirstCandidate(Control scope) => Candidates(scope).FirstOrDefault();
+    internal static bool FocusFirst(Control scope) => FirstCandidate(scope) is { } first && Focus(first);
 
     private static IEnumerable<Control> Candidates(Control root)
     {

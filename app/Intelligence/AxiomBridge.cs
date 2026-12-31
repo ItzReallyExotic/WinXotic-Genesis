@@ -17,16 +17,32 @@ public static class AxiomBridge
     private static long restartWindowStart;
     private static int restartFailures;
     private static int agentProcessId;
+    private static AxiomAgentSnapshot? latestSnapshot;
+    public static AxiomAgentSnapshot? LatestSnapshot => Volatile.Read(ref latestSnapshot);
 
     public static bool RemoteActive => remoteActive;
-    public static int AgentProcessId => agentProcessId;
+    public static int AgentProcessId => Volatile.Read(ref agentProcessId);
+
+    internal static AxiomVoiceConsent ReadConsent() => new(
+        IntelligenceSettings.Enabled, IntelligenceSettings.VoiceCommands,
+        IntelligenceSettings.MicrophoneEnabled, IntelligenceSettings.WakeWord,
+        IntelligenceSettings.HandsFree, IntelligenceSettings.BackgroundHost,
+        IntelligenceSettings.SpokenResponses, IntelligenceSettings.SpeechVolume,
+        IntelligenceSettings.SuspendDuringGame);
 
     public static AxiomAgentSnapshot? QueryStatus(int timeoutMs = 500) =>
         AxiomIpc.Request<AxiomAgentRequest, AxiomAgentResponse>(AxiomIpc.AgentPipe, new AxiomAgentRequest("status"), timeoutMs)?.Snapshot;
 
     public static bool Send(string op, string? text = null, bool? flag = null, int timeoutMs = 3000)
     {
-        var response = AxiomIpc.Request<AxiomAgentRequest, AxiomAgentResponse>(AxiomIpc.AgentPipe, new AxiomAgentRequest(op, text, flag), timeoutMs);
+        // The tray has already saved the mic choice. Older agents implement
+        // set_mic by rewriting the complete config from their stale cache.
+        if (op=="set_mic") op="apply_settings";
+        var expected=op is "apply_settings" or "apply_background" or "sync_settings" ? ReadConsent() : null;
+        var response = AxiomIpc.Request<AxiomAgentRequest, AxiomAgentResponse>(AxiomIpc.AgentPipe,
+            new AxiomAgentRequest(op, text, flag, Expected:expected), timeoutMs);
+        if ((op is "load_model" or "unload_model") && response?.Snapshot is { } status)
+            Volatile.Write(ref latestSnapshot, status);
         return response?.Ok == true;
     }
 
@@ -48,6 +64,8 @@ public static class AxiomBridge
             started = true;
         }
         host.StartAxiomHostPipe();
+        // Reserve the single microphone owner while startup is in flight.
+        remoteActive=true;
         _ = Task.Run(ActivateOrFallback);
     }
 
@@ -64,6 +82,13 @@ public static class AxiomBridge
             StartPolling();
             return;
         }
+        if (AxiomAgentRuntime.IsRunning())
+        {
+            Logger.WriteLine("Waiting for the existing Axiom agent to respond");
+            StartPolling();
+            return;
+        }
+        remoteActive=false;
         Logger.WriteLine("Axiom background agent unavailable; using the in-process background host");
         IntelligenceService.Shared.StartBackgroundHost();
     }
@@ -113,6 +138,9 @@ public static class AxiomBridge
         if (snapshot != null) return snapshot;
         for (int attempt = 0; attempt < 2; attempt++)
         {
+            // A busy existing process still owns the microphone. Keep polling
+            // instead of launching duplicate agents or delaying recovery.
+            if (AxiomAgentRuntime.IsRunning()) return null;
             try
             {
                 bool startedByTask = attempt == 0 && RunAgentTask();
@@ -148,6 +176,7 @@ public static class AxiomBridge
         _ = Task.Run(async () =>
         {
             int failures = 0;
+            long nextAudioCheck=0, nextSettingsCheck=0;
             while (!token.IsCancellationRequested)
             {
                 var snapshot = QueryStatus(600);
@@ -155,11 +184,35 @@ public static class AxiomBridge
                 if (snapshot != null)
                 {
                     failures = 0;
+                    if(agentProcessId!=snapshot.ProcessId)nextAudioCheck=nextSettingsCheck=0;
                     Apply(snapshot);
+                    // Compare permissions even when either side is muted. A
+                    // previous tray may have exited between save and delivery.
+                    if(Environment.TickCount64>=nextSettingsCheck)
+                    {
+                        nextSettingsCheck=Environment.TickCount64+5000;
+                        var saved=ReadConsent();
+                        if(snapshot.VoiceConsent is {} remote ? remote!=saved || snapshot.ConsentBlocked :
+                            snapshot.MicrophoneEnabled!=saved.Microphone || snapshot.WakeWord!=saved.WakeWord)
+                        {
+                            AppConfig.Flush();
+                            Send(snapshot.VoiceConsent==null?"apply_settings":"sync_settings",timeoutMs:1500);
+                        }
+                    }
+                    // Independent reconciliation if the agent missed a device or profile change.
+                    if(Environment.TickCount64>=nextAudioCheck && snapshot.MicrophoneEnabled &&
+                       snapshot.WakeWord && !snapshot.Suppressed && ReadConsent().AllowsWake)
+                    {
+                        nextAudioCheck=Environment.TickCount64+12000;
+                        try{
+                            if(MicrophoneCapture.DesiredInput()!=snapshot.ActiveInput || !snapshot.Listening)
+                                Send("check_audio",timeoutMs:1500);
+                        }catch(Exception ex){Logger.WriteLine("Axiom route check: "+ex.GetType().Name);}
+                    }
                     fast = snapshot.Conversation is "Listening" or "SpeechDetected" or "Transcribing" or "Thinking" or "Speaking" or "Initializing"
                         || snapshot.VisualState is "Speaking" or "Listening";
                 }
-                else if (remoteActive)
+                else
                 {
                     failures++;
                     if (failures >= 4)
@@ -185,16 +238,14 @@ public static class AxiomBridge
                 restartWindowStart = now;
                 restartFailures = 0;
             }
-            restartFailures++;
-            allow = restartFailures <= 5 && now - lastRestartTick > 3000;
-            if (allow) lastRestartTick = now;
+            allow = restartFailures < 5 && (lastRestartTick==0 || now-lastRestartTick>=15000);
+            if (allow) { lastRestartTick = now; restartFailures++; }
         }
-        if (!allow)
-        {
-            Logger.WriteLine("Axiom agent heartbeat lost; restart paused after bounded retries");
-            remoteActive = false;
-            return;
-        }
+        // An unresponsive agent may still own a live microphone. Never
+        // transfer ownership to the tray merely because a pipe timed out.
+        Volatile.Write(ref latestSnapshot,null);
+        Volatile.Write(ref agentProcessId,0);
+        if (!allow) return;
         Logger.WriteLine("Axiom agent heartbeat lost; restarting independent background agent");
         var snapshot = TryStartAgent();
         if (snapshot != null)
@@ -203,15 +254,16 @@ public static class AxiomBridge
             agentProcessId = snapshot.ProcessId;
             Apply(snapshot);
         }
-        else
-        {
-            remoteActive = false;
-        }
     }
 
     private static void Apply(AxiomAgentSnapshot snapshot)
     {
+        remoteActive=true;
+        Volatile.Write(ref agentProcessId,snapshot.ProcessId);
+        Volatile.Write(ref latestSnapshot,snapshot);
         ChatMessage? newMessage = null;
+        // A restarted agent numbers its replies from zero again.
+        if(snapshot.MessageSeq<lastMessageSeq)lastMessageSeq=0;
         if (snapshot.MessageSeq > lastMessageSeq && snapshot.LastMessage != null)
         {
             lastMessageSeq = snapshot.MessageSeq;

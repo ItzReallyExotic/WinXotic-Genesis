@@ -415,7 +415,7 @@ public partial class SettingsForm
         }
         private string Group(MixChannel channel)=>channel.Key.StartsWith("mic:")?"Mic":
             channel.Key=="cinema"?Data.Groups.GetValueOrDefault(channel.Key,"Music"):
-            MixerRouting.Group(Data.Rules,Data.Groups,channel.Key,channel.Image);
+            ChannelGroup(Data,channel);
         private MixChannel[] Members(string source)=>Inputs.Where(c=>Group(c)==source).ToArray();
         internal MixDesk()
         {
@@ -511,9 +511,13 @@ public partial class SettingsForm
             stereo[key]=(Math.Max(v.L,m.L*gain),Math.Max(v.R,m.R*gain),
                 Math.Max(v.A,m.RmsL*gain),Math.Max(v.B,m.RmsR*gain));
         }
+        // The System loopback can keep delivering low-level idle packets.
+        // Gate only the display, before fader scaling. No samples or gains change.
+        private const float SystemDisplayFloor=.00316228f; // -50 dBFS
         private void Tap(string key,string aud,int pid,float personal)
         {
             var m=Meter(pid);
+            if(pid==-1 && Math.Max(m.L,m.RmsL)<=SystemDisplayFloor && Math.Max(m.R,m.RmsR)<=SystemDisplayFloor)return;
             if(signals.ContainsKey(key))Merge(key,m,personal);
             if(signals.ContainsKey(aud))Merge(aud,m,AudienceGain(pid));
         }
@@ -595,21 +599,26 @@ public partial class SettingsForm
                     if(!signals.TryGetValue(source,out float signal) ||
                        outputOn && (input.VirtualSource || source=="Mic") ||
                        stereo[source].L+stereo[source].R>0)continue;
-                    if(sampleFallback || !fallbackPeaks.TryGetValue(input.Key,out var peak))
+                    if(sampleFallback || !fallbackPeaks.TryGetValue(input.Key,out var peak)){
+                        fallbackPeaks.Remove(input.Key);
                         fallbackPeaks[input.Key]=peak=input.Peak();
+                    }
                     if(float.IsFinite(peak))signals[source]=Math.Max(signal,Math.Clamp(peak*gain,0,1));
                 }catch(Exception){ /* A device was removed between scans. */ }
             }
             foreach(var (source,track) in tracks){
                 var pair=stereo[source];
                 float peak=Math.Max(signals.GetValueOrDefault(source),Math.Max(pair.L,pair.R));
-                if(!signals.ContainsKey(source) || peak<=0){
-                    if(source=="Mic")micMeter.Reset();
+                if(source=="Mic")peak=micMeter.Filter(peak,Data.MicFloorDb,dt);
+                if(!signals.ContainsKey(source) || !float.IsFinite(peak) || peak<=0){
+                    // PaintMeter reads stereo directly during slider repaints.
+                    stereo[source]=default;
+                    if(source=="Mic" && peak==0 && pair.L+pair.R==0)micMeter.Reset();
                     paintedLevels.Remove(source);
                     if(envelopes.Remove(source))Invalidate(track.Bounds);
                     continue;
                 }
-                if(source=="Mic")peak=micMeter.Filter(peak,Data.MicFloorDb,dt);
+
                 // dB scale keeps quiet voices legible. Fast attack and time-based release.
                 int h=track.Bounds.Height;
                 int limit=MeterLimit(track.Bounds,track.Thumb);
@@ -642,6 +651,10 @@ public partial class SettingsForm
             using var rail=new SolidBrush(C(0x02071a));
             using var fill=new SolidBrush(color);
             var saved=g.Save();
+            // PaintSelection uses antialiasing. Meter pixels must be opaque and
+            // aligned to the same edges for both full and rail-only invalidation.
+            g.SmoothingMode=SmoothingMode.None;
+            g.PixelOffsetMode=PixelOffsetMode.None;
             g.ExcludeClip(thumb);
             for(int i=0;i<2;i++)
             {
@@ -951,7 +964,10 @@ public partial class SettingsForm
             var g=e.Graphics;
             var clip=e.ClipRectangle;
             if(clip.Width<=0 || clip.Height<=0)return;
-            g.DrawImage(layer,clip,clip,GraphicsUnit.Pixel);
+            // Sampling the invalid rectangle as a separate source image blends
+            // its first column/row differently from a full repaint. Restore the
+            // unscaled cached background using the existing WinForms clip.
+            g.DrawImageUnscaled(layer,0,0);
             PaintSelection(g,clip);
             if(selectedMeter.IntersectsWith(clip) && selectedPixels>0){
                 using var brush=new SolidBrush(Data.Preview?C(0xd5adff):Aqua);

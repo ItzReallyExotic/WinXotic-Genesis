@@ -77,8 +77,8 @@ public partial class SettingsForm
             backgroundMedia.ResumeWork();
         };
         start.Start();
-        AddCosmicAction(HudPage.Settings, HudGlyph.Settings, "Customize sidebar", EditSidebarLayout);
-        AddCosmicAction(HudPage.Settings, HudGlyph.Settings, "Restore Default Sidebar Layout", RestoreDefaultSidebarLayout);
+        AddCosmicAction(HudPage.Settings, HudGlyph.Settings, "Customize sidebar", EditSidebarLayout,area:SettingsArea.Look);
+        AddCosmicAction(HudPage.Settings, HudGlyph.Settings, "Restore default sidebar layout", RestoreDefaultSidebarLayout,area:SettingsArea.Look);
         var overlayInGames = new CheckBox { Text = "Limit hardware overlay to games", AutoSize = true, Checked = AppConfig.IsOverlayGameOnly() };
         overlayInGames.CheckedChanged += (_, _) =>
         {
@@ -107,7 +107,7 @@ public partial class SettingsForm
             VisualiseOverlay();
             SetContextMenu();
         };
-        AddHudSection(CosmicStack(alwaysOnTop, overlayInGames, compatibility), HudPage.Settings, HudGlyph.Settings, "HUD and overlay");
+        AddHudSection(CosmicStack(alwaysOnTop, overlayInGames, compatibility), HudPage.Settings, HudGlyph.Settings, "HUD and overlay",area:SettingsArea.Advanced);
 
         var spotify = new CheckBox { Text = "Show Spotify widget", AutoSize = true, Checked = AppConfig.IsNotFalse("cosmic_spotify_widget") };
         spotify.CheckedChanged += (_, _) =>
@@ -119,7 +119,7 @@ public partial class SettingsForm
         rescan.CheckedChanged += (_, _) => AppConfig.Set("cosmic_rescan_roms", rescan.Checked ? 1 : 0);
         var media = CosmicControl("Media and metadata", () => LibraryTrailer.Configure(this, queue: backgroundMedia));
         var trailers = CosmicControl("Trailer Settings", () => LibraryTrailer.Configure(this, true, backgroundMedia));
-        AddHudSection(CosmicStack(trailers, media, rescan, spotify), HudPage.Settings, HudGlyph.Media, "Library and media");
+        AddHudSection(CosmicStack(trailers, media, rescan, spotify), HudPage.Settings, HudGlyph.Media, "Library and media",area:SettingsArea.Media);
     }
 
     private void AddSessionWidget(string name, string applicationId, Action open)

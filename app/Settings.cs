@@ -820,6 +820,7 @@ namespace GHelper
         protected override void WndProc(ref Message m)
         {
             // In passive overlay mode (game in foreground) mouse and touch input must not activate the HUD.
+            if (m.Msg == WmMouseActivate && !passiveOverlay) ProtectForegroundGame(hudInputForeground());
             if (m.Msg == WmMouseActivate && passiveOverlay)
             {
                 m.Result = (IntPtr)MaNoActivate;
@@ -1875,11 +1876,12 @@ namespace GHelper
             try { hudControllerTimer?.Stop(); } catch { }
             try { fullscreenLibrary?.SuppressHudReturn(); }
             catch (Exception ex) { Logger.WriteLine("Fullscreen suppress failed: " + ex.GetType().Name); }
-            ReturnHudFocus();
+            bool restoreFocus = !PassiveOverlay;
+            if (restoreFocus) ReturnHudFocus();
             try { Hide(); }
             catch (Exception ex) { Logger.Capture("HUD hide failed", ex); }
             if (IsHandleCreated && !Disposing && !IsDisposed)
-                BeginInvoke(() => { if (!Visible && !IsDisposed) ReturnHudFocus(); });
+                BeginInvoke(() => { if (restoreFocus && !Visible && !IsDisposed) ReturnHudFocus(); });
             try { GHelper.UI.ScreenNavigation.DismissOwnedRoutes(this); }
             catch (Exception ex) { Logger.WriteLine("Route close failed: " + ex.GetType().Name); }
             consoleHome = null;

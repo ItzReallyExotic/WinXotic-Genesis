@@ -5,9 +5,9 @@ namespace GHelper.Helpers;
 internal sealed class TrayInstance : IDisposable
 {
     private readonly EventWaitHandle hud;
-    private readonly EventWaitHandle console;
+    private readonly EventWaitHandle console, mixer;
     private readonly Mutex owner;
-    private RegisteredWaitHandle? hudWait, consoleWait;
+    private RegisteredWaitHandle? hudWait, consoleWait, mixerWait;
     private bool acquired;
     private volatile bool disposed;
 
@@ -15,6 +15,7 @@ internal sealed class TrayInstance : IDisposable
     {
         hud = new EventWaitHandle(false, EventResetMode.AutoReset, name + ".Hud");
         console = new EventWaitHandle(false, EventResetMode.AutoReset, name + ".Console");
+        mixer = new EventWaitHandle(false, EventResetMode.AutoReset, name + ".Mixer");
         owner = new Mutex(false, name);
     }
 
@@ -28,7 +29,7 @@ internal sealed class TrayInstance : IDisposable
         return false;
     }
 
-    internal void Listen(SynchronizationContext ui, Action openHud, Action openConsole)
+    internal void Listen(SynchronizationContext ui, Action openHud, Action openConsole, Action? openMixer = null)
     {
         RegisteredWaitHandle Register(EventWaitHandle signal, Action open) =>
             ThreadPool.RegisterWaitForSingleObject(signal, (_, _) =>
@@ -43,6 +44,7 @@ internal sealed class TrayInstance : IDisposable
             }, null, Timeout.Infinite, false);
         hudWait = Register(hud, openHud);
         consoleWait = Register(console, openConsole);
+        mixerWait = Register(mixer, openMixer ?? openHud);
     }
 
     public void Dispose()
@@ -50,9 +52,11 @@ internal sealed class TrayInstance : IDisposable
         disposed = true;
         hudWait?.Unregister(null);
         consoleWait?.Unregister(null);
+        mixerWait?.Unregister(null);
         if (acquired) owner.ReleaseMutex();
         owner.Dispose();
         hud.Dispose();
         console.Dispose();
+        mixer.Dispose();
     }
 }

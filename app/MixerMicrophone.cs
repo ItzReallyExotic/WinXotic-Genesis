@@ -1,5 +1,51 @@
 namespace GHelper;
 
+// Only endpoint scalars participate. No per-channel, monitor or Audience gain.
+internal sealed class PersonalVolume
+{
+    private float? windowsBefore,listenerBefore;
+    private static bool Same(float a,float b)=>Math.Abs(a-b)<.00001f;
+
+    internal void Sync(Func<float> windows,Func<float> listener,Action<float> setWindows,Action<float> setListener)
+    {
+        float w=windows(),p=listener();
+        if(!float.IsFinite(w) || !float.IsFinite(p))return;
+        bool windowsChanged=windowsBefore is not float oldW || !Same(w,oldW);
+        bool listenerChanged=listenerBefore is float oldP && !Same(p,oldP);
+        // Windows wins on attachment, device replacement and simultaneous edits.
+        // Remember actual readback so hardware step rounding cannot bounce back.
+        if(!Same(w,p)){
+            if(windowsChanged){setListener(w);p=listener();}
+            else if(listenerChanged){setWindows(p);w=windows();}
+        }
+        windowsBefore=w;
+        listenerBefore=p;
+    }
+}
+
+internal static class AxiomAudioRoute
+{
+    internal static string? Input(string? mixer,string? fallback,string? normal,string? communications,
+        (string Id,string Name)[] physical,string? failed,Func<string,bool> muted)
+    {
+        string? preferred=string.IsNullOrWhiteSpace(mixer)?fallback:mixer;
+        string? chosen=MixerMicrophone.Pick(preferred,normal,communications,physical);
+        if(chosen==null || muted(chosen))return null;
+        if(chosen!=failed)return chosen;
+        var backup=MixerMicrophone.Pick(preferred,normal,communications,physical.Where(d=>d.Id!=failed).ToArray());
+        return backup!=null && !muted(backup)?backup:null;
+    }
+
+    internal enum Action { Keep, Stop, Switch, Recover }
+    internal static Action Compare(bool allowed,bool starting,bool running,string? active,string? desired)
+    {
+        if(!allowed || starting)return Action.Keep;
+        if(!running)return desired==null?Action.Keep:Action.Recover;
+        if(desired==null)return Action.Stop;
+        return active==desired?Action.Keep:Action.Switch;
+    }
+}
+
 internal static class MixerMicrophone
 {
     // Classic Bluetooth hands-free capture can switch stereo playback to mono call audio.
@@ -142,6 +188,9 @@ internal sealed record MicResume(string Device, int Sends)
         }
         catch (System.Text.Json.JsonException) { return null; }
     }
+
+    internal bool CanRetry(MicResume? latest,int muted,bool blocked)=>
+        !blocked && latest==this && (Sends & ~muted & 62)!=0;
 
     internal int Allowed(string? selected, string? preferred, int routes, int muted, bool blocked)
     {

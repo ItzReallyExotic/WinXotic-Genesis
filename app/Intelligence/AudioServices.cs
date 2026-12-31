@@ -31,6 +31,38 @@ public sealed class MicrophoneCapture : IDisposable
     [DllImport("winmm.dll", EntryPoint = "timeEndPeriod")] private static extern uint TimeEndPeriod(uint uPeriod);
 
     public bool IsCapturing { get; private set; }
+    internal volatile string? ActiveInput;
+    private string? failedInput;
+    private long retryInput;
+    private static bool MixerMuted()
+    {
+        // A stale backup can predate a privacy mute. A missing profile is normal
+        // on first run, but an unreadable current profile must not reopen the mic.
+        if(!MixerProfileStore.User.TryReadCurrentRoutes(out var json))return true;
+        using var doc=System.Text.Json.JsonDocument.Parse(json);
+        if(doc.RootElement.ValueKind==System.Text.Json.JsonValueKind.Null)return false;
+        return doc.RootElement.TryGetProperty("MutedBuses",out var masks) &&
+            masks.ValueKind==System.Text.Json.JsonValueKind.Object && masks.TryGetProperty("Mic",out var mic) &&
+            mic.ValueKind==System.Text.Json.JsonValueKind.Number && mic.TryGetInt32(out int mask) && (mask&63)==63;
+    }
+    internal static string? DesiredInput(string? excluded=null)
+    {
+        if(MixerMuted())return null;
+        string preferred=MixerInput();
+        using var system=new MMDeviceEnumerator();
+        string? Default(Role role){
+            try{using var d=system.GetDefaultAudioEndpoint(DataFlow.Capture,role);return d.ID;}
+            catch(COMException){return null;}
+        }
+        var candidates=Inputs(preferred).Select(d=>(d.Id,Name:d.Label)).ToArray();
+        bool Muted(string id){
+            using var mic=system.GetDevice(id);
+            return mic.AudioEndpointVolume.Mute;
+        }
+        return AxiomAudioRoute.Input(preferred,IntelligenceSettings.MicrophoneEndpoint,
+            Default(Role.Multimedia),Default(Role.Communications),candidates,excluded,Muted);
+    }
+    internal string? NextInput()=>DesiredInput(Environment.TickCount64<retryInput?failedInput:null);
     public double LastRms => lastRms;
     public double LastPeak => lastPeak;
     public long FramesAnalyzed => frames;
@@ -66,7 +98,9 @@ public sealed class MicrophoneCapture : IDisposable
         finally { Marshal.FreeHGlobal(buffer); }
     }
 
-    internal static List<MicChoice> Inputs()
+    private static string MixerInput()=>MixerProfileStore.User.Read("wx_mic_device",AppConfig.GetString("wx_mic_device",""));
+    internal static List<MicChoice> Inputs()=>Inputs(MixerInput());
+    private static List<MicChoice> Inputs(string preferred)
     {
         using var system = new MMDeviceEnumerator();
         var choices = new List<MicChoice>();
@@ -78,7 +112,9 @@ public sealed class MicrophoneCapture : IDisposable
                 var id = EndpointId(i);
                 if (id.Length == 0) continue;
                 using var device = system.GetDevice(id);
-                if (device.State != DeviceState.Active || !SettingsForm.IsMic(device) || SettingsForm.CallAudio(device)) continue;
+                // Match ResolveMic: hands-free mode requires an explicit mixer choice.
+                if (device.State != DeviceState.Active || !SettingsForm.IsMic(device) ||
+                    (!string.Equals(preferred,id,StringComparison.OrdinalIgnoreCase) && SettingsForm.CallAudio(device))) continue;
                 choices.Add(new(id, device.FriendlyName, i));
             }
             catch (COMException) { } // Removed during enumeration.
@@ -109,31 +145,27 @@ public sealed class MicrophoneCapture : IDisposable
                 StartVirtualMic(testWav);
                 return;
             }
-            var inputs = Inputs();
-            var configured = IntelligenceSettings.MicrophoneEndpoint;
-            var selected = inputs.FirstOrDefault(d => d.Id.Equals(configured, StringComparison.OrdinalIgnoreCase));
-            if (selected != null && EndpointId(selected.Index) == selected.Id)
+            for(int attempt=0;attempt<2;attempt++)
             {
+                var id=NextInput();
+                if(id==null)break;
+                var selected=Inputs().FirstOrDefault(d=>d.Id==id);
+                if(selected==null || EndpointId(selected.Index)!=id)continue;
                 try
                 {
-                    StartCore(selected.Index, recordToFile);
+                    StartCore(selected.Index,recordToFile);
+                    ActiveInput=id;
                     return;
                 }
-                catch (Exception ex)
+                catch(Exception ex) when(ex is NAudio.MmException or COMException)
                 {
-                    // A configured USB or Bluetooth device can disappear. Fall back to the
-                    // default input for this session without overwriting the user's setting.
-                    Logger.WriteLine("Configured microphone unavailable, using default input: " + ex.GetType().Name);
                     CleanupFailedStart();
+                    if(ex.HResult==unchecked((int)0x80070005))throw;
+                    failedInput=id;
+                    retryInput=Environment.TickCount64+30000;
                 }
             }
-            // Never let WAVE_MAPPER silently open a Bluetooth call or virtual input.
-            using var system = new MMDeviceEnumerator();
-            using var normal = system.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Multimedia);
-            var fallback = inputs.FirstOrDefault(d => d.Id.Equals(normal.ID, StringComparison.OrdinalIgnoreCase));
-            if (fallback == null || EndpointId(fallback.Index) != fallback.Id)
-                throw new InvalidOperationException("Choose a physical microphone in Axiom settings to preserve stereo playback.");
-            StartCore(fallback.Index, recordToFile);
+            throw new InvalidOperationException("Check mixer microphone, mute and Windows access.");
         }
     }
 
@@ -306,6 +338,7 @@ public sealed class MicrophoneCapture : IDisposable
         lock (captureGate)
         {
             stopping = true;
+            ActiveInput=null;
             generation++;
             var testCts = virtualMicCts;
             virtualMicCts = null;
@@ -427,38 +460,56 @@ public sealed class SpeechService : IDisposable
 
     // Never follow WAVE_MAPPER to System, a broadcast bus or a stale device index.
     // Resolve a physical destination for each clip and keep it until the clip ends.
-    internal static MMDevice PersonalOutput()
+    internal static MMDevice PersonalOutput()=>ResolveOutput(null);
+    private static MMDevice ResolveOutput(string? excluded)
     {
         using var system = new MMDeviceEnumerator();
-        using var profile = System.Text.Json.JsonDocument.Parse(MixerProfileStore.User.Read("wx_mix_0", "{}"));
-        var root = profile.RootElement;
-        bool useB = root.TryGetProperty("UseB", out var b) && b.ValueKind == System.Text.Json.JsonValueKind.True;
-        string? Id(string key) => root.TryGetProperty(key,out var value) ? value.GetString() : null;
-        string? normal = null;
+        string? preferred=null, alternate=null, normal=null;
+        try
+        {
+            if(!MixerProfileStore.User.TryReadCurrentRoutes(out var json))
+                throw new InvalidOperationException("Mixer listening preferences are unavailable.");
+            using var profile = System.Text.Json.JsonDocument.Parse(json);
+            var root = profile.RootElement;
+            if(root.ValueKind==System.Text.Json.JsonValueKind.Object)
+            {
+                bool useB=root.TryGetProperty("UseB",out var b) && b.ValueKind==System.Text.Json.JsonValueKind.True;
+                string? Id(string key)=>root.TryGetProperty(key,out var v) && v.ValueKind==System.Text.Json.JsonValueKind.String ? v.GetString() : null;
+                preferred=Id(useB?"ListenerB":"ListenerA");
+                alternate=Id(useB?"ListenerA":"ListenerB");
+            }
+        }
+        catch(System.Text.Json.JsonException ex){throw new InvalidOperationException("Invalid mixer listening preferences.",ex);}
         try { using var d = system.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia); normal = d.ID; }
         catch (COMException) { }
-        foreach (var id in new[] { Id(useB ? "ListenerB" : "ListenerA"), Id(useB ? "ListenerA" : "ListenerB"), normal })
+        // A virtual System Sounds default cannot play speech directly. Resolve
+        // the same physical fallback as the mixer without changing Windows.
+        var outputs=new List<(string Id,string Name)>();
+        foreach(var device in system.EnumerateAudioEndPoints(DataFlow.Render,DeviceState.Active))
+        using(device)
+        try
         {
-            if (string.IsNullOrEmpty(id)) continue;
-            MMDevice? device = null;
+            if(device.ID!=excluded && MixerMicrophone.Output(device.FriendlyName,SettingsForm.EndpointKind(device)) &&
+               MixerMicrophone.Hardware(device.DeviceFriendlyName) &&
+               (device.ID==preferred || device.ID==alternate || !MixerMicrophone.CallAudio(null,device.FriendlyName)))
+                outputs.Add((device.ID,device.FriendlyName));
+        }
+        catch(COMException){ /* disconnected during enumeration */ }
+        var selected=MixerMicrophone.PickListener(preferred,alternate,null,normal,outputs);
+        if(selected!=null)
+        {
+            var listener=system.GetDevice(selected);
             try
             {
-                device = system.GetDevice(id);
-                if (device.State == DeviceState.Active && device.DataFlow == DataFlow.Render &&
-                    MixerMicrophone.Output(device.FriendlyName, SettingsForm.EndpointKind(device)) &&
-                    MixerMicrophone.Hardware(device.DeviceFriendlyName) &&
-                    !MixerMicrophone.CallAudio(null, device.FriendlyName))
-                {
-                    var selected = device;
-                    device = null;
-                    return selected;
-                }
+                // A mute is intentional. Never retry a muted clip on another endpoint.
+                if(listener.AudioEndpointVolume.Mute)throw new ListenerMutedException();
+                return listener;
             }
-            catch (COMException) { }
-            finally { device?.Dispose(); }
+            catch{listener.Dispose();throw;}
         }
         throw new InvalidOperationException("Choose physical headphones or speakers in Saved listening devices for Axiom.");
     }
+    private sealed class ListenerMutedException() : InvalidOperationException("Personal listening device is muted.") { }
     private volatile bool wakeAckPlaying;
     private double wakeAckLevel;
     private long lastWakeAckEndTick;
@@ -844,27 +895,24 @@ public sealed class SpeechService : IDisposable
     // not synthesized speech, so it cannot be transcribed as a command or wake-word echo.
     public void PlayWakeChime()
     {
-        try
+        if(IntelligenceSettings.SpeechVolume==0)return;
+        _ = Task.Run(() =>
         {
-            byte[] wav = BuildChimeWav();
-            _ = Task.Run(() =>
+            try
             {
-                try
-                {
-                    using var stream = new MemoryStream(wav);
-                    using var reader = new WaveFileReader(stream);
-                    using var listener = PersonalOutput();
-                    using var player = new WasapiOut(listener, AudioClientShareMode.Shared, true, 70);
-                    player.Init(reader);
-                    player.Play();
-                    long until = Environment.TickCount64 + 2000;
-                    while (player.PlaybackState == PlaybackState.Playing && Environment.TickCount64 < until)
-                        Thread.Sleep(15);
-                }
-                catch { }
-            });
-        }
-        catch { }
+                using var stream = new MemoryStream(BuildChimeWav());
+                using var reader = new WaveFileReader(stream);
+                using var listener = PersonalOutput();
+                using var player = new WasapiOut(listener, AudioClientShareMode.Shared, true, 70);
+                player.Init(VoiceOutput(reader,1));
+                player.Play();
+                long until = Environment.TickCount64 + 2000;
+                while (player.PlaybackState == PlaybackState.Playing && Environment.TickCount64 < until)
+                    Thread.Sleep(15);
+            }
+            catch(ListenerMutedException) { }
+            catch(Exception ex){Logger.WriteLine("Wake chime unavailable: " + ex.GetType().Name);}
+        });
     }
 
     private static byte[] BuildChimeWav()
@@ -874,7 +922,7 @@ public sealed class SpeechService : IDisposable
         int toneSamples = (int)(rate * 0.07);
         int gapSamples = (int)(rate * 0.015);
         int total = toneSamples * 2 + gapSamples;
-        double gain = 0.11 * Math.Clamp(IntelligenceSettings.SpeechVolume / 100.0, 0.2, 1.0);
+        const double gain = 0.11; // VoiceOutput applies speech volume once, including zero.
         var pcm = new short[total];
         int pos = 0;
         for (int t = 0; t < freqs.Length; t++)
@@ -926,6 +974,32 @@ public sealed class SpeechService : IDisposable
         new NAudio.Wave.SampleProviders.VolumeSampleProvider(reader.ToSampleProvider())
         { Volume = scale * IntelligenceSettings.SpeechVolume / 100f }.ToWaveProvider16();
 
+    private static async Task<WasapiOut> OpenReplyAsync(WaveFileReader reader,CancellationToken token)
+    {
+        string? failed=null;
+        for(int attempt=0;;attempt++)
+        {
+            token.ThrowIfCancellationRequested();
+            WasapiOut? player=null;
+            try{
+                using var device=ResolveOutput(failed);
+                failed=device.ID;
+                reader.Position=0;
+                player=new WasapiOut(device,AudioClientShareMode.Shared,true,80);
+                player.Init(VoiceOutput(reader,1));
+                token.ThrowIfCancellationRequested();
+                player.Play();
+                return player;
+            }catch(Exception ex){
+                player?.Dispose();
+                if(attempt>=4 || ex is OperationCanceledException or UnauthorizedAccessException or ListenerMutedException ||
+                    ex.HResult==unchecked((int)0x80070005))throw;
+                if(attempt%2==1)failed=null;
+                await Task.Delay(250<<attempt,token).ConfigureAwait(false);
+            }
+        }
+    }
+
     private async Task<SpeechPlaybackResult> SpeakCoreAsync(string text, CancellationTokenSource cts, string? voiceOverride)
     {
         try
@@ -957,12 +1031,8 @@ public sealed class SpeechService : IDisposable
                 double duration = all.Count / (double)(reader.WaveFormat.SampleRate * reader.WaveFormat.Channels);
                 var analyzer = new AudioReactiveAnalyzer();
                 reader.Position = 0;
-                using var listener = PersonalOutput();
-                using var waveOut = new WasapiOut(listener, AudioClientShareMode.Shared, true, 80);
-                waveOut.Init(VoiceOutput(reader,1));
-                cts.Token.ThrowIfCancellationRequested();
+                using var waveOut=await OpenReplyAsync(reader,cts.Token).ConfigureAwait(false);
                 PlaybackLevel = 0;
-                waveOut.Play();
                 IntelligenceState.Shared.SetState(IntelligenceVisualState.Speaking, "Speaking");
                 if (part==0) SpeakingStarted?.Invoke();
                 var next = part+1 < parts.Length

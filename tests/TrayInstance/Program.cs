@@ -50,8 +50,14 @@ using (var signal = new EventWaitHandle(false, EventResetMode.ManualReset, name 
         throw new Exception("Real tray process recovery failed");
     Console.WriteLine("PASS real helper relaunch with Pulse flag on nonzero process exit");
 }
+if(MixerLaunchGuard.Forward(name,true))throw new Exception("Missing owner blocked standalone");
+using(var legacy=new Mutex(true,name))
+using(var hudSignal=new EventWaitHandle(false,EventResetMode.AutoReset,name+".Hud")){
+    if(!MixerLaunchGuard.Forward(name,true) || hudSignal.WaitOne(0))throw new Exception("Sign-in opened legacy HUD");
+    if(!MixerLaunchGuard.Forward(name,false) || !hudSignal.WaitOne(100))throw new Exception("Legacy activation lost");
+}
 using var received = new AutoResetEvent(false);
-int hud = 0, console = 0;
+int hud = 0, console = 0, mixer=0;
 Process restartChild;
 using (var primary = new TrayInstance(name))
 {
@@ -59,8 +65,12 @@ using (var primary = new TrayInstance(name))
     Check(Start("hud"));
     primary.Listen(new SynchronizationContext(),
         () => { Interlocked.Increment(ref hud); received.Set(); },
-        () => { Interlocked.Increment(ref console); received.Set(); });
+        () => { Interlocked.Increment(ref console); received.Set(); },
+        () => { Interlocked.Increment(ref mixer); received.Set(); });
     if (!received.WaitOne(3000)) throw new Exception("Early request lost");
+    if(!MixerLaunchGuard.Forward(name,true) || received.WaitOne(150))throw new Exception("Hidden duplicate opened UI");
+    if(!MixerLaunchGuard.Forward(name,false) || !received.WaitOne(3000) || mixer!=1)throw new Exception("Mixer activation lost");
+    Console.WriteLine("PASS standalone when absent, hidden suppression, legacy fallback, dedicated integrated mixer activation");
     for (int i = 0; i < 10; i++)
     {
         Check(Start("startup"));

@@ -24,7 +24,7 @@ public partial class SettingsForm
         main.Controls.Add(row);
         // Keep the original mode text and accessibility updates. Sensor output uses one row.
         labelCPUFan.Visible = false;
-        AddCosmicAction(HudPage.Settings, HudGlyph.Frames, "Configure HUD readings", EditHudReadings);
+        AddCosmicAction(HudPage.Settings, HudGlyph.Frames, "Configure HUD readings", EditHudReadings,area:SettingsArea.Look);
     }
 
     private void PublishHudReadings(float? measuredApu, TdpReading tdp)

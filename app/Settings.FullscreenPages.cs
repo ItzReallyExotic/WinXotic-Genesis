@@ -94,7 +94,6 @@ public partial class SettingsForm
         {
             var groups = new FeaturePage { Title = "Tools", Subtitle = "Choose a category" };
             groups.Add(
-                Act("Utilities", IconTools, "Lighting, hardware and diagnostics", () => OpenNativeFeaturePage(home,"page:utilities","Utilities")),
                 Act("Browser", "\uE774", "Open web addresses", () => OpenNativeFeaturePage(home,"page:browser","Browser")),
                 Act("Social", "\uE716", "Discord and Steam Friends", () => OpenNativeFeaturePage(home,"page:social","Social")),
                 Act("Sync Save", "\uE895", "Manage saves and devices", () => OpenNativeFeaturePage(home,"page:syncsave","Sync Save")));
@@ -118,13 +117,13 @@ public partial class SettingsForm
         if (lower.Contains("controller") || lower.Contains("peripheral") || lower.Contains("mapping")) return ControllerPage();
         if (lower.Contains("background activity") || id.Contains("background")) return BackgroundActivityPage();
         if (lower.Contains("startup")) return StartupPage();
-        if (id == "page:settings" || lower == "settings" || lower.Contains("app & system") || lower.Contains("cosmic")) return SettingsPage();
+        if (id == "page:settings" || lower == "settings" || lower.Contains("app & system") || lower.Contains("cosmic")) return SettingsPage(home);
         if (id == "page:social") return SocialPage();
         if (id == "page:browser") return BrowserPage();
         if (id == "page:home" || id == "page:smartlibrary" || id == "page:recompiled" || lower.Contains("library")) return LibraryPage();
         // Never show an empty placeholder: every remaining hardware category gets live status cards
         // and the relevant settings actions.
-        return SettingsPage(name.Length > 0 ? name : "Controls");
+        return SettingsPage(home, name.Length > 0 ? name : "Controls");
     }
 
     private FeaturePage MediaSettingsPage(ConsoleHome home)
@@ -184,7 +183,7 @@ public partial class SettingsForm
 
     private FeaturePage CapturePage()
     {
-        string status = "Ready. Capture shortcuts are sent to Windows.";
+        string status = "Requires a recognized game. Game audio "+(captureStudio?.IncludeAudio==true?"on":"off");
         void Send(string message, Action action)
         {
             try { action(); status = message; }
@@ -196,11 +195,13 @@ public partial class SettingsForm
             Status = () => status
         };
         page.Add(
-            Act("Take a screenshot", IconCapture, "Send Win+Shift+S to open screen capture", () =>
-                Send("Sent Win+Shift+S for a screenshot.", () => KeyboardHook.KeyKeyKeyPress(Keys.LWin, Keys.LShiftKey, Keys.S))),
-            Act("Toggle game recording", IconCapture, "Send Win+Alt+R to start or stop recording", () =>
-                Send("Sent Win+Alt+R to toggle game recording.", () => KeyboardHook.KeyKeyKeyPress(Keys.LWin, Keys.LMenu, Keys.R))),
-            Act("Open Xbox Game Bar", IconFrames, "Send Win+G to open Game Bar", () =>
+            Act("Take a screenshot", IconCapture, "Save the game window to Pictures / WinXotic / Screenshots", () =>
+                PrepareGameShot(message=>status=message)()),
+            Act("Record / stop game", IconCapture, "Uses the saved Game audio choice", () =>{
+                ToggleGameCapture();
+                status=recordingMessage;
+            }),
+            Act("Open Xbox Game Bar", IconFrames, "External tool with separate capture settings", () =>
                 Send("Sent Win+G to open Xbox Game Bar.", () => KeyboardHook.KeyKeyPress(Keys.LWin, Keys.G))));
         return page;
     }
@@ -507,7 +508,7 @@ public partial class SettingsForm
         return page;
     }
 
-    private FeaturePage SettingsPage(string title = "Settings")
+    private FeaturePage SettingsPage(ConsoleHome home, string title = "Settings")
     {
         string status = "Settings apply immediately.";
         var page = new FeaturePage
@@ -516,6 +517,7 @@ public partial class SettingsForm
             Status = () => status
         };
         page.Add(
+            Act("Utilities", IconTools, "System lighting, hardware and diagnostics", () => OpenNativeFeaturePage(home,"page:utilities","Utilities")),
             Choice("Accent color", IconSun, "Cosmic HUD accent palette", () =>
                 ["Electric aqua", "Indigo", "Nebula purple", "Stellar pink", "Aurora green"],
                 () => Math.Clamp(AppConfig.Get("cosmic_accent", 0), 0, 4),

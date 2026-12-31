@@ -20,8 +20,9 @@
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../app/Helpers/MixerLaunchGuard.cs"/>
     <Compile Include="../app/MixerAppPolicy.cs"/>
-    <Compile Include="../app/MixerRouting.cs"/>
+    <Compile Include="../app/MixerRouting.cs;../app/GameCaptureRouting.cs"/>
     <Compile Include="../app/MixerDsp.cs;../app/MixerRecovery.cs;../app/Settings.MixerRecovery.cs;../app/MixerDefaultsBackup.cs;../app/MixerWorker.cs"/>
     <Compile Include="../app/MixerProfileStore.cs;../app/Settings.MixSources.cs"/>
     <Compile Include="../app/MixerSystemEndpoint.cs;../app/AudioPlan.cs;../app/GuidedAudio.cs"/>

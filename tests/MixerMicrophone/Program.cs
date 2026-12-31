@@ -5,6 +5,46 @@ var cetra=("h", "Headset (ROG CETRA TRUE WIRELESS)");
 var array=("a", "Microphone Array (Realtek(R) Audio)");
 var cable=("c", "CABLE Output (VB-Audio Virtual Cable)");
 var speakers=("s", "Stereo Mix (Realtek(R) Audio)");
+var volume=new PersonalVolume();
+float windows=1,personal=.92f;
+int writes=0;
+void CheckVolume(float expected){
+    volume.Sync(()=>windows,()=>personal,v=>{windows=v;writes++;},v=>{personal=v;writes++;});
+    if(windows!=expected || personal!=expected)throw new Exception("Master mismatch");
+}
+CheckVolume(1);
+foreach(float v in new[]{.98f,.74f,.01f,0f,.02f,1f}){windows=v;CheckVolume(v);}
+foreach(float v in new[]{.92f,.33f,0f,.01f,1f}){personal=v;CheckVolume(v);}
+windows=.34f;personal=.45f;CheckVolume(.34f);
+volume=new();personal=.92f;CheckVolume(.34f);
+int settled=writes;
+for(int i=0;i<100;i++)CheckVolume(.34f);
+if(writes!=settled)throw new Exception("Notification loop");
+volume=new();windows=.51f;personal=.35f;
+for(int i=0;i<100;i++)volume.Sync(()=>windows,()=>personal,v=>throw new Exception("Rounding feedback"),v=>{personal=.5099f;writes++;});
+if(writes!=settled+1)throw new Exception("Repeated device writes");
+Console.WriteLine("PASS absolute startup 100/92, Windows and Personal changes, limits, reconnect, coalescing and rounding");
+var external=("u","USB microphone");
+string? Input(string? failed,bool muted,params (string Id,string Name)[] devices)=>
+    AxiomAudioRoute.Input("u","a","a",null,devices,failed,id=>muted&&id=="u");
+var preferredInput=Input(null,false,array,external);
+var backupInput=Input(null,false,array);
+if(preferredInput!="u" || backupInput!="a" || Input(null,false,cable)!=null ||
+   Input(null,true,external,array)!=null || Input("u",false,external,array)!="a" ||
+   AxiomAudioRoute.Input(null,"u","a",null,[array,external],null,_=>false)!="u")
+    throw new Exception("Mixer priority, fallback or mute");
+void Route(bool allowed,bool starting,bool running,string? actual,string? desired,AxiomAudioRoute.Action expect){
+    if(AxiomAudioRoute.Compare(allowed,starting,running,actual,desired)!=expect)throw new Exception("Route reconciliation");
+}
+Route(true,false,true,"a",preferredInput,AxiomAudioRoute.Action.Switch);
+Route(true,false,true,"u",backupInput,AxiomAudioRoute.Action.Switch);
+Route(true,false,true,"a",null,AxiomAudioRoute.Action.Stop);
+Route(true,false,false,null,null,AxiomAudioRoute.Action.Keep);
+Route(true,false,false,null,preferredInput,AxiomAudioRoute.Action.Recover);
+Route(true,false,true,"u",preferredInput,AxiomAudioRoute.Action.Keep);
+Route(false,false,false,null,preferredInput,AxiomAudioRoute.Action.Keep);
+Route(true,true,false,null,preferredInput,AxiomAudioRoute.Action.Keep);
+Console.WriteLine("PASS mixer priority, missed change, failure, mute, disconnect, reconnect, disabled and stable listening");
 int checks=0;
 foreach(var (association,label,expected) in new[]{
     (@"{1}.BTHENUM\{0000",cetra.Item2,true),
@@ -133,6 +173,15 @@ foreach (int plan in new[]{0, 2, 4, 62})
     if (actual != expected) throw new Exception("Microphone restore changed sends");
     resumeChecks++;
 }
+var remembered=new MicResume("selected",62);
+var restored=MicResume.Parse(System.Text.Json.JsonSerializer.Serialize(remembered));
+if(!remembered.CanRetry(restored,0,false) || remembered.CanRetry(null,0,false) ||
+   remembered.CanRetry(new("selected",0),0,false) || remembered.CanRetry(new("other",62),0,false) ||
+   remembered.CanRetry(restored,63,false) || remembered.CanRetry(restored,0,true) ||
+   remembered.Allowed("other","selected",62,0,false)!=0 ||
+   remembered.Allowed("selected","selected",62,0,false)!=62)
+    throw new Exception("Delayed mic restore ignored device consent or revocation");
+Console.WriteLine("PASS delayed startup, matching saved sends, mute, revocation and replacement");
 if(MicResume.Parse("broken")!=null || MicResume.Parse("{}")!=null ||
    new MicResume("fallback",62).Allowed("fallback","offline",62,0,false)!=0 ||
    MicResume.Change(new MicResume("old",62),"new",2,2).Sends!=2)

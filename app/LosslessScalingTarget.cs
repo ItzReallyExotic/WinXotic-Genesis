@@ -54,9 +54,10 @@ internal readonly record struct LosslessScalingTarget(nint Window, int Pid, long
     }
 
 
-    private static LosslessScalingTarget? Inspect(nint handle)
+    internal static LosslessScalingTarget? Inspect(nint handle) => Inspect(handle,false);
+    private static LosslessScalingTarget? Inspect(nint handle,bool preview)
     {
-        if (handle == 0 || !IsWindowVisible(handle) || IsIconic(handle) ||
+        if (handle == 0 || !IsWindowVisible(handle) || (!preview && IsIconic(handle)) ||
             GetWindowThreadProcessId(handle, out uint pid) == 0 || pid == Environment.ProcessId) return null;
         try
         {
@@ -72,6 +73,7 @@ internal readonly record struct LosslessScalingTarget(nint Window, int Pid, long
     }
 
     internal bool IsCurrent => Inspect(Window) == this;
+    internal bool IsPreviewCurrent => Inspect(Window,true) == this;
     internal bool RestoreFocus(nint hud, Func<bool> allowed) =>
         RestoreFocus(hud, allowed, Inspect, GetForegroundWindow, SetForegroundWindow);
 

@@ -82,6 +82,76 @@ class Probe{ [System.Runtime.InteropServices.DllImport("user32.dll")] static ext
  }
  bool Near(float a,float b)=>Math.Abs(a-b)<.0001f;
  sys=true;
+ if(args.Contains("--system-pixels")){
+  // Only inject generated samples into the real System feed. No devices or outputs.
+  var ownerT=asm.GetType("GHelper.CreatorFeeds",true);
+  var owner=System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(ownerT);
+  ownerT.GetField("sync",flags).SetValue(owner,new object());
+  var pairT=asm.GetType("GHelper.FeedPair",true);
+  var pair=Activator.CreateInstance(pairT,true);
+  var push=pairT.GetMethod("Push",flags).CreateDelegate<Sink>(pair);
+  var gainT=asm.GetType("GHelper.FeedGain",true);
+  pairT.GetMethod("Set",flags).Invoke(pair,[Activator.CreateInstance(gainT,[1f,0f,0f,0f,0f,1f])]);
+  var tap=ownerT.GetField("systemTap",flags);
+  tap.SetValue(owner,Activator.CreateInstance(Nullable.GetUnderlyingType(tap.FieldType),["synthetic",null,pair]));
+  var read=ownerT.GetMethod("Meter",flags).CreateDelegate<Func<int,(float,float,float,float)>>(owner);
+  Set("Meter",(Func<int,(float,float,float,float)>)(pid=>pid==-1?read(pid):default));
+  Set("MixPeak",(Func<bool,float>)(_=>0));
+  inputs.Clear();
+  Page("System");
+  var clips=new List<Rectangle>();
+  desk.Invalidated+=(_,e)=>clips.Add(e.InvalidRect);
+  void Pump(float? amplitude){
+    if(amplitude is float a){
+     var data=new float[960];
+     for(int i=0;i<data.Length;i+=2){data[i]=a*(i%4==0?1:-1);data[i+1]=data[i]*.91f;}
+     push(data);
+    }
+    Frame();
+    foreach(var clip in clips.ToArray()){
+     var saved=g.Save();g.SetClip(clip);
+     using var paint=new PaintEventArgs(g,clip);Call("OnPaint",paint);
+     g.Restore(saved);
+    }
+    clips.Clear();
+   }
+   int Diff(Bitmap clean,string key){
+     var rect=Rectangle.Inflate(tracks[key].Bounds,2,2);
+     int changed=0;
+     for(int x=rect.Left;x<rect.Right;x++)for(int y=rect.Top;y<rect.Bottom;y++)
+       if(clean.GetPixel(x,y)!=bmp.GetPixel(x,y))changed++;
+     return changed;
+   }
+   foreach(var size in new[]{new Size(560,720),new Size(430,550)}){
+    desk.Size=size;Page("System");
+    foreach(float value in new[]{.9f,.35f,.7f}){
+     draft["System"]=value;draft["System.aud"]=value;send=value;
+     Call("Redraw");Draw();Pump(0);Draw();clips.Clear();
+     using var blank=(Bitmap)bmp.Clone();
+     void Equal(string test){
+       int a=Diff(blank,"System"),b=Diff(blank,"System.aud");
+       if(size.Width==560 && value==.9f && test=="Exact silence" && a!=0){
+         var r=tracks["System"].Bounds;
+         Console.WriteLine($"Track {r}, thumb {tracks["System"].Thumb}");
+         for(int x=r.Left-2;x<r.Right+2;x++){
+           var ys=Enumerable.Range(r.Top-2,r.Height+4).Where(y=>blank.GetPixel(x,y)!=bmp.GetPixel(x,y)).ToArray();
+           if(ys.Length>0)Console.WriteLine($"x{x-r.X} {ys.Length} changed y{ys.First()}-{ys.Last()} {blank.GetPixel(x,ys[0]).Name}->{bmp.GetPixel(x,ys[0]).Name}");
+         }
+       }
+       Check(a+b==0,$"{test}, {size.Width}px fader {value}, remaining personal {a} audience {b}");
+     }
+     Pump(.72f);
+     Check(Diff(blank,"System")>0 && Diff(blank,"System.aud")>0,"Both System rails respond");
+     Pump(.056f);Pump(0);Equal("Exact silence");
+     Pump(.45f);Thread.Sleep(140);Pump(null);Equal("Tap timeout");
+     Pump(.48f);Pump(.0029f);Thread.Sleep(200);Pump(.0029f);Equal("Quiet system loopback floor");
+     Pump(.28f);draft["System"]=.18f;Call("Redraw");Draw();Pump(0);
+     draft["System"]=value;Call("Redraw");Draw();Pump(0);Equal("Slider repaint after transient");
+    }
+   }
+   Environment.ExitCode=fail;
+   return;
+ }
  if(args.Contains("--system-check")){
   var stat=BindingFlags.NonPublic|BindingFlags.Static;
   var engine=sf.GetMethod("IsEngineSession",stat);
@@ -136,6 +206,26 @@ class Probe{ [System.Runtime.InteropServices.DllImport("user32.dll")] static ext
   routes["Mic.1"]=true;snapT.GetProperty("MicSends").SetValue(snapshot,62);
  }
  Page("Mic");
+ bool RailLit(string key){
+  var t=tracks[key];
+  for(int y=t.Bounds.Top;y<t.Bounds.Bottom;y++)
+   if(!t.Thumb.Contains(t.Bounds.X,y)&&bmp.GetPixel(t.Bounds.X+1,y).ToArgb()==t.Color.ToArgb())return true;
+  return false;
+ }
+ var floor=snapT.GetProperty("MicFloorDb");
+ int priorFloor=(int)floor.GetValue(snapshot);
+ floor.SetValue(snapshot,-32);
+ signal=.8f;Refresh();
+ Check(RailLit("Mic"),"Speech lights mic pixels");
+ signal=.005f;Frame();Draw();
+ Check(!Peak("Mic")&&!RailLit("Mic"),"Quiet room clears stereo pixels below floor");
+ draft["Mic"]=.35f;Refresh();
+ Check(!RailLit("Mic"),"Slider redraw cannot revive quiet samples");
+ signal=.65f;Frame();Draw();
+ Check(RailLit("Mic"),"Speech resumes at new slider position");
+ signal=0;Frame();Draw();
+ Check(!RailLit("Mic")&&!RailLit("Mic.aud"),"Silence clears both tracks without full redraw");
+ floor.SetValue(snapshot,priorFloor);signal=.8f;draft["Mic"]=.6f;Refresh();
  string Profile()=>System.Text.Json.JsonSerializer.Serialize(snapshot);
  string beforeExternal=Profile();
  rawReads=0;

@@ -1,4 +1,6 @@
-# Set up WinXotic Genesis 2.2.8
+# Set up WinXotic Genesis
+
+This source tree targets 2.2.9. The links below are for the published 2.2.8 packages. Check [latest release](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/latest) for available builds.
 
 [Downloads](../README.md) · [Audio and Streamlabs](../mixer/Readme.txt) · [Verification](Verification.md) · [Build](Build.md)
 

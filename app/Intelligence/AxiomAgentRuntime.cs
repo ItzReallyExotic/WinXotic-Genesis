@@ -17,6 +17,11 @@ public static class AxiomAgentRuntime
     private static Mutex? agentMutex;
     private static readonly long StartedTick = Environment.TickCount64;
     private static readonly object LifetimeGate = new();
+    private static readonly object SettingsGate = new();
+    private static volatile bool consentBlocked;
+    private static bool resumeAfterSync;
+    private static long nextModelCheck;
+    private static bool modelAvailable;
     private static CancellationTokenSource? lifetime;
 
     public static bool IsRunning()
@@ -91,6 +96,14 @@ public static class AxiomAgentRuntime
     private static AxiomAgentSnapshot Snapshot(IntelligenceService service)
     {
         var visual = IntelligenceState.Shared;
+        var voice=AxiomBridge.ReadConsent();
+        // A status poll must never load, provision or hash a model.
+        if(Environment.TickCount64>=Volatile.Read(ref nextModelCheck))
+        {
+            Volatile.Write(ref nextModelCheck,Environment.TickCount64+10000);
+            try{modelAvailable=File.Exists(service.Llm.ModelPath);}
+            catch(Exception){modelAvailable=false;}
+        }
         long seq;
         ChatMessage? last;
         lock (service.History)
@@ -128,7 +141,51 @@ public static class AxiomAgentRuntime
             LlmStatus: service.Llm.Status,
             UptimeMs: Environment.TickCount64 - StartedTick,
             Mode: "agent",
-            Runtime: service.Runtime.ToString());
+            Runtime: service.Runtime.ToString(), ActiveInput: service.Microphone.ActiveInput,
+            SpokenEnabled: voice.AllowsSpeech && !service.BackgroundHostSuppressed && !consentBlocked,
+            LlmAvailable: service.Llm.IsLoaded || modelAvailable, LlmLoaded: service.Llm.IsLoaded,
+            LlmLoading: service.Llm.IsLoading, SttReady: service.Speech.Recognizer.IsLoaded,
+            VoiceConsent: voice, ConsentBlocked: consentBlocked);
+    }
+
+    private static bool ReloadVoice(AxiomAgentRequest request,IntelligenceService service)
+    {
+        // Only the tray writes shared preferences. Serialize reloads with explicit
+        // Exit/Resume so reconnect cannot undo a user-requested suppression.
+        lock(SettingsGate)
+        {
+            var before=AxiomBridge.ReadConsent();
+            var backend=IntelligenceSettings.Backend;
+            var model=IntelligenceSettings.ModelChoice;
+            AppConfig.Reload();
+            var saved=AxiomBridge.ReadConsent();
+            bool denied=request.Expected is {} expected &&
+                ((!expected.AllowsWake && saved.AllowsWake) || (!expected.AllowsSpeech && saved.AllowsSpeech) ||
+                 (!expected.Microphone && saved.Microphone));
+            if(denied || (request.Op=="set_mic" && request.Flag==false && saved.Microphone))
+            {
+                // Failed save or stale pipe request. Do not keep a more permissive
+                // session alive pending the next bounded reconciliation.
+                if(!consentBlocked)resumeAfterSync=!service.BackgroundHostSuppressed;
+                consentBlocked=true;
+                service.ExitBackgroundHost();
+                return false;
+            }
+            if(backend!=IntelligenceSettings.Backend || model!=IntelligenceSettings.ModelChoice)
+                service.UnloadModel();
+            IntelligenceSettings.ApplyToState();
+            if(!saved.AllowsSpeech && before.AllowsSpeech)service.Speech.Stop();
+            if(consentBlocked && request.Expected!=saved)return false;
+            bool resume=consentBlocked && resumeAfterSync;
+            consentBlocked=resumeAfterSync=false;
+            if(resume)service.ResumeBackgroundHost();
+            else if(request.Op=="apply_settings" || before.AllowsWake!=saved.AllowsWake ||
+                (!saved.AllowsWake && service.IsListeningSession))
+                service.RestartConversation();
+            else if(saved.AllowsWake && !service.IsListeningSession && !service.BackgroundHostSuppressed)
+                service.CheckListeningRoute();
+            return true;
+        }
     }
 
     private static AxiomAgentResponse Handle(AxiomAgentRequest request, IntelligenceService service, CancellationTokenSource cts)
@@ -141,41 +198,26 @@ public static class AxiomAgentRuntime
                     return new AxiomAgentResponse(true, Snapshot: Snapshot(service));
                 case "ask":
                 {
-                    var reply = service.AskAsync(request.Text ?? "", request.Speak, CancellationToken.None).GetAwaiter().GetResult();
+                    var reply = service.AskAsync(request.Text ?? "", request.Speak && !consentBlocked, CancellationToken.None).GetAwaiter().GetResult();
                     return new AxiomAgentResponse(true, Snapshot: Snapshot(service), Reply: reply);
                 }
                 case "set_mic":
-                {
-                    bool enable = request.Flag ?? !IntelligenceSettings.MicrophoneEnabled;
-                    IntelligenceSettings.MicrophoneEnabled = enable;
-                    service.SetMicrophoneEnabled(enable);
-                    return new AxiomAgentResponse(true, Snapshot: Snapshot(service));
-                }
+                case "apply_background":
                 case "apply_settings":
-                {
-                    // The WinXotic interface writes settings to the shared config file. Reload
-                    // before restarting so mute, wake-word, sensitivity and voice changes apply.
-                    var backend = IntelligenceSettings.Backend;
-                    var model = IntelligenceSettings.ModelChoice;
-                    AppConfig.Reload();
-                    if(backend != IntelligenceSettings.Backend || model != IntelligenceSettings.ModelChoice)
-                        service.UnloadModel();
-                    IntelligenceSettings.ApplyToState();
-                    service.RestartConversation();
-                    return new AxiomAgentResponse(true, Snapshot: Snapshot(service));
-                }
+                case "sync_settings":
+                    return new AxiomAgentResponse(ReloadVoice(request,service),Snapshot:Snapshot(service));
                 case "exit":
-                    service.ExitBackgroundHost();
+                    lock(SettingsGate){resumeAfterSync=false;service.ExitBackgroundHost();}
                     return new AxiomAgentResponse(true, Snapshot: Snapshot(service));
                 case "resume":
-                    service.ResumeBackgroundHost();
+                    lock(SettingsGate){if(!consentBlocked)service.ResumeBackgroundHost();}
                     return new AxiomAgentResponse(true, Snapshot: Snapshot(service));
                 case "restart":
                     service.RestartConversation();
                     return new AxiomAgentResponse(true, Snapshot: Snapshot(service));
-                case "apply_background":
-                    service.ApplyBackgroundSetting();
-                    return new AxiomAgentResponse(true, Snapshot: Snapshot(service));
+                case "check_audio":
+                    service.CheckListeningRoute();
+                    return new AxiomAgentResponse(true);
                 case "stop":
                     service.Stop();
                     return new AxiomAgentResponse(true, Snapshot: Snapshot(service));
@@ -198,8 +240,8 @@ public static class AxiomAgentRuntime
                     service.UnloadModel();
                     return new AxiomAgentResponse(true, Snapshot: Snapshot(service));
                 case "load_model":
-                    service.LoadModelAsync(CancellationToken.None).GetAwaiter().GetResult();
-                    return new AxiomAgentResponse(true, Snapshot: Snapshot(service));
+                    bool loaded = service.LoadModelAsync(CancellationToken.None).GetAwaiter().GetResult();
+                    return new AxiomAgentResponse(loaded, loaded ? null : "Local model could not load.", Snapshot(service));
                 case "shutdown":
                     Logger.WriteLine("Axiom agent: shutdown requested");
                     lock (LifetimeGate) cts.Cancel();

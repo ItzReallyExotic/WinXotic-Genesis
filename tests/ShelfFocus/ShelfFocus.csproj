@@ -7,5 +7,5 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
-  <ItemGroup><Compile Include="../../app/Library/RecentTrailerShelf.cs;../../app/Library/TrailerAudioPolicy.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../../app/Library/RecentTrailerShelf.cs;../../app/Library/TrailerAudioPolicy.cs;../../app/UI/RouteLayout.cs" /></ItemGroup>
 </Project>

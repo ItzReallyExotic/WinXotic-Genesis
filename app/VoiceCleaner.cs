@@ -23,7 +23,11 @@ internal sealed class VoiceCleaner : IDisposable
     private int filled,hold;
     private float envelope=1;
     internal volatile bool Heavy;
-    internal volatile float Before,After;
+    private volatile float beforePeak,afterPeak;
+    private long lastFrame;
+    private bool Fresh=>Environment.TickCount64-Volatile.Read(ref lastFrame)<=100;
+    internal float Before=>Fresh?beforePeak:0;
+    internal float After=>Fresh?afterPeak:0;
     internal VoiceCleaner()
     {
         native=rnnoise_create(IntPtr.Zero);
@@ -80,8 +84,9 @@ internal sealed class VoiceCleaner : IDisposable
             after=Math.Max(after,Math.Abs(pcm[i]));
         }
         envelope=next;
-        Before=Math.Max(before,Before*.86f);
-        After=Math.Max(after,After*.86f);
+        beforePeak=Math.Max(before,Before*.86f);
+        afterPeak=Math.Max(after,After*.86f);
+        Volatile.Write(ref lastFrame,Environment.TickCount64);
         send?.Invoke(pcm);
     }
     public void Dispose()

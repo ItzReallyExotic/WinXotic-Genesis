@@ -15,6 +15,7 @@ public partial class SettingsForm
         Func<bool> Muted, Action<bool> Mute, Func<float> Peak,int[]? Pids=null,bool VirtualSource=false,Action<bool>? Exclude=null)
     {
         public string? Image { get; init; }
+        public bool AutomaticGame {get;init;}
         public int Port { get; init; } = -1;
     }
     private sealed record MixValue(float Gain, bool Muted);
@@ -205,6 +206,10 @@ public partial class SettingsForm
         return keys;
     }
 
+#if !MIXER_DESKTOP
+    private Action? activateIntegratedMixer;
+    internal void ActivateIntegratedMixer()=>activateIntegratedMixer?.Invoke();
+#endif
     private Panel CreateAudioMixer(bool side=false)
     {
         var profiles=MixerProfileStore.User;
@@ -218,6 +223,7 @@ public partial class SettingsForm
         preferredMic=Preference("wx_mic_device");
         if(string.IsNullOrEmpty(preferredMic))preferredMic=null;
         if(feeds==null && profiles.Read("wx_resume_outputs","")=="0")routingPaused=true;
+        string? displayedListener=null;
         long generation=0;
         HashSet<string> live=new();
         var panel = new Panel { Height = HudPixels(600), Dock = DockStyle.Top, BackColor = HudSurface };
@@ -324,7 +330,7 @@ public partial class SettingsForm
             resources.Clear();
         }
         string Group(MixChannel c) => c.Key=="cinema"?state.Groups.GetValueOrDefault(c.Key,"Music"):
-            c.Key.StartsWith("app:") ? MixerRouting.Group(state.Rules,state.Groups,c.Key,c.Image) : "Solo";
+            c.Key.StartsWith("app:") ? ChannelGroup(state,c) : "Solo";
         string Alias(MixChannel c) => c.Key=="cinema" || c.Key.StartsWith("app:") ? state.Names.GetValueOrDefault(c.Key,c.Name) : c.Name;
         MixDesk desk=null!;
         void EditAssignments()
@@ -461,6 +467,7 @@ public partial class SettingsForm
                 channel.Pids?.All(pid=>verifiedGroups.GetValueOrDefault(pid)==name && !protectedTrees.Contains(pid))==true);
         desk.RestoreMic=()=>RestoreSavedMic(state);
         desk.RememberMic=(bits,enabled)=>{
+            pendingMicResume=null;
             try{
                 string id=filterInput??"";
                 if(enabled!=0 && (id.Length==0 || preferredMic!=null && !string.Equals(id,preferredMic,StringComparison.OrdinalIgnoreCase))){
@@ -534,6 +541,18 @@ public partial class SettingsForm
 #endif
             desk.Redraw();desk.Focus();
         }
+#if !MIXER_DESKTOP
+        if(side)activateIntegratedMixer=()=>{
+            if(panel.IsDisposed || Disposing || IsDisposed)return;
+            if(detached is {IsDisposed:false} window){
+                if(window.WindowState==FormWindowState.Minimized)window.WindowState=FormWindowState.Normal;
+                window.Activate();
+                return;
+            }
+            if(Visible)navigateHudPage?.Invoke(HudPage.Mixer);
+            Program.SideHubVisibility?.Open("mixer-dock");
+        };
+#endif
         dock.Click+=(_,_)=>Redock();
         void Draw()
         {
@@ -617,21 +636,27 @@ public partial class SettingsForm
                 };
                 poll.Add(()=>
                 {
-                    int level=Math.Clamp((int)Math.Round(c.Read()*100),0,100);
-                    bool quiet=c.Key.StartsWith("mic:")?state.MutedBuses.GetValueOrDefault("Mic")==63:c.Muted();
-                    if(!gain.Capture && gain.Value!=level)gain.Value=level;
-                    string label=Alias(c)+"   "+level+"%";
-                    if(name.Text!=label)name.Text=label;
-                    if(mute.Activated!=quiet)mute.Activated=quiet;
-                    mute.Text=c.Key.StartsWith("mic:")?(privacy.Held?"Unmute":"Mute PC"):quiet?"Unmute":"Mute";
-                    string source=c.Key.StartsWith("mic:")?"Mic":Group(c);
-                    float value=c.Key.StartsWith("master:") && state.Preview?desk.MixPeak(true):
-                        !desk.Verified(c,source) || quiet || source=="Mic" && c.Muted()?0:
-                        state.Preview?desk.AudienceLevel(c,source):
-                        MixerMute.Silent(state.MutedBuses.GetValueOrDefault(source),0,
-                            state.Routes.GetValueOrDefault(source+".0",true))?0:c.Peak();
-                    if(c.Key.StartsWith("mic:") && state.MicFloorDb!=0 && value<MathF.Pow(10,Math.Clamp(state.MicFloorDb,-60,-12)/20f))value=0;
-                    peak.Width=(int)(meter.ClientSize.Width*Math.Clamp(value,0,gain.Value/100f));
+                    try{
+                        int level=Math.Clamp((int)Math.Round(c.Read()*100),0,100);
+                        bool quiet=c.Key.StartsWith("mic:")?state.MutedBuses.GetValueOrDefault("Mic")==63:c.Muted();
+                        if(!gain.Capture && gain.Value!=level)gain.Value=level;
+                        string label=Alias(c)+"   "+level+"%";
+                        if(name.Text!=label)name.Text=label;
+                        if(mute.Activated!=quiet)mute.Activated=quiet;
+                        mute.Text=c.Key.StartsWith("mic:")?(privacy.Held?"Unmute":"Mute PC"):quiet?"Unmute":"Mute";
+                        string source=c.Key.StartsWith("mic:")?"Mic":Group(c);
+                        float value=c.Key.StartsWith("master:") && state.Preview?desk.MixPeak(true):
+                            !desk.Verified(c,source) || quiet || source=="Mic" && c.Muted()?0:
+                            state.Preview?desk.AudienceLevel(c,source):
+                            MixerMute.Silent(state.MutedBuses.GetValueOrDefault(source),0,
+                                state.Routes.GetValueOrDefault(source+".0",true))?0:c.Peak();
+                        if(c.Key.StartsWith("mic:") && state.MicFloorDb!=0 && value<MathF.Pow(10,Math.Clamp(state.MicFloorDb,-60,-12)/20f))value=0;
+                        peak.Width=float.IsFinite(value)?(int)(meter.ClientSize.Width*Math.Clamp(value,0,gain.Value/100f)):0;
+                    }catch{
+                        // A disconnected session must not leave its last bar on screen.
+                        peak.Width=0;
+                        throw;
+                    }
                 });
             }
             rows.ResumeLayout(true);
@@ -643,6 +668,7 @@ public partial class SettingsForm
             try { foreach(var read in poll)Run(read); }
             finally{writing=false;}
         }
+        string? RoutedListener()=>(feeds?.HasPersonal==true || SystemActive)?(feeds??systemOnly)?.ListenerId:null;
         void Reload()
         {
             var previousKeys=channels.Select(c=>c.Key).ToHashSet();
@@ -660,14 +686,21 @@ public partial class SettingsForm
             {
                 var enumerator=new MMDeviceEnumerator();
                 resources.Add(enumerator);
-                var listener=(feeds??systemOnly)?.ListenerId??ListeningId(enumerator,state);
+                displayedListener=RoutedListener();
+                var listener=displayedListener??ListeningId(enumerator,state);
                 var output=(feeds?.HasPersonal==true||SystemActive) && listener!=null ? enumerator.GetDevice(listener):enumerator.GetDefaultAudioEndpoint(DataFlow.Render,Role.Multimedia);
                 resources.Add(output);
                 try {live.Add(CurrentDevice(enumerator,DataFlow.Render,Role.Multimedia));}catch(Exception){}
                 desk.UpdateListeners(enumerator,output);
                 var master=output.AudioEndpointVolume;
-                channels.Add(new("master:"+output.ID,output.FriendlyName,()=>master.MasterVolumeLevelScalar,
-                    v=>master.MasterVolumeLevelScalar=v,()=>master.Mute,m=>master.Mute=m,()=>output.AudioMeterInformation.MasterPeakValue));
+                string outputId=output.ID;
+                MasterLink? Link()=>masterLink?.ListenerId==outputId?masterLink:null;
+                void WriteMaster(float value){
+                    if(Link() is {} link)link.Set(value);
+                    else master.MasterVolumeLevelScalar=value;
+                }
+                channels.Add(new("master:"+outputId,output.FriendlyName,()=>Link()?.Level??master.MasterVolumeLevelScalar,
+                    WriteMaster,()=>master.Mute,m=>master.Mute=m,()=>output.AudioMeterInformation.MasterPeakValue));
                 foreach(var device in enumerator.EnumerateAudioEndPoints(DataFlow.Render,DeviceState.Active))
                 {
                     resources.Add(device);
@@ -707,7 +740,7 @@ public partial class SettingsForm
                                 ()=>list.Max(x=>x.SimpleAudioVolume.Volume),SetAppGain,
                                 ()=>list.All(x=>x.SimpleAudioVolume.Mute),m=>list.ForEach(x=>x.SimpleAudioVolume.Mute=m),
                                 ()=>list.Max(x=>x.AudioMeterInformation.MasterPeakValue),list.Select(x=>(int)x.GetProcessID).Distinct().ToArray(),port is >=0 and <=3,
-                                muted=>desk.ExcludeSessions(list,muted)){Image=image,Port=port});
+                                muted=>desk.ExcludeSessions(list,muted)){Image=image,Port=port,AutomaticGame=image!=null && list.All(x=>RecognizedGame(image,(int)x.GetProcessID))});
                         }
                     });
                 }
@@ -758,6 +791,14 @@ public partial class SettingsForm
         void SyncProfile()
         {
             if(dirty || desk.Busy || panel.IsDisposed)return;
+            // Background startup may have deserialized a different instance
+            // after the hidden panel was built. MicSends is intentionally
+            // excluded from JSON. Keep the live instance and its permissions.
+            if(feeds!=null && broadcast is {} owner && !ReferenceEquals(owner,state)){
+                state=owner;
+                baseline=JsonSerializer.Serialize(state);
+                stamp=-1;
+            }
             long current=profiles.Stamp(liveKey),mic=profiles.Stamp("wx_mic_device");
             if(current==stamp && micStamp==mic)return;
             bool inputChanged=micStamp!=mic;
@@ -851,7 +892,7 @@ public partial class SettingsForm
                 string? selectedMic=preferredMic;
                 var current=await MixerWorker.Run(()=>ActiveMixSessions(selectedMic));
                 if(ticket!=generation || !CanScan())return;
-                if(!live.SetEquals(current) || channels.Any(c=>c.Key=="cinema")!=(cinemaGain is { IsDisposed:false }))
+                if(displayedListener!=RoutedListener() || !live.SetEquals(current) || channels.Any(c=>c.Key=="cinema")!=(cinemaGain is { IsDisposed:false }))
                     Reload();
             }
             catch(Exception ex){scan=Environment.TickCount64+2000;Logger.WriteLine("Mixer scan: "+ex.GetType().Name);}

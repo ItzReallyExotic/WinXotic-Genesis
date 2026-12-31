@@ -70,62 +70,88 @@ public partial class SettingsForm
         }catch(UnauthorizedAccessException){return true;}
         return false;
     }
-    // The Windows volume keys normally target the default endpoint. While
-    // listening elsewhere, redirect only those keys to the physical master.
-    private sealed class ListeningKeys(Action<int> step) : NativeWindow, IDisposable
+    // Windows owns the media keys and flyout. Use endpoint notifications for
+    // live edits and the system timer to reconcile missed changes.
+    private sealed class MasterLink : IDisposable
     {
-        [DllImport("user32.dll")] private static extern bool RegisterHotKey(IntPtr hwnd,int id,uint modifiers,uint key);
-        [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr hwnd,int id);
-        internal bool Start()
+        private readonly PersonalVolume levels=new();
+        private readonly Guid origin=Guid.NewGuid();
+        private readonly MMDevice windows,personal;
+        private readonly AudioEndpointVolume master,listener;
+        private readonly Action changed;
+        internal readonly string WindowsId,ListenerId;
+        internal float Level=>master.MasterVolumeLevelScalar;
+
+        internal MasterLink(string source,string target,Action changed)
         {
-            CreateHandle(new CreateParams {Parent=new IntPtr(-3)});
-            if(RegisterHotKey(Handle,1,0,(uint)Keys.VolumeDown) &&
-               RegisterHotKey(Handle,2,0,(uint)Keys.VolumeUp))return true;
-            Dispose();
-            return false;
+            WindowsId=source;
+            ListenerId=target;
+            this.changed=changed;
+            using var devices=new MMDeviceEnumerator();
+            windows=devices.GetDevice(source);
+            try{
+                personal=devices.GetDevice(target);
+                try{
+                    if(personal.State!=DeviceState.Active || personal.DataFlow!=DataFlow.Render ||
+                       !MixerMicrophone.Output(personal.FriendlyName,EndpointKind(personal)))
+                        throw new InvalidOperationException("Listener unavailable");
+                    master=windows.AudioEndpointVolume;
+                    listener=personal.AudioEndpointVolume;
+                    master.NotificationGuid=listener.NotificationGuid=origin;
+                    master.OnVolumeNotification+=Changed;
+                    listener.OnVolumeNotification+=Changed;
+                }catch{personal.Dispose();throw;}
+            }catch{windows.Dispose();throw;}
         }
-        protected override void WndProc(ref Message m)
+        private void Changed(AudioVolumeNotificationData data)
         {
-            if(m.Msg==0x0312 && (m.WParam==1 || m.WParam==2)){
-                step(m.WParam==1?-1:1);
-                return;
-            }
-            base.WndProc(ref m);
+            if(data.EventContext!=origin)changed();
+        }
+        internal void Sync()=>levels.Sync(()=>Level,()=>listener.MasterVolumeLevelScalar,
+            v=>master.MasterVolumeLevelScalar=v,v=>listener.MasterVolumeLevelScalar=v);
+        internal void Set(float value)
+        {
+            master.MasterVolumeLevelScalar=Math.Clamp(value,0,1);
+            Sync();
         }
         public void Dispose()
         {
-            if(Handle==IntPtr.Zero)return;
-            UnregisterHotKey(Handle,1);
-            UnregisterHotKey(Handle,2);
-            DestroyHandle();
+            master.OnVolumeNotification-=Changed;
+            listener.OnVolumeNotification-=Changed;
+            try{personal.Dispose();}finally{windows.Dispose();}
         }
     }
-    private ListeningKeys? listeningKeys;
-    private void StopListeningKeys()
+    private MasterLink? masterLink;
+    private void StopMasterWatch()
     {
-        listeningKeys?.Dispose();
-        listeningKeys=null;
+        var old=masterLink;
+        masterLink=null;
+        try{old?.Dispose();}catch(Exception){Logger.WriteLine("Master disconnected");}
     }
-    private void SyncListeningKeys(string? windowsOutput)
+    private void SyncMasterWatch(string? windowsOutput)
     {
         var router=feeds??systemOnly;
         if(sleeping || windowsOutput==null || router is not {HasPersonal:true,ListenerId:{} id} ||
-           router.Fault || id==windowsOutput){StopListeningKeys();return;}
-        if(listeningKeys!=null)return;
-        var keys=new ListeningKeys(StepListener);
-        if(keys.Start())listeningKeys=keys;
-    }
-    private void StepListener(int direction)
-    {
-        try{
-            using var system=new MMDeviceEnumerator();
-            var id=(feeds??systemOnly)?.ListenerId;
-            using var device=id==null?system.GetDefaultAudioEndpoint(DataFlow.Render,Role.Multimedia):system.GetDevice(id);
-            if(device.State!=DeviceState.Active || !MixerMicrophone.Output(device.FriendlyName,EndpointKind(device)))return;
-            var master=device.AudioEndpointVolume;
-            master.MasterVolumeLevelScalar=Math.Clamp(master.MasterVolumeLevelScalar+direction*.02f,0,1);
-            if(direction>0 && master.Mute)master.Mute=false;
-        }catch(Exception ex){Logger.WriteLine("Listening volume unavailable "+ex.GetType().Name);}
+           router.Fault || id==windowsOutput || MixerProfileStore.User.Read("wx_follow_master","1")!="1")
+        {StopMasterWatch();return;}
+        if(masterLink?.WindowsId==windowsOutput && masterLink.ListenerId==id){masterLink.Sync();return;}
+        StopMasterWatch();
+        if(SynchronizationContext.Current is not {} ui)return;
+        MasterLink? link=null;
+        void Changed()=>ui.Post(_=>{
+            if(link==null || link!=masterLink || sleeping || Disposing || IsDisposed)return;
+            try{
+                if((feeds??systemOnly) is not {HasPersonal:true,Fault:false} active || active.ListenerId!=id)return;
+                using var system=new MMDeviceEnumerator();
+                if(CurrentDevice(system,DataFlow.Render,Role.Multimedia)!=windowsOutput)return;
+                link.Sync();
+            }catch(Exception ex){
+                StopMasterWatch();
+                Logger.WriteLine("Listening volume unavailable "+ex.GetType().Name);
+            }
+        },null);
+        masterLink=link=new MasterLink(windowsOutput,id,Changed);
+        link.Sync();
     }
     private long checkMissingRoles;
     private bool checkingRoles;
@@ -165,7 +191,7 @@ public partial class SettingsForm
         if(systemWatch!=null)return;
         StartDefaultsBackup();
         systemWatch=new(){Interval=900};
-        systemWatch.Tick+=(_,_)=>{SyncPrivacy();SyncSuppression();CheckMissingRoles();ResumeSavedMix();CheckSystemPort();SyncMonitorChoice();};
+        systemWatch.Tick+=(_,_)=>{SyncPrivacy();SyncSuppression();CheckMissingRoles();ResumeSavedMix();CheckSystemPort();CheckListenerHealth();SyncMonitorChoice();};
         systemWatch.Start();
         StartMuteWatch();
         StartMonitorWatch();
@@ -189,7 +215,7 @@ public partial class SettingsForm
     {
         systemTapSignal?.Reset();
         systemTapSignal?.Dispose();systemTapSignal=null;
-        StopListeningKeys();
+        StopMasterWatch();
         sharedSystem=null;
         if(systemPort!=null)try{feeds?.DetachSystem();}catch(Exception){Logger.WriteLine("System device already detached");}
         systemOnly?.Dispose();systemOnly=null;systemPort=null;systemListener=null;
@@ -204,6 +230,37 @@ public partial class SettingsForm
         string? normal=null;
         try{normal=CurrentDevice(devices,DataFlow.Render,Role.Multimedia);}catch(COMException){}
         return MixerMicrophone.PickListener(preferred,alternate,last,normal,physical);
+    }
+    // Notifications can be missed during USB/Bluetooth reconnects. Recheck
+    // the live owner independently of the agent, using the existing retry clock.
+    private long nextListenerCheck;
+    private void CheckListenerHealth()
+    {
+        var owner=feeds??systemOnly;
+        long now=Environment.TickCount64;
+        if(sleeping || routingPaused || owner==null || now<nextListenerCheck ||
+           playbackRetry.Pending || systemRetry.Pending || retryClock==null)return;
+        nextListenerCheck=now+6000;
+        try{
+            using var devices=new MMDeviceEnumerator();
+            bool Available(string? id){
+                if(string.IsNullOrEmpty(id))return false;
+                try{
+                    using var d=devices.GetDevice(id);
+                    return d.State==DeviceState.Active && d.DataFlow==DataFlow.Render &&
+                        MixerMicrophone.Output(d.FriendlyName,EndpointKind(d));
+                }catch(COMException){return false;}
+            }
+            if(owner.Fault || owner.HasPersonal && !Available(owner.ListenerId)){
+                if(feeds!=null && broadcast!=null)RestartOutputs(broadcast,null);
+                else if(systemOnly!=null)RetrySystem(null);
+                return;
+            }
+            var profile=broadcast??systemProfile;
+            string? saved=profile?.UseB==true?profile.ListenerB:profile?.ListenerA;
+            if(owner.HasPersonal && !listenerRetry.Pending && saved!=null &&
+               !owner.OwnsEndpoint(saved) && Available(saved))CheckReconnectedPort(saved);
+        }catch(Exception ex){Logger.WriteLine("Listener health check: "+ex.GetType().Name);}
     }
     private void CheckSystemPort()
     {
@@ -283,13 +340,15 @@ public partial class SettingsForm
         }
         finally{
             observingSystem=false;
-            try{SyncListeningKeys(windowsOutput);}catch(Exception){StopListeningKeys();}
+            try{SyncMasterWatch(windowsOutput);}catch(Exception){StopMasterWatch();}
         }
     }
     private bool ChangeListener(string id)
     {
         if((feeds??systemOnly)?.SwitchListener(id)!=true)return false;
         if(systemPort!=null)systemListener=id;
+        StopMasterWatch();
+        CheckSystemPort();
         return true;
     }
     private string RenamePorts(bool enable)

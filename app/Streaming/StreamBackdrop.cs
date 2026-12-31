@@ -205,7 +205,7 @@ internal sealed class StreamBackdrop : ListBox
         base.Dispose(disposing);
     }
 
-    private static GraphicsCaptureItem CreateItem(nint window)
+    internal static GraphicsCaptureItem CreateItem(nint window)
     {
         var factory = GraphicsCaptureItem.As<ICaptureItemInterop>();
         Guid iid = new("79C3F95B-31F7-4EC2-A464-632EF5D30760");
@@ -214,7 +214,7 @@ internal sealed class StreamBackdrop : ListBox
         finally { Marshal.Release(item); }
     }
 
-    private static IDirect3DDevice CreateDevice()
+    internal static IDirect3DDevice CreateDevice()
     {
         Marshal.ThrowExceptionForHR(D3D11CreateDevice(0, 1, 0, 0x20, 0, 0, 7, out nint native, 0, 0));
         try

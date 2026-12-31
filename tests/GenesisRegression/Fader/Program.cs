@@ -83,7 +83,12 @@ class Probe{ delegate void Sink(ReadOnlySpan<float> samples);
    draft.Clear();draft["Audience"]=.5f;
    Refresh();Set("focus",focus);Set("adjust",true);
    float Current()=>focus switch{"Music personal"=>values["app:high"],"Listening volume"=>values["master:fake"],"Audience volume"=>draft["Audience"],_=>draft.GetValueOrDefault("Music.aud",.5f)};
-   float before=Current();Call("Adjust",8);float up=Current();Call("Adjust",4);float back=Current();
+   float before=Current();Call("Adjust",8);float up=Current();
+   if(focus is "Listening volume" or "Audience volume"){
+    float other=focus=="Listening volume"?draft["Audience"]:values["master:fake"];
+    Check(Eq(other,.5f)&&Eq(values["app:low"],.25f)&&Eq(values["app:high"],.75f),$"{width} {focus} isolates the other master and app balance");
+   }
+   Call("Adjust",4);float back=Current();
    Check(Eq(up,before+.01f)&&Eq(back,before),$"{width} {focus} {Bounds(Zone(focus)).Size} {before:F6} → {up:F6} → {back:F6}");
   }
  }

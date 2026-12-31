@@ -168,7 +168,7 @@ namespace GHelper
                 Charge();
                 return;
             }
-            using var instance = new TrayInstance(@"Local\WinXotic.Genesis.Tray.v1");
+            using var instance = new TrayInstance(MixerLaunchGuard.TrayName);
             if (!instance.Acquire(action, restarting))
             {
                 if (restarting) Logger.WriteLine("Tray restart timed out waiting for shutdown.");
@@ -401,7 +401,7 @@ namespace GHelper
             }
             using var gamingPriority = new GamingPriority();
             instance.Listen(ui, () => SideHubVisibility?.Open("activation"),
-                () => settingsForm.OpenFullscreenLibrary());
+                () => settingsForm.OpenFullscreenLibrary(), settingsForm.ActivateIntegratedMixer);
             if (restoreGame != null)
             {
                 restoreGame();

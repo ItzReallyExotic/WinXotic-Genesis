@@ -1,3 +1,15 @@
+# WinXotic Genesis 2.2.9 source validation
+
+The Windows x64 candidate built with zero errors and warnings. The installed functional build was checked on a ROG Ally before the version update. The user confirmed the volume controls, System meter, Hub overlay and screenshot button. The versioned build has not been installed as a signed package.
+
+- The capture panel passed 92 checks. Synthetic Windows Graphics Capture tests verified every pixel of a saved image and confirmed that preview resumed after restore.
+- Overlay tests covered the controller timer, shared input, mouse and touch, cancellation, target changes and unchanged Hub position, selection and scroll. Physical gamepad coverage is incomplete.
+- Game routing, recorder isolation, microphone restoration and gallery discovery passed their automated checks. A minimized game produced no new frames. Live preview requires the game to render.
+- The first Settings run reported a skipped row. Concurrent test windows reproduced focus loss. Six isolated runs passed at all five sizes, and the final build passed the isolated Settings suite.
+- The final local build was activated on the Ally. Both application files matched the tested build. The independent Axiom agent reported wake detection, speech recognition and spoken responses enabled.
+- A synthetic test ran 64 wake cycles. Concurrent detections produced one cue decision. Kokoro generated a speech sample, Whisper recognized it three times, and local chat returned an answer on Vulkan. The wake cue remained inaudible in the user test. Audible replies and repeated real-world wake reliability remain unverified.
+- Production signing, installer validation, longer gameplay sessions and coverage across exclusive fullscreen games remain open.
+
 # WinXotic Genesis 2.2.4 and Mixer 1.0.1
 
 Windows x64, unsigned. Source is included at the v2.2.4 tag.

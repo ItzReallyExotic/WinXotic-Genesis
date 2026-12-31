@@ -131,6 +131,10 @@ public partial class SettingsForm : IIntelligenceHost
         if (service.BackgroundHostSuppressed) return "Exited";
         if (!IntelligenceSettings.MicrophoneEnabled) return "Microphone muted";
         if (!IntelligenceSettings.VoiceCommands) return "Voice commands off";
+        if (!IntelligenceSettings.HandsFree) return "Push to talk";
+        if (!IntelligenceSettings.WakeWord) return "Wake word off";
+        if (service.Conversation == ConversationState.Error) return "Check microphone";
+        if (service.ConversationStatus=="Mixer mic muted or unavailable")return service.ConversationStatus;
         if (!service.IsConversationActive)
             return IntelligenceSettings.BackgroundHost ? "Starting" : (service.IsListening ? "Listening" : "On demand");
         return service.Conversation switch
@@ -286,7 +290,7 @@ public partial class SettingsForm : IIntelligenceHost
             "display" => HudPage.Quick,
             "controller" => HudPage.Quick,
             "streaming" => HudPage.Remote,
-            "diagnostics" => HudPage.Tools,
+            "diagnostics" => HudPage.Settings,
             "settings" => HudPage.Settings,
             "side_hub" => HudPage.Home,
             _ => null
@@ -299,7 +303,8 @@ public partial class SettingsForm : IIntelligenceHost
             if (Program.SideHubVisibility is { } visibility) visibility.Open("axiom");
             else { Show(); ShowAll(); }
             navigateHudPage?.Invoke(page.Value);
-            verified = Visible && hudPage == page.Value;
+            if(dest=="diagnostics")settingsBrowser.Open(SettingsArea.Advanced);
+            verified = Visible && hudPage == page.Value && (dest!="diagnostics" || settingsBrowser.Current==SettingsArea.Advanced);
         });
         string label = dest switch
         {
@@ -307,7 +312,7 @@ public partial class SettingsForm : IIntelligenceHost
             "display" => "Display and brightness",
             "controller" => "Controller",
             "streaming" => "Streaming",
-            "diagnostics" => "Tools and diagnostics",
+            "diagnostics" => "Advanced settings and diagnostics",
             "settings" => "Settings",
             _ => "Side Hub"
         };

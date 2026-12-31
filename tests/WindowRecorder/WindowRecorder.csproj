@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+<PropertyGroup>
+<OutputType>Exe</OutputType><TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+<UseWindowsForms>true</UseWindowsForms><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
+</PropertyGroup>
+<ItemGroup>
+  <Compile Include="../../app/UI/WindowRecorder.cs" Link="WindowRecorder.cs"/>
+  <Compile Include="../../app/UI/GameRecorderAudio.cs" Link="GameRecorderAudio.cs"/>
+</ItemGroup>
+</Project>

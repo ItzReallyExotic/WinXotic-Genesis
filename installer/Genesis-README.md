@@ -1,7 +1,19 @@
 # WinXotic Genesis
-**ROG Ally & Ally X · Windows 11 x64 · Genesis 2.2.8 + Mixer 1.0.4**
+**ROG Ally & Ally X · Windows 11 x64 · Genesis 2.2.9 source · standalone Mixer 1.0.4**
 
 Turn up the soundtrack in your headphones. Keep voice chat clear for the stream. Leave music out of the replay. Do it all from the same Side Hub you use to launch games and tune your Ally.
+
+## Changes in the 2.2.9 source
+
+Windows volume keys control Personal Mix and leave Audience Mix independent. Settings groups everyday controls and utilities. Use LB and RB to move between the Side Hub sidebar and page controls while a game stays in front.
+
+Screenshots save to Pictures / WinXotic / Screenshots. Preview uses the recognized game window. If Windows stops rendering, the player shows the last frame or waits for a new one. Game audio starts off and remembers your choice. Recording uses the selected game process and its children. Brief helper sounds may precede muting. The recorder does not add a microphone or system mix.
+
+Axiom shows the background agent’s chat readiness and can reload its model on demand. Spoken replies follow the mixer listener. The wake cue can remain inaudible. Check the listening indicator before speaking.
+
+This is a source-only release. See the [validation report](docs/Verification.md) for checks and limitations.
+
+## Existing 2.2.8 downloads
 
 **[Download Genesis 2.2.8 for Windows x64](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.8/WinXotic-Genesis-Setup-v2.2.8.exe)**　 [Download standalone Mixer 1.0.4](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.5/WinXotic-Mixer-Setup-1.0.4-x64.exe)　 [Portable edition](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.8/WinXotic-Genesis-Portable-v2.2.8.zip)　 [Genesis checksums](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.8/SHA256SUMS.txt)
 

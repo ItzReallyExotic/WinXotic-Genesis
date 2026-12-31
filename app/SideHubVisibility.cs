@@ -150,6 +150,12 @@ internal sealed class SideHubVisibilityController : IDisposable
     {
         try
         {
+            if (form.PassiveOverlay || form.ShouldOpenHudPassive())
+            {
+                form.PrepareHudShow(true);
+                form.RefreshHudTopMost();
+                return;
+            }
             form.CaptureScalingTarget();
             form.ShowAll();
             form.RestoreHudForeground();

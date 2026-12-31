@@ -1,11 +1,23 @@
+[CmdletBinding(DefaultParameterSetName='Package')]
 param(
-    [Parameter(Mandatory)][string]$Payload,
+    [Parameter(Mandatory,ParameterSetName='Package')][string]$Payload,
     [Parameter(Mandatory)][string]$Output,
-    [Parameter(Mandatory)][string]$InnoCompiler,
-    [switch]$Production
+    [Parameter(Mandatory,ParameterSetName='Package')][string]$InnoCompiler,
+    [Parameter(ParameterSetName='Package')][switch]$Production,
+    [Parameter(Mandatory,ParameterSetName='Source')][switch]$SourceOnly
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+if ($SourceOnly -or $Production) {
+    $version=([xml](Get-Content -LiteralPath "$root/app/GHelper.csproj" -Raw)).Project.PropertyGroup.Version
+    $folder=(New-Item -ItemType Directory -Path $Output -Force).FullName
+    $source=Join-Path $folder "WinXotic-Genesis-v$version-source.zip"
+    if ($SourceOnly) {
+        & "$PSScriptRoot/Export-PublicSource.ps1" -Destination $source -Version $version
+        return
+    }
+    $sourceVersion=$version
+}
 $payload = (Resolve-Path -LiteralPath $Payload).Path
 $output = (New-Item -ItemType Directory -Path $Output -Force).FullName
 $exe = Get-Item -LiteralPath (Join-Path $payload 'WinXoticGenesis.exe')
@@ -17,6 +29,10 @@ if ((Test-Path $setup) -or (Test-Path $portable)) { throw 'Choose an output dire
 
 # Reject local profiles, recordings, machine settings and generated caches before packaging.
 if ($output.StartsWith($payload.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase) -or $output -eq $payload) { throw 'Output must be outside the payload.' }
+if ($Production) {
+    if ($version -cne $sourceVersion) { throw 'Package and source versions differ.' }
+    & "$PSScriptRoot/Export-PublicSource.ps1" -Destination $source -Version $version
+}
 & "$PSScriptRoot/Stage-MixerAudio.ps1" -Payload $payload
 & "$PSScriptRoot/Stage-ControllerDrivers.ps1" -Payload $payload
 $items = @(Get-ChildItem -LiteralPath $payload -Recurse -Force)
@@ -83,11 +99,6 @@ try {
     [IO.File]::Move($partial,$portable)
 } finally { if([IO.File]::Exists($partial)){[IO.File]::Delete($partial)} }
 if ($Production) {
-    git -C $root diff --exit-code HEAD
-    if ($LASTEXITCODE -ne 0) { throw 'Production source has tracked changes. Package a clean commit.' }
-    $source = Join-Path $output "WinXotic-Genesis-v$version-source.zip"
-    git -C $root archive --format=zip "--prefix=WinXotic-Genesis-v$version/" "--output=$source" HEAD
-    if ($LASTEXITCODE -ne 0) { throw 'Source archive failed.' }
     $checksums = foreach ($asset in @($setup,$portable,$source)) {
         $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $asset).Hash.ToLowerInvariant()
         "$hash  $(Split-Path -Leaf $asset)"

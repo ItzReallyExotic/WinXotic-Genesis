@@ -58,6 +58,7 @@ public partial class SettingsForm
     }
     private void ChooseMicrophone(string? id)
     {
+        pendingMicResume=null;
         if (!string.Equals(preferredMic,id,StringComparison.OrdinalIgnoreCase))
             MixerProfileStore.User.Write("wx_mic_resume","null");
         MixerProfileStore.User.Write("wx_mic_device",id??"");

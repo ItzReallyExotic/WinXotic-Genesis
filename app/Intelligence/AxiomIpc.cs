@@ -34,9 +34,21 @@ public sealed record AxiomAgentSnapshot(
     string LlmStatus,
     long UptimeMs,
     string Mode,
-    string Runtime = "STANDBY");
+    string Runtime = "STANDBY", string? ActiveInput = null,
+    bool? SpokenEnabled = null, bool? LlmAvailable = null, bool? LlmLoaded = null,
+    bool? LlmLoading = null, bool? SttReady = null, AxiomVoiceConsent? VoiceConsent = null,
+    bool ConsentBlocked = false);
 
-public sealed record AxiomAgentRequest(string Op, string? Text = null, bool? Flag = null, bool Speak = true);
+// Settings only. Do not include device names, audio, history or utterances.
+public sealed record AxiomVoiceConsent(bool Enabled, bool VoiceCommands, bool Microphone,
+    bool WakeWord, bool HandsFree, bool Background, bool Spoken, int Volume, bool SuspendDuringGame)
+{
+    internal bool AllowsWake => Enabled && VoiceCommands && Microphone && WakeWord && HandsFree && Background;
+    internal bool AllowsSpeech => Enabled && Spoken && Volume > 0;
+}
+
+public sealed record AxiomAgentRequest(string Op, string? Text = null, bool? Flag = null, bool Speak = true,
+    AxiomVoiceConsent? Expected = null);
 
 public sealed record AxiomAgentResponse(bool Ok, string? Error = null, AxiomAgentSnapshot? Snapshot = null, ChatMessage? Reply = null);
 

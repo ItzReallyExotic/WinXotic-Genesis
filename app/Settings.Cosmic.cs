@@ -1,4 +1,5 @@
 using GHelper.Mode;
+using GHelper.Intelligence;
 using GHelper.UI;
 using GHelper.Display;
 using GHelper.Library;
@@ -9,6 +10,160 @@ namespace GHelper;
 
 public partial class SettingsForm
 {
+    private WindowRecorder? recording;
+    private string? recordingImage;
+    private string recordingMessage="Game only · Video without audio";
+    private const string GameSoundSetting="capture_game_audio_opt_in";
+    private LosslessScalingTarget? previewGame;
+    private Task<(LosslessScalingTarget? Game,string Label)>? backgroundSearch;
+
+    private LosslessScalingTarget? ForegroundGame()
+    {
+        if(AppConfig.Is(AppConfig.AntiCheatMode) ||
+            LosslessScalingTarget.Inspect(returnWindow) is not {} target || target.Pid!=returnOwner)return null;
+        try{return IsGameRoute(target)?target:null;}
+        catch(Exception){return null;}
+    }
+
+    private LosslessScalingTarget? GameSource()
+    {
+        if(AppConfig.Is(AppConfig.AntiCheatMode))return null;
+        if(captureStudio is {Pinned:not 0} panel){
+            if(previewGame is {} pinned && pinned.Window==panel.Pinned && pinned.IsCurrent && IsGameRoute(pinned))
+                return pinned;
+            return null;
+        }
+        return ForegroundGame();
+    }
+
+    private (nint Window,string Label) DetectCaptureGame()
+    {
+        if(AppConfig.Is(AppConfig.AntiCheatMode))return (0,"Game capture unavailable in compatibility mode");
+        if(ForegroundGame() is {} current){
+            backgroundSearch=null;
+            previewGame=current;
+            return (current.Window,Path.GetFileNameWithoutExtension(current.Executable));
+        }
+        if(backgroundSearch==null){
+            backgroundSearch=Task.Run(()=>GameWindowDiscovery.Find(IsGameRoute));
+            return (0,"Looking for games…");
+        }
+        if(!backgroundSearch.IsCompleted)return (0,"Looking for games…");
+        var result=backgroundSearch;
+        backgroundSearch=null;
+        var (game,label)=result.GetAwaiter().GetResult();
+        if(game is not {} found){
+            backgroundSearch=Task.Run(()=>GameWindowDiscovery.Find(IsGameRoute));
+            return (0,label);
+        }
+        if(!found.IsPreviewCurrent || !IsGameRoute(found))return (0,"Game changed · Checking again…");
+        previewGame=found;
+        return (found.Window,Path.GetFileNameWithoutExtension(found.Executable));
+    }
+
+    private bool savingGameShot;
+    private Action PrepareGameShot(Action<string>? report=null)
+    {
+        var foreground=HudGetForegroundWindow();
+        HudGetWindowThreadProcessId(foreground,out uint owner);
+        // An external foreground window always wins, including a refusal if
+        // it is not eligible. Never redirect a running recorder or its preview.
+        bool hub=owner==Environment.ProcessId;
+        var selected=hub?(captureStudio is {Pinned:not 0}?previewGame:ForegroundGame()):null;
+        var candidate=GameScreenshot.SelectAtPress(foreground,hub,selected,LosslessScalingTarget.Inspect);
+        return ()=>SaveGameShot(candidate,report);
+    }
+
+    private async void SaveGameShot(LosslessScalingTarget? candidate,Action<string>? report)
+    {
+        if(savingGameShot)return;
+        savingGameShot=true;
+        void Notify(string text,bool saved=false)
+        {
+            report?.Invoke(text);
+            if(captureStudio is {IsDisposed:false} panel)panel.ScreenshotNotice(text,saved);
+        }
+        try{
+            var panel=captureStudio;
+            if(candidate is not {} game || !game.IsPreviewCurrent || !IsGameRoute(game) ||
+                AppConfig.Is(AppConfig.AntiCheatMode)){
+                Logger.WriteLine("Game screenshot refused: no verified pinned game");
+                Notify("Wait for a game routed to Game");
+                return;
+            }
+            var pictures=Environment.GetFolderPath(Environment.SpecialFolder.MyPictures,Environment.SpecialFolderOption.DoNotVerify);
+            if(!Path.IsPathFullyQualified(pictures)){Notify("Check your Pictures folder");return;}
+            string folder=Path.Combine(pictures,"WinXotic","Screenshots");
+            bool Valid()=>game.IsPreviewCurrent && !AppConfig.Is(AppConfig.AntiCheatMode) && IsGameRoute(game);
+            bool live=false;
+            using var frame=previewGame==game?panel?.CopyFrame(game.Window,out live):null;
+            if(frame==null && !game.IsCurrent){
+                Logger.WriteLine("Game screenshot refused: minimized without available frame");
+                Notify("No frame yet · Restore the game");
+                return;
+            }
+            Notify("Saving game screenshot…");
+            if(frame!=null)await Task.Run(()=>GameScreenshot.SavePreview(frame,Valid,folder));
+            else await Task.Run(()=>GameScreenshot.SaveAsync(game.Window,()=>game.IsCurrent && Valid(),folder));
+            bool cached=frame!=null && !live;
+            Logger.WriteLine("Game screenshot saved · last frame="+cached);
+            Notify(cached?"Saved last frame · Pictures / WinXotic / Screenshots":"Saved to Pictures / WinXotic / Screenshots",true);
+        }catch(Exception ex){
+            Logger.WriteLine("Game screenshot unavailable: "+ex.GetType().Name);
+            Notify(ex is IOException or UnauthorizedAccessException
+                ?"Check Pictures access and free space":"Restore the game and retry capture");
+        }finally{savingGameShot=false;}
+    }
+
+    private async void ToggleGameCapture()
+    {
+        if(recording!=null){recording.Stop();return;}
+        var candidate=GameSource();
+        if(candidate is not {} game || !game.IsCurrent ||
+            (captureStudio is {Pinned:not 0} studio && studio.Pinned!=game.Window)){
+            recordingMessage="Open the Hub over a game routed to Game";
+            captureStudio?.ScreenshotNotice("Restore a game routed to Game to record",false);
+            return;
+        }
+        int lost=0;
+        bool Valid()
+        {
+            if(Volatile.Read(ref lost)!=0)return false;
+            try{
+                if(game.IsCurrent && !AppConfig.Is(AppConfig.AntiCheatMode) && IsGameRoute(game))
+                    return Volatile.Read(ref lost)==0;
+            }catch(Exception){}
+            Interlocked.Exchange(ref lost,1);
+            return false;
+        }
+        previewGame=game;
+        var recorder=new WindowRecorder(game.Window,Valid,
+            captureStudio?.IncludeAudio==true?game.Pid:0);
+        recordingImage=game.Executable.ToUpperInvariant();
+        recording=recorder;
+        recordingMessage="Starting game capture";
+        captureStudio?.Recording(()=>recorder.Started,()=>recorder.AudioEnabled);
+        captureStudio?.Pin(game.Window);
+        try{
+            string folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos),"Captures");
+            var task=Task.Run(()=>recorder.RecordAsync(folder));
+            HideAll();
+            await task;
+            recordingMessage=lost!=0?"Source changed · Saved in Videos / Captures":"Saved in Videos / Captures";
+        }catch(Exception ex){
+            Logger.WriteLine("Game recording unavailable: "+ex.GetType().Name);
+            recordingMessage="Game recording unavailable";
+        }finally{
+            recording=null;
+            recordingImage=null;
+            if(captureStudio is {IsDisposed:false} panel){
+                panel.Recording(null);
+                panel.Pin(0);
+                panel.Message(recordingMessage);
+            }
+        }
+    }
+
     private CheckBox? cosmicFrameSync;
     private RButton? cosmicRis;
     private Label? cosmicBattery;
@@ -53,23 +208,76 @@ public partial class SettingsForm
         AddGameShelf(HudPage.Recompiled);
         AddShortcutGrid();
 
-        AddCosmicAction(HudPage.Settings, HudGlyph.Controller, "Game tools · X", OpenGameTools);
-        AddCosmicAction(HudPage.Settings, HudGlyph.Controller, "Offline only · Toggle pause on menu", ToggleMenuPause);
-        AddCosmicAction(HudPage.Capture, HudGlyph.Capture, "Take a screenshot", () =>
+        RButton VoiceOption(string title,string key)
         {
-            HideAll();
-            KeyboardHook.KeyKeyKeyPress(Keys.LWin, Keys.LShiftKey, Keys.S);
-        });
-        AddCosmicAction(HudPage.Capture, HudGlyph.Capture, "Toggle game recording", () =>
+            var toggle=ActivityToggle(title,key,true);
+            toggle.Click+=(_,_)=>IntelligenceService.Shared.RestartConversation();
+            toggle.VisibleChanged+=(_,_)=>{
+                bool enabled=AppConfig.IsNotFalse(key);
+                toggle.Activated=enabled;
+                toggle.Text=title+(enabled?" · On":" · Off");
+            };
+            return toggle;
+        }
+        var voiceStatus=CosmicControl("Open Axiom",OpenIntelligence);
+        var statusTimer=new System.Windows.Forms.Timer{Interval=500};
+        void ShowStatus()
         {
-            HideAll();
-            KeyboardHook.KeyKeyKeyPress(Keys.LWin, Keys.LMenu, Keys.R);
-        });
-        AddCosmicAction(HudPage.Capture, HudGlyph.Frames, "Open Xbox Game Bar", () =>
+            string text="Axiom · "+AxiomTrayStatus();
+            if(voiceStatus.Text!=text)voiceStatus.Text=voiceStatus.AccessibleName=text;
+        }
+        statusTimer.Tick+=(_,_)=>ShowStatus();
+        voiceStatus.VisibleChanged+=(_,_)=>{
+            statusTimer.Enabled=voiceStatus.Visible;
+            if(voiceStatus.Visible)ShowStatus();
+        };
+        voiceStatus.Disposed+=(_,_)=>statusTimer.Dispose();
+        AddHudSection(CosmicStack(
+            voiceStatus,
+            VoiceOption("Hands-free conversation","intelligence_continuous_conversation"),
+            VoiceOption("Listen for Hey Axiom","intelligence_wake_word"),
+            VoiceOption("Listen in background","intelligence_background_host"),
+            VoiceOption("Spoken replies","intelligence_spoken_responses")),
+            HudPage.Settings,HudGlyph.Settings,"Axiom voice",fullWidth:true,area:SettingsArea.Sound);
+        var follow=CreateHudLink("","Sync Personal and Windows volume");
+        follow.Height=HudPixels(32);
+        void RefreshFollow()
         {
-            HideAll();
-            KeyboardHook.KeyKeyPress(Keys.LWin, Keys.G);
-        });
+            follow.Activated=MixerProfileStore.User.Read("wx_follow_master","1")=="1";
+            follow.Text="Sync with Windows · "+(follow.Activated?"On":"Off");
+        }
+        RefreshFollow();
+        follow.Click+=(_,_)=>{
+            try{
+                MixerProfileStore.User.Write("wx_follow_master",follow.Activated?"0":"1");
+                RefreshFollow();
+                CheckSystemPort();
+            }catch(Exception){follow.Text="Volume preference unavailable · Retry";}
+        };
+        AddHudSection(CosmicStack(
+            follow,
+            CosmicControl("Personal Mix and devices",()=>navigateHudPage?.Invoke(HudPage.Mixer))),
+            HudPage.Settings,HudGlyph.Mixer,"Audio mixer",fullWidth:true,area:SettingsArea.Sound);
+        AddCosmicAction(HudPage.Settings, HudGlyph.Controller, "Game tools · X", OpenGameTools,area:SettingsArea.Play);
+        AddCosmicAction(HudPage.Settings, HudGlyph.Controller, "Pause offline games in menu", ToggleMenuPause,area:SettingsArea.Play);
+        captureStudio=new CaptureStudio(()=>(previewGame=GameSource())?.Window??0,
+            ()=>PrepareGameShot()(),
+            ToggleGameCapture,
+            ()=>{HideAll();KeyboardHook.KeyKeyPress(Keys.LWin,Keys.G);},
+            savedAudio:AppConfig.Is(GameSoundSetting),
+            saveAudio:on=>{AppConfig.Set(GameSoundSetting,on?1:0);AppConfig.Flush();})
+            {Dock=DockStyle.Fill,Visible=false,DetectGame=DetectCaptureGame,PrepareScreenshot=()=>PrepareGameShot()};
+        bool PreviewAllowed(LosslessScalingTarget game)=>game.IsPreviewCurrent &&
+            !AppConfig.Is(AppConfig.AntiCheatMode) && IsGameRoute(game);
+        captureStudio.CanPreview=()=>previewGame is {} game && game.Window==captureStudio.Pinned && PreviewAllowed(game);
+        captureStudio.OpenPreview=window=>{
+            if(previewGame is not {} game || game.Window!=window || !PreviewAllowed(game))
+                throw new InvalidOperationException("Game unavailable");
+            var frames=new GamePreviewFrames(window,()=>PreviewAllowed(game));
+            return (frames,frames.TakeFrame);
+        };
+        captureStudio.Disposed+=(_,_)=>recording?.Stop();
+        hudViewport!.Controls.Add(captureStudio);
         AddCosmicAction(HudPage.Social, HudGlyph.Social, "Open Discord", () => OpenCosmicTarget("https://discord.com/app"));
         AddCosmicAction(HudPage.Social, HudGlyph.Controller, "Steam Friends", () => OpenCosmicTarget("steam://open/friends"));
         AddMoviePlayer();
@@ -89,7 +297,7 @@ public partial class SettingsForm
                 return;
             }
             OpenCosmicTarget(uri.AbsoluteUri);
-        })), HudPage.Browser, HudGlyph.Browser, "Web address");
+        })), HudPage.Tools, HudGlyph.Browser, "Web address");
 
         var accent = new RComboBox { DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Cosmic accent" };
         accent.Items.AddRange(["Electric aqua", "Indigo", "Nebula purple", "Stellar pink", "Aurora green"]);
@@ -109,8 +317,9 @@ public partial class SettingsForm
             AppConfig.Set("cosmic_opacity", value);
             ApplyCosmicHudLayers();
         };
-        AddHudSection(CosmicStack(accent, opacity, CosmicControl("Cosmic Live & Appearance", OpenCosmicAppearance)),
-            HudPage.Settings, HudGlyph.Sun, "Cosmic theme");
+        AddHudSection(CosmicStack(CreateHudLabel("Accent color", 9, HudMuted), accent,
+            CreateHudLabel("HUD opacity", 9, HudMuted), opacity, CosmicControl("Cosmic Live & Appearance", OpenCosmicAppearance)),
+            HudPage.Settings, HudGlyph.Sun, "Cosmic theme",area:SettingsArea.Look);
         AddHudSection(CosmicStack(
             ActivityToggle("Pause background downloads", "exotic_downloads_paused"),
             ActivityToggle("Gaming priority", "exotic_gaming_priority", defaultOn: true),
@@ -150,10 +359,10 @@ public partial class SettingsForm
         });
         var detectLossless = CosmicControl("Follow Lossless Scaling", () => CommitLossless(null));
         AddHudSection(CosmicStack(losslessStatus, lossless, saveLossless, detectLossless),
-            HudPage.Settings, HudGlyph.Scale, "Lossless Scaling shortcut");
+            HudPage.Settings, HudGlyph.Scale, "Lossless Scaling shortcut",area:SettingsArea.Advanced);
         ShowLosslessShortcut();
-        AddCosmicAction(HudPage.Settings, HudGlyph.Tools, "Health & Diagnostics", async () => await OpenDiagnosticsAsync());
-        AddCosmicAction(HudPage.Settings, HudGlyph.Tools, "Drivers & Firmware", () => ButtonUpdates_Click(this, EventArgs.Empty));
+        AddCosmicAction(HudPage.Settings, HudGlyph.Tools, "Health & Diagnostics", async () => await OpenDiagnosticsAsync(),area:SettingsArea.Advanced);
+        AddCosmicAction(HudPage.Settings, HudGlyph.Tools, "Drivers & Firmware", () => ButtonUpdates_Click(this, EventArgs.Empty),area:SettingsArea.System);
         var updates = CosmicControl("WinXotic updates", () => updateControl.Update());
         updates.Dock = DockStyle.Top;
         panelVersion.Controls.Add(updates);
@@ -1195,12 +1404,12 @@ public partial class SettingsForm
         button.Activated = Enabled();
         return button;
     }
-    private void AddCosmicAction(HudPage page, HudGlyph icon, string label, Action action, HudFilter filter = HudFilter.All, bool fullWidth = false)
+    private void AddCosmicAction(HudPage page, HudGlyph icon, string label, Action action, HudFilter filter = HudFilter.All, bool fullWidth = false, SettingsArea area=SettingsArea.Advanced)
     {
         var button = new RButton { Text = label, AccessibleName = label, UseVisualStyleBackColor = false };
         button.Click += (_, _) => action();
         if (page == HudPage.Remote) button.Enter += (_, _) => lastStreamingTile = button;
-        AddHudAction(button, filter, icon, page: page, fullWidth: fullWidth);
+        AddHudAction(button, filter, icon, page: page, fullWidth: fullWidth,area:area);
     }
 
     private void OpenCosmicTarget(string target)

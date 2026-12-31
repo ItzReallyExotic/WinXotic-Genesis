@@ -19,6 +19,7 @@ public sealed partial class IntelligenceService
     private CancellationTokenSource? inactivityCts;
     private SpeechSegmenter? segmenter;
     private int attachedPanels;
+    private int panelGeneration;
     private int processing;
     private int stopGeneration;
     private ConversationState conversation = ConversationState.Disabled;
@@ -220,6 +221,7 @@ public sealed partial class IntelligenceService
 
     public void AttachPanel()
     {
+        Interlocked.Increment(ref panelGeneration);
         Interlocked.Increment(ref attachedPanels);
         if (AxiomBridge.RemoteActive)
         {
@@ -241,10 +243,14 @@ public sealed partial class IntelligenceService
         // The system-wide background host keeps the single microphone pipeline alive when all
         // WinXotic interfaces close. Without the background host, stop after a short grace period.
         if (BackgroundHostActive) return;
-        int generation = Interlocked.Increment(ref stopGeneration);
+        // A rapid reopen cancels only this delayed close. Bumping stopGeneration
+        // here used to orphan an in-flight turn and its wake timeout for up to 150 s.
+        int generation = Interlocked.Increment(ref panelGeneration);
+        int session = Volatile.Read(ref stopGeneration);
         _ = Task.Delay(450).ContinueWith(_ =>
         {
-            if (Volatile.Read(ref stopGeneration) != generation || Volatile.Read(ref attachedPanels) > 0) return;
+            if (Volatile.Read(ref panelGeneration) != generation || Volatile.Read(ref stopGeneration) != session ||
+                Volatile.Read(ref attachedPanels) > 0) return;
             if (BackgroundHostActive) return;
             StopConversation("Panel closed");
         });
@@ -347,6 +353,7 @@ public sealed partial class IntelligenceService
             wakeLatched = false;
             lock (wakeBufferGate) wakePreRoll.Clear();
             signal.Reset();
+            Interlocked.Exchange(ref lastWakeDetectionTick, 0);
             bool wakeReady = false, priorityReady = false;
             if (IntelligenceSettings.WakeWord)
             {
@@ -365,6 +372,8 @@ public sealed partial class IntelligenceService
                 IntelligenceState.Shared.SetState(IntelligenceVisualState.Attention, "Wake-word engine unavailable");
                 return;
             }
+            token.ThrowIfCancellationRequested();
+            if(Volatile.Read(ref stopGeneration)!=generation)return;
             Microphone.Samples += OnMicSamples;
             try
             {
@@ -581,10 +590,9 @@ public sealed partial class IntelligenceService
     private void OnWakeWordDetected()
     {
         long now = Environment.TickCount64;
-        if (now - Interlocked.Read(ref lastWakeDetectionTick) < 1200) return;
-        Interlocked.Exchange(ref lastWakeDetectionTick, now);
+        if (!microphoneSessionActive || wakeLatched || conversationActive || HasPendingWork()) return;
         var seg = segmenter;
-        if (seg == null) return;
+        if (seg == null || !WakeTurn.TryAcceptWake(ref lastWakeDetectionTick, now)) return;
         wakeLatched = true;
         wakeWindowMs = ListeningWindowMs;
         activeActivation = CommandExecutionGuard.Arm(wakeWindowMs);
@@ -600,7 +608,11 @@ public sealed partial class IntelligenceService
         Logger.WriteLine($"Wake word matched by local keyword spotter ({wakeEngine.LastProcessMs:0.0} ms frame, detections {wakeEngine.Detections})");
         SetConversation(ConversationState.Listening, "Listening");
         IntelligenceState.Shared.SetState(IntelligenceVisualState.Listening, "Listening");
-        // A silent visual wake cannot talk over the first words or trigger acoustic echo.
+        // Use only the short non-speech cue. A spoken acknowledgement would
+        // raise the echo gate while the caller is already saying the command.
+        if (IntelligenceSettings.SpokenResponses && IntelligenceSettings.SpeechVolume > 0 &&
+            microphoneSessionActive && CommandExecutionGuard.IsValid(activeActivation))
+            Speech.PlayWakeChime();
         StartWakeFollowupTimer(Volatile.Read(ref stopGeneration));
         if (IntelligenceSettings.ChatFollowups) Llm.PrepareLocalWeights();
     }
@@ -678,7 +690,7 @@ public sealed partial class IntelligenceService
             if (!Continuous && activeActivation is { } prior &&
                 (conversationActive || (wakeLatched && IsWakeFollowup(Interlocked.Read(ref lastWakeDetectionTick), onset, wakeWindowMs))))
             {
-                var capture = CommandExecutionGuard.Advance(prior, 16000);
+                var capture = WakeTurn.CaptureActivation(prior, onset);
                 if (capture != null) activeActivation = capture;
             }
         }
@@ -708,9 +720,8 @@ public sealed partial class IntelligenceService
         if (Volatile.Read(ref processing) != 0) return;
         if (wakeLatched && !conversationActive && !IsWakeFollowup(
             Interlocked.Read(ref lastWakeDetectionTick), Interlocked.Read(ref activeUtteranceStartTick), wakeWindowMs)) return;
-        CancelWakeFollowup();
         bool standbyMode = !conversationActive;
-        wakeLatched = false;
+        if (standbyMode && !wakeLatched) return;
         var activation = activeActivation;
         int generation = Volatile.Read(ref stopGeneration);
         if (activation == null || !CommandExecutionGuard.IsValid(activation))
@@ -722,6 +733,10 @@ public sealed partial class IntelligenceService
         }
         // Only one turn can run. Overlapping or queued commands are discarded, never executed.
         if (Interlocked.CompareExchange(ref processing, 1, 0) != 0) return;
+        // Keep the timeout armed if validation failed. Otherwise a stale onset
+        // can leave the UI listening with no activation and no path to standby.
+        CancelWakeFollowup();
+        wakeLatched = false;
         CancelInactivityTimer();
         Volatile.Write(ref processingStartedTick, Environment.TickCount64);
         _ = Task.Run(() => ProcessUtteranceAsync(samples, standbyMode, generation, activation));
@@ -944,12 +959,12 @@ public sealed partial class IntelligenceService
         }
         finally
         {
-            lock (turnGate) { if (ReferenceEquals(activeTurnCts, turnCts)) activeTurnCts = null; }
-            if (Volatile.Read(ref stopGeneration) == generation)
+            // Until the old segmenter and wake state have been cleared, keep
+            // rejecting microphone frames that could otherwise start a new turn.
+            try
             {
-                Volatile.Write(ref processingStartedTick, 0);
-                Interlocked.Exchange(ref processing, 0);
-                if (Continuous && microphoneSessionActive && IntelligenceSettings.MicrophoneEnabled)
+                bool sameSession = Volatile.Read(ref stopGeneration) == generation;
+                if (sameSession && Continuous && microphoneSessionActive && IntelligenceSettings.MicrophoneEnabled)
                 {
                     activeActivation = null;
                     CommandExecutionGuard.Invalidate();
@@ -962,7 +977,7 @@ public sealed partial class IntelligenceService
                     IntelligenceState.Shared.SetState(IntelligenceVisualState.Listening, "Conversation active");
                     ResetInactivityTimeout();
                 }
-                else if (!openedAwaiting)
+                else if (sameSession && !openedAwaiting)
                 {
                     // A single-command interaction returns to wake-word-only STANDBY. A new wake
                     // word is required for the next command.
@@ -975,6 +990,7 @@ public sealed partial class IntelligenceService
                     try { wakeEngine.Reset(); } catch { }
                     try { priorityEngine.Reset(); } catch { }
                     lastFramePriorityMode = false;
+                    Interlocked.Exchange(ref lastWakeDetectionTick, 0);
                     Microphone.VisualAudioEnabled = false;
                     if (microphoneSessionActive && IntelligenceSettings.MicrophoneEnabled)
                     {
@@ -986,6 +1002,21 @@ public sealed partial class IntelligenceService
                     {
                         SetConversation(ConversationState.Disabled, "Microphone off");
                         IntelligenceState.Shared.SetState(IntelligenceVisualState.Muted, "Microphone off");
+                    }
+                }
+            }
+            finally
+            {
+                lock (turnGate)
+                {
+                    if (ReferenceEquals(activeTurnCts, turnCts))
+                    {
+                        activeTurnCts = null;
+                        if (Volatile.Read(ref stopGeneration) == generation)
+                        {
+                            Volatile.Write(ref processingStartedTick, 0);
+                            Interlocked.Exchange(ref processing, 0);
+                        }
                     }
                 }
             }
@@ -1002,6 +1033,7 @@ public sealed partial class IntelligenceService
         CommandExecutionGuard.Invalidate();
         CancelActiveTurn();
         activeActivation = null;
+        Interlocked.Exchange(ref lastWakeDetectionTick, 0);
         CancelInactivityTimer();
         CancelWakeFollowup();
         wakeLatched = false;
@@ -1303,6 +1335,29 @@ public sealed partial class IntelligenceService
 
     // Watchdog: verifies frame delivery, worker progress and state. Permission to listen is
     // derived from settings each tick, so mute, Exit Axiom and app shutdown never restart it.
+    private int checkingInput;
+    internal void CheckListeningRoute()
+    {
+        if(AxiomBridge.RemoteActive || !ShouldKeepListening || Volatile.Read(ref startingSession)!=0 ||
+           !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WINXOTIC_AXIOM_TEST_WAV")) ||
+           Interlocked.Exchange(ref checkingInput,1)!=0)return;
+        try{
+            var generation=Volatile.Read(ref stopGeneration);
+            var expected=Microphone.NextInput();
+            if(!ShouldKeepListening || generation!=Volatile.Read(ref stopGeneration))return;
+            var action=AxiomAudioRoute.Compare(ShouldKeepListening,Volatile.Read(ref startingSession)!=0,
+                microphoneSessionActive,Microphone.ActiveInput,expected);
+            if(action is AxiomAudioRoute.Action.Stop or AxiomAudioRoute.Action.Switch)
+            {
+                StopConversation(expected==null?"Mixer mic muted or unavailable":"Mixer microphone changed");
+                if(expected!=null && ShouldKeepListening)StartConversation();
+            }
+            else if(action==AxiomAudioRoute.Action.Recover && Volatile.Read(ref recoveryScheduled)==0)
+                ScheduleConversationRecovery("input available");
+        }catch(Exception ex){Logger.WriteLine("Microphone route check: "+ex.GetType().Name);}
+        finally{Volatile.Write(ref checkingInput,0);}
+    }
+
     private void OnConversationWatchdog(object? state)
     {
         try
@@ -1313,6 +1368,8 @@ public sealed partial class IntelligenceService
                 return;
             }
             long now = Environment.TickCount64;
+            CheckListeningRoute();
+            if(!microphoneSessionActive && !Microphone.IsCapturing)return;
             long lastFrame = Volatile.Read(ref lastMicFrameTick);
             long sessionStart = Volatile.Read(ref sessionStartedTick);
             bool active = microphoneSessionActive;
@@ -1374,15 +1431,12 @@ public sealed partial class IntelligenceService
                 if (Volatile.Read(ref processing) != 0 && started > 0 && now - started > ProcessingStallMs)
                 {
                     Logger.WriteLine("Conversation watchdog: processing worker stalled; resetting turn");
-                    Interlocked.Exchange(ref processing, 0);
-                    Volatile.Write(ref processingStartedTick, 0);
-                    CancelCurrent();
-                    Speech.Stop();
+                    ApplyPriorityInterruption("processing stalled");
                 }
                 return;
             }
             healthySinceTick = 0;
-            if (conversationState == ConversationState.Initializing && !active) return;
+            if (Volatile.Read(ref startingSession)!=0) return;
             string reason = !active ? "conversation not active"
                 : !capturing ? "microphone capture stopped"
                 : lastFrame == 0 ? "no microphone frames received"
@@ -1437,17 +1491,7 @@ public sealed partial class IntelligenceService
                     shared.SetAudio(new AudioFrame(snapshot.Level, snapshot.Peak, snapshot.Low, snapshot.Mid, snapshot.High, snapshot.Level, visualState == IntelligenceVisualState.Listening));
             }
         }
-        if (newMessage != null)
-        {
-            lock (History)
-            {
-                History.Add(newMessage);
-                if (History.Count > 200) History.RemoveRange(0, History.Count - 200);
-                MessageSeq++;
-                LastMessage = newMessage;
-            }
-            MessageAdded?.Invoke(newMessage);
-        }
+        if (newMessage != null && !AcceptRemoteMessage(newMessage)) newMessage = null;
         if (conversationChanged) ConversationChanged?.Invoke();
         if (newMessage != null || conversationChanged) Changed?.Invoke();
     }
@@ -1455,6 +1499,7 @@ public sealed partial class IntelligenceService
     private void ScheduleConversationRecovery(string reason)
     {
         if (!ShouldKeepListening) return;
+        int generation=Volatile.Read(ref stopGeneration);
         if (Interlocked.Exchange(ref recoveryScheduled, 1) != 0) return;
         int attempt;
         lock (conversationGate)
@@ -1487,7 +1532,13 @@ public sealed partial class IntelligenceService
             try
             {
                 await Task.Delay(delayMs).ConfigureAwait(false);
-                if (!ShouldKeepListening) return;
+                if (!ShouldKeepListening || generation!=Volatile.Read(ref stopGeneration) ||
+                    Volatile.Read(ref startingSession)!=0) return;
+                // A transient stall can clear during backoff. Do not tear down
+                // a newly healthy wake session or cut off its spoken reply.
+                long last=Volatile.Read(ref lastMicFrameTick);
+                if(microphoneSessionActive && Microphone.IsCapturing && last>0 &&
+                   Environment.TickCount64-last<=FrameStallMs)return;
                 if (microphoneSessionActive || Microphone.IsCapturing) StopConversation("Recovering microphone");
             }
             finally
@@ -1513,5 +1564,26 @@ internal sealed class StandbySignal
         foreach (float sample in frame)
             if (sample != 0) { Reset(); return; }
         if (!Silent) Interlocked.Add(ref silence, frame.Length);
+    }
+}
+
+internal static class WakeTurn
+{
+    internal static bool TryAcceptWake(ref long last, long now)
+    {
+        long previous = Interlocked.Read(ref last);
+        if (previous > 0 && now - previous < 1200) return false;
+        return Interlocked.CompareExchange(ref last, now, previous) == previous;
+    }
+
+    // VAD reports an onset even for a click too short to emit an utterance.
+    // Allow a full utterance near the deadline, but never shorten the initial
+    // listening window or replace an expired or interrupted activation.
+    internal static VoiceActivation? CaptureActivation(VoiceActivation prior, long onset)
+    {
+        const int maxCaptureMs = 16000;
+        if (prior.TtlMs - (onset - prior.IssuedTick) > maxCaptureMs)
+            return CommandExecutionGuard.IsValid(prior) ? prior : null;
+        return CommandExecutionGuard.Advance(prior, maxCaptureMs);
     }
 }

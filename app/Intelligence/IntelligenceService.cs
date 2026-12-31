@@ -90,6 +90,7 @@ public sealed partial class IntelligenceService : IDisposable
         {
             // The independent Axiom background agent owns conversation, speech and models.
             var forwarded = await AxiomBridge.AskAsync(text, speak, token).ConfigureAwait(false);
+            if (forwarded != null && AcceptRemoteMessage(forwarded)) Changed?.Invoke();
             return forwarded ?? Add("assistant", "The Axiom background agent did not answer. Try again.", "error", false);
         }
         if (!IntelligenceSettings.Enabled)
@@ -586,8 +587,7 @@ public sealed partial class IntelligenceService : IDisposable
     {
         if (AxiomBridge.RemoteActive)
         {
-            await Task.Run(() => AxiomBridge.Send("load_model", timeoutMs: 120000), token).ConfigureAwait(false);
-            return true;
+            return await Task.Run(() => AxiomBridge.Send("load_model", timeoutMs: 120000), token).ConfigureAwait(false);
         }
         Initialize();
         IntelligenceState.Shared.SetState(IntelligenceVisualState.Thinking, "Loading local model");
@@ -604,10 +604,40 @@ public sealed partial class IntelligenceService : IDisposable
         Changed?.Invoke();
     }
 
+    // Direct responses and the agent heartbeat can deliver the same record
+    // in either order. The original timestamp distinguishes repeated replies.
+    private bool AcceptRemoteMessage(ChatMessage message)
+    {
+        lock (History)
+        {
+            if (History.Contains(message)) return false;
+            History.Add(message);
+            if (History.Count > 200) History.RemoveRange(0, History.Count - 200);
+            MessageSeq++;
+            LastMessage = message;
+        }
+        MessageAdded?.Invoke(message);
+        return true;
+    }
+
+    internal static string DescribeChat(string status, bool available)
+        => status == "Not loaded" ? (available ? "Standby (loads on demand)" : "Model file missing") : status;
+
+    internal string ChatStatus
+    {
+        get
+        {
+            if (!AxiomBridge.RemoteActive) return DescribeChat(Llm.Status, File.Exists(Llm.ModelPath));
+            var agent = AxiomBridge.LatestSnapshot;
+            if (agent == null) return "Checking agent…";
+            return DescribeChat(agent.LlmStatus, agent.LlmAvailable ?? File.Exists(Llm.ModelPath));
+        }
+    }
+
     public string StatusSummary()
     {
         var s = IntelligenceState.Shared;
-        return $"State: {s.State}. Model: {Llm.Status}. Voice: {(IntelligenceSettings.VoiceCommands ? "on" : "off")}. Speech: {(IntelligenceSettings.SpokenResponses ? "on" : "off")}. Hub: {Host?.HubName ?? "none"}.";
+        return $"State: {s.State}. Chat: {ChatStatus}. Voice: {(IntelligenceSettings.VoiceCommands ? "on" : "off")}. Speech: {(IntelligenceSettings.SpokenResponses ? "on" : "off")}. Hub: {Host?.HubName ?? "none"}.";
     }
 
     public long MessageSeq { get; private set; }

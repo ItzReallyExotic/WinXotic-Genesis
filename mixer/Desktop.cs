@@ -13,8 +13,9 @@ namespace GHelper
             if(RunMixerDefaultsGuard(args))return;
             if(args.Contains("--panel-test") || args.Contains("--inspect") || args.Contains("--selftest")){LabTest(args);return;}
             if(RunAudioSetupWizard(args))return;
-            using var single=new Mutex(true,@"Local\WinXotic.Mixer.Desktop",out bool first);
             bool startHidden=args.Contains("--tray",StringComparer.OrdinalIgnoreCase);
+            if(Helpers.MixerLaunchGuard.UseExisting(startHidden))return;
+            using var single=new Mutex(true,@"Local\WinXotic.Mixer.Desktop",out bool first);
             using var show=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\WinXotic.Mixer.Show");
             if(!first){if(!startHidden)show.Set();return;}
             ApplicationConfiguration.Initialize();

@@ -11,7 +11,34 @@ namespace GHelper.Library;
 // filter settings and rolls them back on pipe closure, timeout or process exit.
 internal static class PadBridge
 {
-    internal static volatile bool Menu;
+    // Odd epochs request a neutral virtual controller. A fast close/open
+    // must never reuse acknowledgement of the previous menu session.
+    private static long menuEpoch, acknowledgedEpoch, acknowledgedAt;
+    internal static bool Menu
+    {
+        get => (Volatile.Read(ref menuEpoch)&1)!=0;
+        set
+        {
+            long prior;
+            do
+            {
+                prior=Volatile.Read(ref menuEpoch);
+                if(((prior&1)!=0)==value)return;
+            }while(Interlocked.CompareExchange(ref menuEpoch,unchecked(prior+1),prior)!=prior);
+        }
+    }
+    internal static bool MenuReady
+    {
+        get
+        {
+            long request=Volatile.Read(ref menuEpoch);
+            return (request&1)!=0 && Volatile.Read(ref acknowledgedEpoch)==request &&
+                Environment.TickCount64-Volatile.Read(ref acknowledgedAt)<100 &&
+                Volatile.Read(ref stop) is {IsCancellationRequested:false} &&
+                Volatile.Read(ref menuEpoch)==request;
+        }
+    }
+    private static void RevokeMenu()=>Volatile.Write(ref acknowledgedEpoch,0);
     // The single ejected player is pointer-only. Keep modal gamepad dialogs
     // protected without looking up WinForms controls on the input thread.
     private static nint cinema;
@@ -86,9 +113,54 @@ internal static class PadBridge
         if (list.Count(x=>x.StartsWith(@"HID\")) != 1) throw new InvalidOperationException("No unique XInput device");
         return list.ToArray();
     }
+    private const string AllyPad="VID_0B05&PID_1B4C";
+
+    // Only recover the exact legacy Ally lease. Never infer ownership from
+    // matching the executable name, a single device, or an arbitrary filter.
+    internal static bool MatchesAllyLease(string app,string[] ids,string[] blocked,string[] allowed)
+    {
+        var cmp=StringComparer.OrdinalIgnoreCase;
+        string cli=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            "Nefarius Software Solutions","HidHide","x64","HidHideCLI.exe");
+        return Path.IsPathFullyQualified(app) && cmp.Equals(Path.GetFileName(app),"WinXoticGenesis.exe") &&
+            ids.Length==2 && ids.Any(id=>id.StartsWith(@"HID\VID_0B05&PID_1B4C&MI_05&IG_00\",StringComparison.OrdinalIgnoreCase)) &&
+            ids.Any(id=>id.StartsWith(@"USB\VID_0B05&PID_1B4C&MI_05\",StringComparison.OrdinalIgnoreCase)) &&
+            blocked.Length==2 && new HashSet<string>(ids,cmp).SetEquals(blocked) &&
+            allowed.Length==2 && allowed.Contains(app,cmp) && allowed.Contains(cli,cmp);
+    }
+
+    private static bool MayRecover(HidHideControlService filter,string app,string[] ids)=>
+        filter.IsOperational && filter.IsActive && !filter.IsAppListInverted &&
+        AppConfig.Is(Setting) && !AppConfig.Is(AppConfig.AntiCheatMode) &&
+        MatchesAllyLease(app,ids,filter.BlockedInstanceIds.ToArray(),filter.ApplicationPaths.ToArray());
+
+    private static bool NoLegacyGuard()
+    {
+        // Old guards did not use the mutex. An inaccessible process is not
+        // evidence of an abandoned lease.
+        using var query=new ManagementObjectSearcher("SELECT ProcessId,CommandLine FROM Win32_Process WHERE Name='WinXoticGenesis.exe'");
+        using var rows=query.Get();
+        foreach(ManagementObject row in rows)
+        using(row)
+        {
+            if(Convert.ToInt32(row["ProcessId"])==Environment.ProcessId)continue;
+            if(row["CommandLine"] is not string command || string.IsNullOrWhiteSpace(command) ||
+                command.Contains("--pad-lease",StringComparison.OrdinalIgnoreCase))return false;
+        }
+        return true;
+    }
+
     internal static void Guard()
     {
         if (!Console.IsInputRedirected || !Console.IsOutputRedirected) return;
+        using var mutex=new Mutex(false,@"Global\WinXotic.ControllerLease");
+        try{if(!mutex.WaitOne(0))return;}catch(AbandonedMutexException){}
+        try{GuardCore();}
+        finally{mutex.ReleaseMutex();}
+    }
+
+    private static void GuardCore()
+    {
         using var control = new StreamReader(Console.OpenStandardInput());
         string? request = control.ReadLine();
         if (request == null) return;
@@ -99,22 +171,36 @@ internal static class PadBridge
         catch(InvalidOperationException){Console.WriteLine("unsupported");Console.Out.Flush();return;}
         var filter = new HidHideControlService();
         var app = Environment.ProcessPath!;
-        if (!Available(filter,app))return;
+        bool recovering=!Available(filter,app);
+        bool ExactRecovery()=>models is [AllyPad] && MayRecover(filter,app,ids) && NoLegacyGuard();
+        if(recovering && !ExactRecovery())return;
         Console.WriteLine("prepared");
         Console.Out.Flush();
         var activate=control.ReadLineAsync();
-        if(!activate.Wait(5000) || activate.Result!="activate" || !Available(filter,app))return;
+        if(!activate.Wait(5000) || activate.Result!="activate")return;
+        if(recovering ? !ExactRecovery() : !Available(filter,app))return;
         try
         {
-            filter.AddApplicationPath(app,true);
-            foreach (var id in ids) filter.AddBlockedInstanceId(id);
-            filter.IsActive=true;
+            if(!recovering)
+            {
+                filter.AddApplicationPath(app,true);
+                foreach (var id in ids) filter.AddBlockedInstanceId(id);
+                filter.IsActive=true;
+            }
+            bool OwnsLease()
+            {
+                if(!filter.IsActive || filter.IsAppListInverted)return false;
+                var blocked=filter.BlockedInstanceIds;
+                return ids.All(id=>blocked.Contains(id,StringComparer.OrdinalIgnoreCase)) &&
+                    filter.ApplicationPaths.Contains(app,StringComparer.OrdinalIgnoreCase);
+            }
+            if(!OwnsLease())return;
             Console.WriteLine("ready");
             Console.Out.Flush();
             while (true)
             {
                 var ping=control.ReadLineAsync();
-                if (!ping.Wait(5000) || ping.Result!="alive" || !filter.IsActive || filter.IsAppListInverted) break;
+                if (!ping.Wait(5000) || ping.Result!="alive" || !OwnsLease()) break;
             }
         }
         finally
@@ -150,10 +236,15 @@ internal static class PadBridge
     }
     internal static void Stop()
     {
+        RevokeMenu();
         stop?.Cancel();
         try { running?.Wait(1200); } catch { }
     }
-    internal static void Disable()=>stop?.Cancel();
+    internal static void Disable()
+    {
+        RevokeMenu();
+        stop?.Cancel();
+    }
     private sealed class Link(int index,IXbox360Controller output)
     {
         private readonly PadGate gate = new();
@@ -237,9 +328,15 @@ internal static class PadBridge
                 if(!Slots().SequenceEqual(physical))continue;
                 try
                 {
-                    if(!Available(new HidHideControlService(),Environment.ProcessPath!))
+                    var filter=new HidHideControlService();
+                    if(!Available(filter,Environment.ProcessPath!))
                     {
-                        Status="Direct input · HidHide already in use";return;
+                        if(physical.OfType<string>().ToArray() is not [AllyPad] ||
+                            !MayRecover(filter,Environment.ProcessPath!,Interfaces(AllyPad)))
+                        {
+                            Status="Direct input · HidHide already in use";return;
+                        }
+                        Logger.WriteLine("Controller bridge verifying existing Ally lease");
                     }
                     if(!Route(token,physical))
                     {
@@ -283,7 +380,7 @@ internal static class PadBridge
                 if(!prepared.Wait(7000,token))throw new IOException("Controller scan timed out");
                 if(prepared.Result=="unsupported")return false;
                 if(prepared.Result!="prepared")throw new IOException("Filter unavailable or already configured");
-                if(!Slots().SequenceEqual(physical) || AppConfig.Is(AppConfig.AntiCheatMode))return true;
+                if(!Slots().SequenceEqual(physical) || AppConfig.Is(AppConfig.AntiCheatMode) || !AppConfig.Is(Setting))return true;
                 foreach(var source in sources)
                 {
                     var pad=client.CreateXbox360Controller();
@@ -302,33 +399,48 @@ internal static class PadBridge
                     if(token.WaitHandle.WaitOne(50))return true;
                 }
                 token.ThrowIfCancellationRequested();
+                if(!AppConfig.Is(Setting) || AppConfig.Is(AppConfig.AntiCheatMode))return true;
                 guard.StandardInput.WriteLine("activate");
                 var ready=guard.StandardOutput.ReadLineAsync();
                 if (!ready.Wait(7000,token) || ready.Result!="ready") throw new IOException("Filter unavailable or already configured");
+                if(guard.HasExited || !PadTopology.Intact(physical,Slots()))return true;
                 Status="Virtual controller routing · "+links.Count;
+                Logger.WriteLine("Controller bridge guard ready · "+links.Count+" links");
                 LastForwarding="Waiting for first neutral release";
-                long nextCheck=0;
+                long nextCheck=0, lastRequest=0;
                 while (!token.IsCancellationRequested)
                 {
-                    if (Environment.TickCount64>=nextCheck)
+                    long request=Volatile.Read(ref menuEpoch);
+                    bool menu=(request&1)!=0;
+                    if(request!=lastRequest || Environment.TickCount64>=nextCheck)
                     {
                         if (guard.HasExited || AppConfig.Is(AppConfig.AntiCheatMode) ||
                             !PadTopology.Intact(physical,Slots())) break;
                         guard.StandardInput.WriteLine("alive");
-                        nextCheck=Environment.TickCount64+500;
+                        lastRequest=request;
+                        nextCheck=Environment.TickCount64+(menu?100:500);
                     }
                     var window = GetForegroundWindow();
                     GetWindowThreadProcessId(window,out uint owner);
                     // Windows may keep the hidden Hub foreground after a short-lived launch.
-                    bool capture = PadTopology.Capturing(Menu,owner==Environment.ProcessId,
+                    bool capture = PadTopology.Capturing(menu,owner==Environment.ProcessId,
                         IsWindowVisible(window),IsIconic(window),window==Volatile.Read(ref cinema));
                     foreach (var link in links) link.Update(capture);
+                    // Publish only after every virtual link accepted neutral.
+                    // PadGate continues to require release on exit.
+                    if(menu && !token.IsCancellationRequested && Volatile.Read(ref menuEpoch)==request)
+                    {
+                        Volatile.Write(ref acknowledgedAt,Environment.TickCount64);
+                        Volatile.Write(ref acknowledgedEpoch,request);
+                    }
+                    else RevokeMenu();
                     token.WaitHandle.WaitOne(4);
                 }
                 return true;
             }
             finally
             {
+                RevokeMenu();
                 foreach (var link in links) try { link.Update(true); } catch { }
                 foreach (var link in links) try { link.Rumble(0,0); } catch { }
                 try { guard.StandardInput.Close(); guard.WaitForExit(2500); } catch { }

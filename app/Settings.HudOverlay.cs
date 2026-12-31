@@ -44,6 +44,7 @@ public partial class SettingsForm
 
     private bool passiveOverlay;
     private int? hudBaseExStyle;
+    private Action? syncHudInput;
     private IntPtr foregroundHook;
     private HudWinEventDelegate? foregroundHookProc;
     private IntPtr trackedGameWindow;
@@ -52,6 +53,7 @@ public partial class SettingsForm
     private bool losslessRunning;
 
     internal bool PassiveOverlay => passiveOverlay;
+    internal Func<nint> hudInputForeground = HudGetForegroundWindow;
 
     protected override bool ShowWithoutActivation => passiveOverlay;
 
@@ -136,7 +138,6 @@ public partial class SettingsForm
     {
         try
         {
-            Library.PadBridge.Menu = enabled;
             int result = WinXoticGamepadFocus(enabled);
             gameInputReady = enabled && result >= 0;
             Logger.WriteLine($"GameInput foreground policy enabled={enabled} 0x{result:X8}");
@@ -154,13 +155,19 @@ public partial class SettingsForm
         bool interactive = false;
         void SyncInput(object? sender, EventArgs args)
         {
-            bool next = Library.PadTopology.InteractiveHub(Visible && !Disposing && !IsDisposed,
+            bool menu = Library.PadTopology.InteractiveHub(Visible && !Disposing && !IsDisposed,
                 WindowState == FormWindowState.Minimized);
+            // The bridge can neutralize its virtual pad without activating the
+            // Hub. GameInput foreground policy and optional pause are separate.
+            Library.PadBridge.Menu = menu;
+            bool next = menu && !passiveOverlay;
             if (next == interactive) return;
             interactive = next;
             SetHudInput(next);
             UpdateOfflinePause(next);
         }
+        syncHudInput = () => SyncInput(this, EventArgs.Empty);
+        HandleCreated += (_, _) => { if (passiveOverlay) ApplyPassiveWindowStyle(); };
         VisibleChanged += SyncInput;
         Resize += SyncInput;
         Deactivate += (_, _) =>
@@ -168,7 +175,7 @@ public partial class SettingsForm
             if ((menuPause != null || menuCap > 0) && !IsDisposed && IsHandleCreated)
                 BeginInvoke(() => { if (!ContainsFocus && Form.ActiveForm == null) { ReleaseMenuCap(); UpdateOfflinePause(false); } });
         };
-        Disposed += (_, _) => SetHudInput(false);
+        Disposed += (_, _) => { Library.PadBridge.Menu=false; SetHudInput(false); };
         try
         {
             if (foregroundHook == IntPtr.Zero)
@@ -196,10 +203,30 @@ public partial class SettingsForm
             foregroundHook = IntPtr.Zero;
         }
         foregroundHookProc = null;
+        RemoveHudFocusGuard();
     }
 
     private void OnForegroundWinEvent(IntPtr hook, uint eventType, IntPtr hwnd, int idObject, int idChild,
-        uint thread, uint time) => RememberExternalForeground(hwnd);
+        uint thread, uint time)
+    {
+        RememberExternalForeground(hwnd);
+        ProtectForegroundGame(hwnd);
+    }
+
+    // A game can be launched or restored after an interactive desktop Hub
+    // opens. Arm the same guard before a child button can take focus back.
+    private void ProtectForegroundGame(nint window)
+    {
+        if(passiveOverlay || !Visible || IsDisposed || Disposing || !IsHandleCreated ||
+           WindowState==FormWindowState.Minimized || window==0 || window!=hudInputForeground())return;
+        try{
+            if(!ProtectHudWindow(window) || window!=hudInputForeground())return;
+            HudGetWindowThreadProcessId(window,out uint owner);
+            returnOwner=owner;
+            returnWindow=window;
+            EnterPassiveOverlay();
+        }catch(Exception ex){Logger.WriteLine("HUD game focus guard unavailable: "+ex.GetType().Name);}
+    }
 
     private void RememberExternalForeground(IntPtr hwnd)
     {
@@ -230,8 +257,31 @@ public partial class SettingsForm
         return name.Length > 0 && !ShellProcesses.Contains(name);
     }
 
-    // Scaling captures its target before Show. Interactive menus must take focus.
-    internal bool ShouldOpenHudPassive() => false;
+    // Windowed games use the library/engine identity, independent of audio routing.
+    // Also protect screen-filling clients even if process inspection is denied.
+    [DllImport("user32.dll")] private static extern bool GetClientRect(nint window, out Rectangle rect);
+    [DllImport("user32.dll")] private static extern bool ClientToScreen(nint window, ref Point point);
+    [DllImport("user32.dll")] private static extern bool IsIconic(nint window);
+
+    internal static bool ProtectHudWindow(nint window)
+    {
+        if (!IsExternalGameWindow(window) || IsIconic(window)) return false;
+        if (LosslessScalingTarget.Inspect(window) is { } target &&
+            RecognizedGame(target.Executable.ToUpperInvariant(), target.Pid)) return true;
+        var origin = Point.Empty;
+        return GetClientRect(window, out var client) && ClientToScreen(window, ref origin) &&
+            new Rectangle(origin, client.Size).Contains(Screen.FromHandle(window).Bounds);
+    }
+
+    internal bool ShouldOpenHudPassive() => ProtectHudWindow(HudGetForegroundWindow());
+
+    internal void TakeHudControl()
+    {
+        if (!Visible || !passiveOverlay) return;
+        ExitPassiveOverlay();
+        syncHudInput?.Invoke();
+        RestoreHudForeground();
+    }
 
     internal bool IsLosslessScalingRunning()
     {
@@ -255,7 +305,7 @@ public partial class SettingsForm
     {
         if (!Visible)
         {
-            IntPtr previous = HudGetForegroundWindow();
+            IntPtr previous = hudInputForeground();
             HudGetWindowThreadProcessId(previous, out uint pid);
             if (pid != Environment.ProcessId)
             {
@@ -267,9 +317,39 @@ public partial class SettingsForm
         else ExitPassiveOverlay();
     }
 
+    // WinForms child controls can call SetFocus on mouse-down even after
+    // MA_NOACTIVATE. Veto only this form and its children on our own UI thread.
+    private delegate nint HudFocusCallback(int code, nint window, nint data);
+    [DllImport("user32.dll", EntryPoint="SetWindowsHookExW", SetLastError=true)]
+    private static extern nint InstallHudFocusGuard(int type, HudFocusCallback callback, nint module, uint thread);
+    [DllImport("user32.dll")] private static extern nint CallNextHookEx(nint hook, int code, nint window, nint data);
+    [DllImport("user32.dll")] private static extern bool UnhookWindowsHookEx(nint hook);
+    [DllImport("user32.dll")] private static extern bool IsChild(nint parent, nint child);
+    private HudFocusCallback? hudFocusCallback;
+    private nint hudFocusGuard;
+    private nint GuardHudFocus(int code, nint window, nint data)
+    {
+        const int activate = 5, setFocus = 9;
+        if (code is activate or setFocus && passiveOverlay && IsHandleCreated &&
+            (window == Handle || IsChild(Handle, window))) return 1;
+        return CallNextHookEx(0, code, window, data);
+    }
+
+    private void RemoveHudFocusGuard()
+    {
+        if (hudFocusGuard != 0 && UnhookWindowsHookEx(hudFocusGuard)) hudFocusGuard = 0;
+    }
+
     private void EnterPassiveOverlay()
     {
         bool changed = !passiveOverlay;
+        if (hudFocusGuard == 0)
+        {
+            const int whCbt = 5;
+            hudFocusCallback ??= GuardHudFocus;
+            hudFocusGuard = InstallHudFocusGuard(whCbt, hudFocusCallback, 0, HudGetCurrentThreadId());
+            if (hudFocusGuard == 0) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        }
         passiveOverlay = true;
         ApplyPassiveWindowStyle();
         if (changed)
@@ -277,13 +357,15 @@ public partial class SettingsForm
             Logger.WriteLine("HUD overlay mode: keeps the active game in the foreground");
             WinXoticHealth.Report("HUD overlay", "Healthy", "Non-activating HUD shown over the foreground game");
         }
-        if (Visible && hudControllerTimer is { Enabled: false }) hudControllerTimer.Start();
+        syncHudInput?.Invoke();
+        if (Visible) startHudPolling?.Invoke();
     }
 
     private void ExitPassiveOverlay()
     {
         if (!passiveOverlay) return;
         passiveOverlay = false;
+        RemoveHudFocusGuard();
         ApplyPassiveWindowStyle();
     }
 
@@ -291,8 +373,10 @@ public partial class SettingsForm
     {
         if (!IsHandleCreated || IsDisposed) return;
         int current = GetWindowLong(Handle, GwlExStyle);
-        hudBaseExStyle ??= current & ~(WsExNoActivate | WsExToolWindow);
-        int wanted = passiveOverlay ? hudBaseExStyle.Value | WsExNoActivate | WsExToolWindow : hudBaseExStyle.Value;
+        const int mask = WsExNoActivate | WsExToolWindow;
+        hudBaseExStyle ??= current & mask;
+        int wanted = (current & ~mask) | (passiveOverlay ? mask : hudBaseExStyle.Value);
+        if (!passiveOverlay) hudBaseExStyle = null;
         if (current == wanted) return;
         SetHudWindowLong(Handle, GwlExStyle, wanted);
         if (Visible) HudShowWindow(Handle, SwShowNoActivate);

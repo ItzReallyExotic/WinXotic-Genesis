@@ -276,14 +276,23 @@ public sealed class IntelligencePanel : WC.UserControl
         string status = $"{s.State} · {service.Runtime} · {conversation}";
         if (status != lastStatus) { lastStatus = status; statusText.Text = status; }
         string voice = IntelligenceSettings.VoiceCommands ? "on" : "off";
-        string spoken = IntelligenceSettings.SpokenResponses ? "on" : "off";
-        string model = $"Model: {service.Llm.Status} · Voice {voice} · Speech {spoken} · Memory {service.Memory.Count} · Routines {service.Routines.Count}";
+        var agent = AxiomBridge.RemoteActive ? AxiomBridge.LatestSnapshot : null;
+        string spoken = !IntelligenceSettings.SpokenResponses ? "off" :
+            IntelligenceSettings.SpeechVolume == 0 ? "muted" : agent?.SpokenEnabled == false ? "paused" : "on";
+        string model = $"Chat: {service.ChatStatus} · Commands {voice} · Replies {spoken} · Memory {service.Memory.Count} · Routines {service.Routines.Count}";
         string heard = service.LastTranscript != null && service.MicrophoneEnabled ? $" · Heard: \"{(service.LastTranscript.Length > 90 ? service.LastTranscript[..90] + "…" : service.LastTranscript)}\"" : "";
         string modelLine = model + heard;
+        if (settingsModelText?.IsVisible == true && lastRuntimeChat != service.ChatStatus)
+                RefreshRuntimeChat();
         if (modelLine != lastModel) { lastModel = modelLine; modelText.Text = modelLine; }
         if (voiceStatusText != null)
         {
-            string voiceStatus = $"Speech engine: {SpeechService.EngineStatus} · Listening: {SpeechService.SharedRecognizer.Status} · Voice: {NeuralVoiceCatalog.Get(IntelligenceSettings.VoiceName).Name} · Personality: {AxiomPersonalities.Get(IntelligenceSettings.Personality).Name}";
+            string recognition = AxiomBridge.RemoteActive ? agent?.SttReady switch
+            {
+                true => "Recognizer ready", false => "Recognizer idle", _ => "Checking recognizer"
+            } : SpeechService.SharedRecognizer.Status;
+            string engine = AxiomBridge.RemoteActive ? $"Replies {spoken}" : SpeechService.EngineStatus;
+            string voiceStatus = $"{engine} · {recognition} · Voice: {NeuralVoiceCatalog.Get(IntelligenceSettings.VoiceName).Name} · Personality: {AxiomPersonalities.Get(IntelligenceSettings.Personality).Name}";
             if (voiceStatusText.Text != voiceStatus) voiceStatusText.Text = voiceStatus;
         }
         bool listening = service.IsConversationActive || service.IsListening;
@@ -347,7 +356,15 @@ public sealed class IntelligencePanel : WC.UserControl
     {
         IntelligenceSettings.SpokenResponses = !IntelligenceSettings.SpokenResponses;
         if (!IntelligenceSettings.SpokenResponses) service.Speech.Stop();
+        SyncSpeechPreference();
+        if (settingsPanel.Visibility == W.Visibility.Visible) LoadSettings();
         RefreshState();
+    }
+
+    private void SyncSpeechPreference()
+    {
+        AppConfig.Flush();
+        if (AxiomBridge.RemoteActive) _ = Task.Run(() => AxiomBridge.Send("sync_settings"));
     }
 
     private async Task ApproveAsync()
@@ -469,7 +486,7 @@ public sealed class IntelligencePanel : WC.UserControl
         voicePage.Children.Add(voiceDescription);
         voiceStatusText = Text("", 12, "#A8BBD2"); voiceStatusText.Margin = new W.Thickness(0, 0, 0, 8);
         voicePage.Children.Add(voiceStatusText);
-        voicePage.Children.Add(Text("Microphone",14,"#80E9FF"));
+        voicePage.Children.Add(Text("Microphone fallback · Audio Mixer takes priority",14,"#80E9FF"));
         microphoneCombo = DeviceList("Microphone");
         microphoneCombo.SelectionChanged += (_,_) =>
         {
@@ -658,8 +675,21 @@ public sealed class IntelligencePanel : WC.UserControl
     private void AddCheck(WC.StackPanel panel, string key, string label, Func<bool> get, Action<bool> set)
     {
         var check = new WC.CheckBox { Content = label, Foreground = Brush("#EAF6FF"), FontSize = 14, Margin = new W.Thickness(0, 4, 0, 4) };
-        check.Checked += (_, _) => { if (!loadingSettings) { set(true); ApplySettingsChange(); } };
-        check.Unchecked += (_, _) => { if (!loadingSettings) { set(false); ApplySettingsChange(); } };
+        void Change(bool value)
+        {
+            if (loadingSettings) return;
+            set(value);
+            if (key == "spoken")
+            {
+                if (!value) service.Speech.Stop();
+                SyncSpeechPreference();
+                RefreshState();
+                return;
+            }
+            ApplySettingsChange();
+        }
+        check.Checked += (_, _) => Change(true);
+        check.Unchecked += (_, _) => Change(false);
         settingChecks[key] = check;
         panel.Children.Add(check);
     }
@@ -715,7 +745,12 @@ public sealed class IntelligencePanel : WC.UserControl
         IntelligenceSettings.ApplyToState();
         if (!loadingSettings)
         {
-            if (!IntelligenceSettings.Enabled || !IntelligenceSettings.VoiceCommands)
+            if (AxiomBridge.RemoteActive)
+            {
+                AppConfig.Flush();
+                QueueSync();
+            }
+            else if (!IntelligenceSettings.Enabled || !IntelligenceSettings.VoiceCommands)
                 service.StopConversation(IntelligenceSettings.Enabled ? "Voice commands are off" : "Axiom disabled");
             else if (!IntelligenceSettings.MicrophoneEnabled)
                 service.StopConversation("Microphone muted");
@@ -739,7 +774,7 @@ public sealed class IntelligencePanel : WC.UserControl
             if(microphoneCombo != null)
             {
                 microphoneCombo.Items.Clear();
-                microphoneCombo.Items.Add("Windows default · physical mic, no call audio");
+                microphoneCombo.Items.Add("Automatic · physical mic, no call audio");
                 var input = IntelligenceSettings.MicrophoneEndpoint;
                 int selected = 0;
                 try
@@ -781,8 +816,7 @@ public sealed class IntelligencePanel : WC.UserControl
                 string backend = (IntelligenceSettings.Backend ?? "auto").ToLowerInvariant();
                 backendCombo.SelectedItem = backendCombo.Items.Contains(backend) ? backend : "auto";
             }
-            if (settingsModelText != null)
-                settingsModelText.Text = $"{(File.Exists(service.Llm.ModelPath) ? "Local weights present" : "Model download needed")} · {service.Llm.Status}. Backend: {service.Llm.Backend}. Model: {Path.GetFileName(service.Llm.ModelPath)}. Load time: {service.Llm.LoadMs} ms. Loaded only on demand; unloads after {IntelligenceSettings.AutoUnloadSeconds} s idle. Speech: {SpeechService.EngineStatus}.";
+            RefreshRuntimeChat();
         }
         finally { loadingSettings = false; }
     }
@@ -790,11 +824,19 @@ public sealed class IntelligencePanel : WC.UserControl
     private void SetCheck(string key, bool value) { if (settingChecks.TryGetValue(key, out var c)) c.IsChecked = value; }
     private void SetSlider(string key, int value) { if (settingSliders.TryGetValue(key, out var s)) s.Value = value; }
 
+    private string? lastRuntimeChat;
+    private void RefreshRuntimeChat()
+    {
+        if (settingsModelText == null) return;
+        lastRuntimeChat = service.ChatStatus;
+        settingsModelText.Text = $"Local chat · {lastRuntimeChat}. Unloads after {IntelligenceSettings.AutoUnloadSeconds} s idle. Voice commands work independently.";
+    }
+
     private async Task LoadModelAsync()
     {
         if (settingsModelText != null) settingsModelText.Text = "Loading local model...";
         bool ok = await service.LoadModelAsync();
-        if (settingsModelText != null) settingsModelText.Text = ok ? $"Model ready. Load time: {service.Llm.LoadMs} ms." : "Model unavailable: " + (service.Llm.LastError ?? service.Llm.Status);
+        if (settingsModelText != null) settingsModelText.Text = ok ? $"Local chat · {service.ChatStatus}" : "Load failed · " + service.ChatStatus;
         RefreshState();
     }
 
