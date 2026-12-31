@@ -8,10 +8,12 @@ internal static class MixerSystemEndpoint
     internal const string Label="WinXotic System Sounds";
     private const string BaseName="Voicemeeter Input";
     private const string Adapter="VB-Audio Voicemeeter VAIO";
+    private const string Aux="VB-Audio Voicemeeter AUX VAIO", Third="VB-Audio Voicemeeter VAIO3";
+    private static readonly string[] Adapters=[Adapter,Aux,Third];
     private static readonly object Gate=new();
     private static bool Is(string name,string expected)=>
         string.Equals(name,expected,StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(name,expected+" ("+Adapter+")",StringComparison.OrdinalIgnoreCase);
+        Adapters.Any(a=>string.Equals(name,expected+" ("+a+")",StringComparison.OrdinalIgnoreCase));
 
     internal static bool Matches(string friendlyName)=>Is(friendlyName,BaseName) || Is(friendlyName,Label);
 
@@ -29,6 +31,16 @@ internal static class MixerSystemEndpoint
             if(Is(friendlyName,pair.Alias))return pair.Original+friendlyName[pair.Alias.Length..];
         return friendlyName;
     }
+    internal static int Identify(string adapter,string name)
+    {
+        if(!Adapters.Contains(adapter,StringComparer.OrdinalIgnoreCase))return -1;
+        if(name.Contains(" (") && !name.EndsWith(" ("+adapter+")",StringComparison.OrdinalIgnoreCase))return -1;
+        int index=Is(name,"WinXotic Apps") ? 3 : Array.FindIndex(Names,p=>Is(name,p.Original) || Is(name,p.Alias));
+        if(adapter.Equals(Aux,StringComparison.OrdinalIgnoreCase) && index!=6)return -1;
+        if(adapter.Equals(Third,StringComparison.OrdinalIgnoreCase) && index!=7)return -1;
+        return index;
+    }
+    internal static string Alias(int index)=>Names[index].Alias;
     private sealed record Port(string Id,string Name,int Index);
     private static Dictionary<int,Port> Locate()
     {
@@ -37,9 +49,9 @@ internal static class MixerSystemEndpoint
         foreach(var endpoint in system.EnumerateAudioEndPoints(DataFlow.Render,DeviceState.Active))
         using(endpoint)
         {
-            if(!string.Equals(endpoint.DeviceFriendlyName,Adapter,StringComparison.OrdinalIgnoreCase))continue;
+
             var name=endpoint.FriendlyName;
-            int index=Is(name,"WinXotic Apps") ? 3 : Array.FindIndex(Names,p=>Is(name,p.Original) || Is(name,p.Alias));
+            int index=Identify(endpoint.DeviceFriendlyName,name);
             if(index>=0 && !found.TryAdd(index,new Port(endpoint.ID,name,index)))
                 throw new InvalidOperationException("Duplicate playback line.");
         }
@@ -66,10 +78,10 @@ internal static class MixerSystemEndpoint
         return Path.Combine(directory,suffix.ToString("N")+".txt");
     }
 
-    internal static bool AllAvailableNamed()
+    internal static bool AllAvailableNamed(bool vod=false)
     {
         var ports=Locate();
-        return ports.ContainsKey(0) && ports.ContainsKey(6) &&
+        return ports.ContainsKey(0) && ports.ContainsKey(6) && (!vod || (ports.ContainsKey(4) && ports.ContainsKey(5) && ports.ContainsKey(7))) &&
             ports.Values.All(p=>Is(p.Name,Names[p.Index].Alias) || (p.Index==3 && Is(p.Name,"WinXotic Apps")));
     }
 
@@ -113,12 +125,12 @@ internal static class MixerSystemEndpoint
                 file.Write(System.Text.Encoding.UTF8.GetBytes(before));
                 file.Flush(true);
             }
+            if(enable && !original)continue; // Already named, even on a recreated endpoint.
             // A user-assigned alias without our backup is never ours to change.
             if(!File.Exists(path))return false;
             var saved=File.ReadAllText(path);
             if(!Is(saved,names.Original))return false;
-            if(enable && !original)continue;
-            if(enable && before!=saved)return false;
+            if(enable && !string.Equals(before,saved,StringComparison.OrdinalIgnoreCase))return false;
             changes.Add((device,enable?names.Alias:saved));
         }
         var attempted=new Stack<(Port Device,string Target)>();
@@ -186,8 +198,11 @@ internal static class MixerSystemEndpoint
     {
         // Windows derives the read-only friendly label from the editable endpoint
         // description and adapter name. Do not repeat the suffix on restoration.
-        var suffix=" ("+Adapter+")";
+        foreach(var adapter in Adapters)
+        {
+        var suffix=" ("+adapter+")";
         if(name.EndsWith(suffix,StringComparison.OrdinalIgnoreCase))name=name[..^suffix.Length];
+        }
         var value=new Variant{Type=31,Text=Marshal.StringToCoTaskMemUni(name)};
         try{return policy.SetPropertyValue(id,0,in Description,in value)>=0;}
         finally{Marshal.FreeCoTaskMem(value.Text);}

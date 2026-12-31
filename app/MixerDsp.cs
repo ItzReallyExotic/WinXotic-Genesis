@@ -4,6 +4,14 @@ using System.Runtime.InteropServices;
 
 namespace GHelper;
 
+internal static class MixerMute
+{
+    internal static bool Silent(int mask,int row,bool routed,bool endpointMuted=false)
+        => endpointMuted || !routed || (mask & (1<<row))!=0;
+    internal static bool BlockFilter(int mask,int relayMask)
+        => (mask&63)==63 || (mask&relayMask)!=0;
+}
+
 internal static class AudioProducer
 {
     [DllImport("ole32.dll")] private static extern int CoInitializeEx(IntPtr reserved,uint flags);
@@ -33,11 +41,13 @@ internal static class AudioProducer
 // even if mute and unmute arrive between two render calls.
 internal sealed class MixerSend : ISampleProvider
 {
+    internal bool ImmediateMonitorStart;
     internal const int RampFrames=336; // 7 ms at 48 kHz
     private const int Capacity=8192,Mask=Capacity-1;
     private readonly float[] audio=new float[Capacity*2];
     private readonly uint[] epochs=new uint[Capacity];
     private long write,read,request;
+    internal float RequestedGain=>BitConverter.Int32BitsToSingle((int)Volatile.Read(ref request));
     private uint epoch;
     private float level,target,step,lastLeft,lastRight;
     private int remaining;
@@ -90,19 +100,18 @@ internal sealed class MixerSend : ISampleProvider
         if(desired!=target)
         {
             target=desired;
-            remaining=RampFrames;
-            step=(target-level)/RampFrames;
+            // Only a newly selected mic listener starts at the live send gain.
+            // Fader changes and every outbound bus retain their normal ramp.
+            if(ImmediateMonitorStart && level==0 && desired>0){level=target;remaining=0;}
+            else{remaining=RampFrames;step=(target-level)/RampFrames;}
         }
         if(desired==0)
         {
             Volatile.Write(ref read,end);
-            // Decay only the last already audible frame, never capture data
-            // produced after the mute. Prevents a discontinuity on hard cuts.
-            for(int i=0;i+1<mix.Length && remaining>0;i+=2)
-            {
-                level=--remaining==0?0:level+step;
-                mix[i]+=lastLeft*level;mix[i+1]+=lastRight*level;
-            }
+            // Silence this send on the first render after mute. Other sends
+            // may already have added samples to the shared destination.
+            level=target=lastLeft=lastRight=0;
+            remaining=0;
             return;
         }
         while(start<end && epochs[(int)start&Mask]!=generation)start++;

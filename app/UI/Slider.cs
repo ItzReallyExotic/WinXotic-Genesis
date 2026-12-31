@@ -144,6 +144,14 @@ namespace GHelper.UI
             return base.IsInputKey(keyData);
         }
 
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        internal Func<int,bool,int>? Relative {get;set;}
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            if(Relative==null || !Enabled){base.OnMouseWheel(e);return;}
+            if(e is HandledMouseEventArgs handled)handled.Handled=true;
+            Value=Math.Clamp(Value+Relative(e.Delta,true),Min,Max);
+        }
         internal void Nudge(int delta)
         {
             if (!Enabled || delta is not (-1 or 1)) return;
@@ -153,7 +161,7 @@ namespace GHelper.UI
                 Value = delta > 0 ? values.Where(v => v > Value).DefaultIfEmpty(Value).Min()
                     : values.Where(v => v < Value).DefaultIfEmpty(Value).Max();
             }
-            else Value = Math.Clamp(Value + delta * Step, Min, Max);
+            else Value = Math.Clamp(Value + (Relative?.Invoke(delta,false)??delta * Step), Min, Max);
         }
 
         protected override void OnKeyDown(KeyEventArgs e)
@@ -252,6 +260,9 @@ namespace GHelper.UI
         }
 
         bool _moving = false;
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        internal bool PreserveGrab { get; set; }
+        private float _grab;
 
         protected override void OnMouseDown(MouseEventArgs e)
         {
@@ -259,6 +270,8 @@ namespace GHelper.UI
 
             Focus();
 
+            if(PreserveGrab && e.Button!=MouseButtons.Left)return;
+            _grab = PreserveGrab && !Vertical && Math.Abs(e.X-_thumbPos.X)<=_radius ? e.X-_thumbPos.X : 0;
             AnimateInner(InnerPressed);
             _calculateValue(e);
 
@@ -281,7 +294,9 @@ namespace GHelper.UI
                 return;
             }
 
-            float thumbX = e.Location.X; // - _delta.Width;
+            if (_barSize.Width <= 0) return;
+            float thumbX = e.Location.X - _grab;
+            if(PreserveGrab && (e.X<=0 || e.X>=ClientSize.Width-1))thumbX=e.X;
             if (thumbX < _barPos.X)
             {
                 thumbX = _barPos.X;

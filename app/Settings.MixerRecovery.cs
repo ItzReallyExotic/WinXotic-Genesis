@@ -10,7 +10,8 @@ public partial class SettingsForm
     private MMDeviceEnumerator? notificationDevices;
     private MixerNotifications? notifications;
     private System.Windows.Forms.Timer? retryClock;
-    private bool sleeping;
+    private readonly WakeCycle mixerWake=new();
+    private bool sleeping=>mixerWake.Sleeping;
     private long exclusiveUntil;
     private string MixerRecoveryStatus()=>
         Environment.TickCount64<exclusiveUntil || feeds?.ExclusiveBusy==true || systemOnly?.ExclusiveBusy==true
@@ -69,12 +70,22 @@ public partial class SettingsForm
     {
         checkMissingRoles=0;
         bool power=change is MixerChange.Suspend or MixerChange.Resume;
-        if(power)sleeping=change==MixerChange.Suspend;
+        if(change==MixerChange.Suspend && !mixerWake.Suspend())return;
+        if(change==MixerChange.Resume && !mixerWake.Resume(Environment.TickCount64)){
+            SyncPrivacy();
+            return;
+        }
         if(!power && sleeping)return;
+        if(!sleeping)SyncPrivacy();
         if(power || change==MixerChange.Removed && id!=null && (id==filterInput || id==filterOutput))
         {
             // Never resume a microphone send or a temporary listening session.
             if(broadcast!=null)broadcast.MicSends=0;
+            if(power){
+                listenerRetry.Cancel();
+                if(systemProfile!=null){systemProfile.MicSends=0;systemProfile.Preview=false;}
+                if(recoverMix!=null){recoverMix.MicSends=0;recoverMix.Preview=false;}
+            }
             feeds?.MicLevel(default);
             creatorMic?.Dispose();creatorMic=null;
             StopMicMonitor();StopVoice();
@@ -94,6 +105,7 @@ public partial class SettingsForm
             systemRetry.Reconnected(now);
             if(playbackRetry.Pending || systemRetry.Pending)retryClock?.Start();
             if(change==MixerChange.RenderDefault)CheckSystemPort();
+            if(change is MixerChange.Available or MixerChange.Resume)GuidedAudio.MaintainLabels();
             if(id!=null && change==MixerChange.Available)CheckReconnectedPort(id);
         }
     }
@@ -143,7 +155,10 @@ public partial class SettingsForm
     {
         if(sleeping || IsDisposed || Disposing)return;
         long now=Environment.TickCount64;
-        if(playbackRetry.Ready(now) && recoverMix is {} mix)ToggleFeeds(mix);
+        if(playbackRetry.Ready(now) && recoverMix is {} mix){
+            ToggleFeeds(mix);
+            if(feeds!=null && recoverMix==null)playbackRetry.Cancel();
+        }
         if(systemRetry.Ready(now) && !playbackRetry.Pending)
         {
             // The regular system watch can observe a changed default or a different owner.

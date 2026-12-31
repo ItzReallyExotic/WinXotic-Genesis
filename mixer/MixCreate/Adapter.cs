@@ -46,8 +46,7 @@ public partial class SettingsForm
             if(action.Index is <0 or >3 || bank*4+action.Index>=names.Length)return;
             var k=names[bank*4+action.Index];
             if(action.Key=="turn"){
-                float v=audienceFocus?Data.Draft.GetValueOrDefault(k+".aud",.5f):DialValue(k);
-                Level(k,audienceFocus,MathF.Round(v*100+action.Value)/100);
+                Nudge(k,audienceFocus,action.Value);
             }else if(action.Key=="dial"){
                 TogglePair(Data,k,DialValue(k));Commit();Redraw();
             }else if(action.Key=="mute")ToggleMute(k,Data.Modes.GetValueOrDefault(k),true);

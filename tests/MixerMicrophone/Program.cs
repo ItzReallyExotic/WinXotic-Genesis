@@ -87,3 +87,63 @@ for(int mask=0;mask<32;mask++)
     checks++;
 }
 Console.WriteLine($"PASS {checks} microphone selection and routing checks");
+
+static void CheckPrivacy(bool value,string description){
+    if(!value)throw new Exception(description);
+    Console.WriteLine("PASS "+description);
+}
+var first=new FakeSwitch("first");
+var second=new FakeSwitch("second");
+using var privacy=new MicPrivacy();
+string? chosen=first.Id;
+void Sync()=>privacy.Sync(()=>chosen,id=>id==first.Id?first:second);
+Sync();
+CheckPrivacy(!privacy.Held && first.Writes==0,"Startup never mutes from legacy saved state");
+privacy.Hold();Sync();Sync();
+CheckPrivacy(first.Muted && first.Writes==1 && !second.Muted,"Only selected endpoint muted once");
+CheckPrivacy(privacy.Release(()=>chosen)&&!first.Muted,"Explicit release restores owned mute");
+first.Muted=true;privacy.Hold();Sync();privacy.Release(()=>chosen);
+CheckPrivacy(first.Muted,"Existing Windows mute preserved");
+first.Muted=false;privacy.Hold();Sync();first.ChangedExternally=true;
+privacy.Release(()=>chosen);CheckPrivacy(first.Muted,"External mute change preserved");
+first.ChangedExternally=false;first.Muted=false;privacy.Hold();Sync();chosen=second.Id;Sync();
+CheckPrivacy(first.Muted && second.Muted && first.Closed,"Follow replacement without opening previous input");
+privacy.Release(()=>chosen);CheckPrivacy(first.Muted&&!second.Muted,"Release selected only");
+chosen=null;privacy.Hold();Sync();
+CheckPrivacy(privacy.Held && privacy.Status.Contains("unverified"),"Missing device reports uncertainty");
+chosen=second.Id;second.Blocked=true;Sync();
+CheckPrivacy(!second.Muted && privacy.Status.Contains("unverified"),"Read back denied mute");
+second.Blocked=false;Sync();second.Blocked=true;
+CheckPrivacy(!privacy.Release(()=>chosen)&&privacy.Held&&second.Muted,"Denied release holds mixer mute");
+second.Blocked=false;privacy.Dispose();
+CheckPrivacy(second.Muted,"Exit never opens input");
+int resumeChecks = 0;
+foreach (bool enabled in new[]{false,true})
+foreach (bool audience in new[]{false,true})
+foreach (bool blocked in new[]{false,true})
+foreach (bool replacement in new[]{false,true})
+foreach (int mute in new[]{0, 2, 4, 63})
+foreach (int plan in new[]{0, 2, 4, 62})
+{
+    var firstChoice = MicResume.Change(null,"selected",62,enabled ? 62 : 0);
+    var finalChoice = MicResume.Change(firstChoice,"selected",2,audience ? 2 : 0);
+    var reopened = MicResume.Parse(System.Text.Json.JsonSerializer.Serialize(finalChoice))!;
+    int actual = reopened.Allowed(replacement ? "fallback" : "selected","selected",plan,mute,blocked);
+    int expected = blocked || replacement ? 0 : ((enabled ? 60 : 0) | (audience ? 2 : 0)) & plan & ~mute;
+    if (actual != expected) throw new Exception("Microphone restore changed sends");
+    resumeChecks++;
+}
+if(MicResume.Parse("broken")!=null || MicResume.Parse("{}")!=null ||
+   new MicResume("fallback",62).Allowed("fallback","offline",62,0,false)!=0 ||
+   MicResume.Change(new MicResume("old",62),"new",2,2).Sends!=2)
+    throw new Exception("Unexpected device consent");
+Console.WriteLine($"PASS {resumeChecks} simulated mic and Audience restore cases plus invalid preferences");
+sealed class FakeSwitch(string id):IMicSwitch{
+    private bool muted;
+    public int Writes;
+    public bool Closed,Blocked;
+    public string Id=>id;
+    public bool Muted{get=>muted;set{Writes++;if(!Blocked)muted=value;}}
+    public bool ChangedExternally{get;set;}
+    public void Dispose()=>Closed=true;
+}

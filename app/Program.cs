@@ -107,7 +107,7 @@ namespace GHelper
             }
             if (args.Length == 1 && args[0] == "schedule-startup")
             {
-                Environment.ExitCode = Startup.Schedule(false) ? 0 : 1;
+                Environment.ExitCode = Startup.Schedule(false) && Startup.VerifyInstalledStartup() ? 0 : 1;
                 return;
             }
             if (args.Length == 1 && args[0] == "remove-startup")

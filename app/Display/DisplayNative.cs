@@ -408,7 +408,7 @@ namespace GHelper.Display
             public string dmFormName;
 
             public short dmLogPixels;
-            public short dmBitsPerPel;
+            public int dmBitsPerPel;
             public int dmPelsWidth;
             public int dmPelsHeight;
             public int dmDisplayFlags;
@@ -460,7 +460,7 @@ namespace GHelper.Display
         public static extern int EnumDisplaySettingsEx(
             string lpszDeviceName,
             int iModeNum,
-            ref DEVMODE lpDevMode);
+            ref DEVMODE lpDevMode, uint flags = 0);
 
         [DllImport("user32.dll")]
         public static extern int ChangeDisplaySettingsEx(

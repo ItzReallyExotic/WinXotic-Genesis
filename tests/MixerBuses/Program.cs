@@ -28,6 +28,47 @@ if(args is ["--lease-child",var token,var mode])
 }
 Require(MixerTrees.Parents().ContainsKey(Environment.ProcessId),"Windows process snapshot unavailable");
 {
+    const string game=@"C:\TEST\GAME\CLIENT.EXE", music=@"C:\TEST\MUSIC\CLIENT.EXE";
+    string first=MixerRouting.SessionKey("original","client",game);
+    string second=MixerRouting.SessionKey("original","client",music);
+    Require(first!=second,"Different executables with the same basename merged");
+    Dictionary<string,string> rules=[], groups=[];
+    MixerRouting.Assign(rules,groups,game,"Game");
+    MixerRouting.Assign(rules,groups,music,"Music");
+    rules=System.Text.Json.JsonSerializer.Deserialize<Dictionary<string,string>>(System.Text.Json.JsonSerializer.Serialize(rules))!;
+    Require(MixerRouting.Group(rules,groups,first,game)=="Game" &&
+        MixerRouting.Group(rules,groups,second,music)=="Music","App rules lost on profile reload");
+    var scan=new MixerRouting.Scan();
+    for(int i=0;i<4;i++)scan.AddPort(i,"port"+i);
+    foreach(var (name,port) in new[]{("Game",1),("Chat",2),("System",0),("Music",3),("Browser",3),("Alerts",3),("Aux",3),("custom_12",3)})
+        Require(scan.Destination(name)=="port"+port,"Incorrect destination for "+name);
+    Require(scan.Destination("Solo")==null && scan.Destination("Mic")==null,"Reserved routes accepted");
+    Require(!scan.Confirm(10,game,"Game","before","physical") && scan.Held(10),"Unverified Windows move acknowledged");
+    Require(scan.Confirm(20,music,"Music","music","port3") && !scan.Held(20),"Independent app blocked");
+    var move=scan.Waiting[10];
+    var ignored=new MixerRouting.Scan();
+    ignored.AddPort(1,"port1");
+    Require(!ignored.Confirm(10,game,"Game","before","physical") && ignored.Waiting[10]==move,"Ignored route not held");
+    var recreated=new MixerRouting.Scan();
+    recreated.AddPort(1,"port1");
+    Require(!recreated.Confirm(10,game,"Game","after","physical") && recreated.Waiting[10]!=move,"Recreated session not retried");
+    Require(recreated.Confirm(11,game,rules[game],"child","port1") && recreated.Confirm(12,game,rules[game],"sibling","port1"),"Sibling sessions not assigned");
+    recreated.Observe(12,"old");
+    Require(recreated.Held(12) && !recreated.Held(11),"Endpoint overlap leaked or blocked sibling");
+    MixerRouting.Assign(rules,groups,game,"Chat");
+    Require(MixerRouting.Group(rules,groups,"new endpoint",game)=="Chat" && rules[music]=="Music","Reassignment affected unrelated app");
+    var moved=new MixerRouting.Scan();
+    moved.AddPort(2,"chat");
+    Require(moved.Confirm(31,game,rules[game],"restarted","chat"),"Restart lost rule");
+    moved.AddPort(2,"duplicate");
+    Require(!moved.Confirm(32,game,"Chat","copy","chat"),"Ambiguous port accepted");
+    moved.Observe(40,"unknown-a");moved.Observe(40,"unknown-b");
+    Require(!moved.HasConflicts,"Unassigned app raised route conflict");
+    MixerRouting.Assign(rules,groups,game,"Solo");
+    Require(MixerRouting.Group(rules,groups,first,game)=="Solo" && groups["exe:"+game]=="Solo","Old app rule survived unassignment");
+    Console.WriteLine("PASS application identity, all destinations, conflicting devices, ignored requests, recreation, sibling isolation, reassignment and profile reload");
+}
+{
     var parents=new Dictionary<int,int>{{1,0},{2,1},{3,2},{4,0}};
     var groups=new Dictionary<int,string>{{1,"Game"},{3,"Chat"},{4,"Music"}};
     HashSet<int> blocked=[],duplicates=[];
@@ -101,6 +142,45 @@ static void Settle(FeedPair source)
     foreach(var bus in source.Mix)bus.Read(silence,0,silence.Length);
 }
 var pair=new FeedPair();
+{
+    int[] rows=[1,3,2,4,5,0];
+    float[] signal=Enumerable.Repeat(.375f,960).ToArray(),render=new float[960];
+    for(int mask=0;mask<64;mask++){
+        float Level(int row)=>MixerMute.Silent(mask,row,true)?0:1;
+        pair.Set(new(1,1,1,1,1,1));
+        Settle(pair);
+        pair.Push(signal);
+        foreach(var output in pair.Mix)output.Read(render,0,render.Length);
+        pair.Push(signal); // queued before mute
+        pair.Set(new(Level(1),Level(3),Level(2),Level(4),Level(5),Level(0)));
+        pair.Push(signal);
+        for(int i=0;i<rows.Length;i++){
+            pair.Mix[i].Read(render,0,render.Length);
+            float expected=(mask&(1<<rows[i]))==0?.375f:0;
+            Require(render.All(x=>x==expected),$"First block mask {mask} row {rows[i]}");
+            pair.Mix[i].Read(render,0,render.Length);
+            Require(render.All(x=>x==expected),$"Held mute mask {mask} row {rows[i]}");
+        }
+        pair.Set(default);
+        pair.Push(signal);
+        Require(!pair.Active && pair.Meter()==default,"Muted meter retained peak or RMS");
+        pair.Set(new(1,1,1,1,1,1));
+        Require(pair.Meter()==default,"Stale peak after unmute");
+        foreach(var output in pair.Mix){
+            output.Read(render,0,render.Length);
+            Require(render.All(x=>x==0),"Replayed muted input");
+        }
+    }
+    Require(MixerMute.Silent(0,0,true,true)&&MixerMute.Silent(0,0,false),"Endpoint or route mute ignored");
+    foreach(var (target,bits) in new (string?,int)[]{(null,0),("CABLE Input",4),("WinXotic Audience",2),
+        ("Voicemeeter AUX Input",2),("Voicemeeter VAIO3 Input",8),("WinXotic VOD 1",8),
+        ("WinXotic VOD 2",16),("Voicemeeter In 5",32),("WinXotic System Sounds",62),("Unknown",62)}){
+        Require(CreatorFeeds.RelayMask(target)==bits,"Relay identity "+target);
+        for(int mask=0;mask<64;mask++)
+            Require(MixerMute.BlockFilter(mask,bits)==(mask==63 || (mask&bits)!=0),"Relay mute scope "+target);
+    }
+    Console.WriteLine("PASS 64 masks across six outputs, immediate silence, independent sends, meter reset, unmute and relay");
+}
 FeedGain[] isolated=[new(.5f,0),new(0,.5f),new(0,0,Chat:.5f),
     new(0,0,Vod2:.5f),new(0,0,Vod3:.5f),new(0,0,Personal:.5f)];
 Require(pair.Mix.Length==isolated.Length,"Expected six buses");
@@ -150,7 +230,7 @@ foreach(float target in new[]{1f,.2f,.93f,0f})
     send.Set(target);send.Push(ones);send.Read(outBlock,0,outBlock.Length);
     for(int i=0;i<480;i++)
     {
-        float expected=previous+(target-previous)*Math.Min(1f,(i+1)/(float)MixerSend.RampFrames);
+        float expected=target==0?0:previous+(target-previous)*Math.Min(1f,(i+1)/(float)MixerSend.RampFrames);
         Require(Math.Abs(outBlock[i*2]-expected)<.00002f && outBlock[i*2]==outBlock[i*2+1],"Ramp discontinuity");
     }
     previous=target;

@@ -85,8 +85,74 @@ internal static class CosmicDisplayModes
         TryGetCurrentMode(device, out var current) && current.dmDisplayFrequency == requested &&
         SizeOf(current) == SizeOf(previous) && current.dmDisplayOrientation == previous.dmDisplayOrientation;
 
-    internal static bool CommitResolution(string device, DisplayNative.DEVMODE mode) =>
-        ApplyDisplayMode(device, ref mode, DisplayNative.DisplaySettingsFlags.CDS_UPDATEREGISTRY) == 0;
+    // Resolution is the only user-selected property. Drivers can normalize the
+    // refresh rate. A transient WinForms layout is not a display-mode readback.
+    internal static async Task<string?> SaveResolutionAsync(string device, Resolution size)
+    {
+        const int registry = -2;
+        bool Read(int index, out DisplayNative.DEVMODE mode)
+        {
+            mode = ScreenNative.CreateDevmode();
+            return DisplayNative.EnumDisplaySettingsEx(device, index, ref mode) != 0;
+        }
+        if (!TryGetCurrentMode(device, out var previous))
+            return "Display unavailable. Reopen Display and try again.";
+        bool hasSaved = Read(registry, out var saved);
+        bool Matches(DisplayNative.DEVMODE mode, DisplayNative.DEVMODE expected) =>
+            SizeOf(mode) == SizeOf(expected) && mode.dmDisplayOrientation == expected.dmDisplayOrientation;
+        async Task<bool> Verify(DisplayNative.DEVMODE active, DisplayNative.DEVMODE persisted)
+        {
+            int stable = 0;
+            for (int attempt = 0; attempt < 21; attempt++)
+            {
+                if (attempt > 0) await Task.Delay(100);
+                if (TryGetCurrentMode(device, out var actual) && Matches(actual, active) &&
+                    (!hasSaved || (Read(registry, out var stored) && Matches(stored, persisted))))
+                {
+                    if (++stable == 2) return true;
+                }
+                else stable = 0;
+            }
+            return false;
+        }
+
+        if (SizeOf(previous) == size && hasSaved && Matches(saved, previous)) return null;
+        int result = -2;
+        foreach (var candidate in EnumerateModes(device, previous).Where(m => SizeOf(m) == size)
+            .OrderBy(m => Math.Abs((long)m.dmDisplayFrequency - previous.dmDisplayFrequency)))
+        {
+            var mode = candidate;
+            result = ApplyDisplayMode(device, ref mode, DisplayNative.DisplaySettingsFlags.CDS_TEST);
+            if (result != 0) continue;
+            bool success = false;
+            bool restored = false;
+            try
+            {
+                result = ApplyDisplayMode(device, ref mode, DisplayNative.DisplaySettingsFlags.CDS_UPDATEREGISTRY);
+                success = result == 0 && await Verify(candidate, candidate);
+            }
+            finally
+            {
+                if (!success)
+                {
+                    // A game may have set a temporary mode different from the saved desktop.
+                    var original = hasSaved ? saved : previous;
+                    // Never write a temporary game mode into an unknown desktop setting.
+                    if (hasSaved) RestoreResolution(device, original, persist: true);
+                    else RestoreResolution(device, previous);
+                    if (!Matches(previous, original) || previous.dmDisplayFrequency != original.dmDisplayFrequency)
+                        RestoreResolution(device, previous);
+                    restored = await Verify(previous, original) && hasSaved;
+                }
+            }
+            Logger.WriteLine($"Display {device}: {SizeOf(previous)} -> {size}, Windows={result}, verified={success}, rollback={restored}");
+            if (success) return null;
+            return restored ? $"Could not keep {size}. Previous resolution restored."
+                : "Display change unconfirmed. Check Windows display settings.";
+        }
+        Logger.WriteLine($"Display {device}: {size} unavailable, test={result}");
+        return $"Windows does not support {size} on this display right now.";
+    }
 
     internal static void RestoreResolution(string device, DisplayNative.DEVMODE mode, bool persist = false)
     {

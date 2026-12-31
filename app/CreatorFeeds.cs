@@ -137,11 +137,14 @@ internal sealed class FeedPair
     internal readonly MixerSend[] Mix=Enumerable.Range(0,Buses).Select(_=>new MixerSend()).ToArray();
     internal readonly StereoSink Accept;
     private long lastSample,peaks,power;
+    private int active;
+    internal bool Active=>Volatile.Read(ref active)!=0;
     internal FeedPair(){Accept=Push;}
+    internal void ClearListener()=>Mix[5].Set(0);
     private static long Pack(float l,float r)=>((long)BitConverter.SingleToUInt32Bits(l)<<32)|BitConverter.SingleToUInt32Bits(r);
     internal (float L,float R,float RmsL,float RmsR) Meter()
     {
-        if(Environment.TickCount64-Volatile.Read(ref lastSample)>100)return default;
+        if(!Active || Environment.TickCount64-Volatile.Read(ref lastSample)>100)return default;
         long peak=Volatile.Read(ref peaks),rms=Volatile.Read(ref power);
         return (BitConverter.Int32BitsToSingle((int)(peak>>32)),BitConverter.Int32BitsToSingle((int)peak),
             BitConverter.Int32BitsToSingle((int)(rms>>32)),BitConverter.Int32BitsToSingle((int)rms));
@@ -149,10 +152,17 @@ internal sealed class FeedPair
     internal void Set(FeedGain gain)
     {
         ReadOnlySpan<float> values=[gain.Live,gain.Vod,gain.Chat,gain.Vod2,gain.Vod3,gain.Personal];
+        if(gain==default)Volatile.Write(ref active,0);
         for(int i=0;i<Buses;i++)Mix[i].Set(values[i]);
+        if(!Active){
+            Volatile.Write(ref peaks,0);
+            Volatile.Write(ref power,0);
+            if(gain!=default)Volatile.Write(ref active,1);
+        }
     }
     internal void Push(ReadOnlySpan<float> pcm)
     {
+        if(!Active)return;
         int count=pcm.Length/2;
         if(count==0)return;
         float left=0,right=0,sumL=0,sumR=0;
@@ -253,6 +263,17 @@ internal sealed class CreatorFeeds : IDisposable
     internal const string LiveDevice="Voicemeeter AUX Input",VodDevice="Voicemeeter VAIO3 Input",ChatDevice="CABLE Input";
     internal const string BananaVod="Voicemeeter Input";
     internal const string Vod2Device="Voicemeeter In 4",Vod3Device="Voicemeeter In 5";
+    internal static int RelayMask(string? target)
+    {
+        if(target==null)return 0; // private meter test
+        if(IsPort(target,ChatDevice))return 4;
+        if(IsPort(target,LiveDevice))return 2;
+        if(IsPort(target,VodDevice))return 8;
+        if(IsPort(target,Vod2Device))return 16;
+        if(IsPort(target,Vod3Device))return 32;
+        // A general-purpose input can fan out through any external bus.
+        return 62;
+    }
     internal static bool IsPort(string friendlyName,string originalName)
     {
         bool Match(string name)=>string.Equals(friendlyName,name,StringComparison.OrdinalIgnoreCase) ||
@@ -284,6 +305,28 @@ internal sealed class CreatorFeeds : IDisposable
     private readonly WasapiOut?[] players=new WasapiOut?[FeedPair.Buses];
     private MMDevice? listener;
     private readonly object listenerSync=new();
+    private int listenerEpoch;
+    private FeedPair? cinemaPair;
+    // Invalidate queued listener samples even when both mixes use the same gain.
+    // The five outbound queues keep running across the transition.
+    private volatile bool audienceMonitor;
+    internal void SwitchListenerMix(bool audience,Action apply)
+    {
+        Interlocked.Increment(ref listenerEpoch);
+        try{
+            audienceMonitor=audience;
+            if(!audience)AllowSpeakerMic(false);
+            lock(sync){
+                revision++;
+                foreach(var tap in taps.Values)tap.Pair.ClearListener();
+                systemTap?.Pair.ClearListener();
+                microphone.ClearListener();
+                cinemaPair?.ClearListener();
+                monitorPeak.Observe([]);
+            }
+            apply();
+        }finally{Interlocked.Increment(ref listenerEpoch);}
+    }
     // Prime a new device with silence. Only one render thread may consume the
     // Personal queue, even when the old and new devices run at different rates.
     private sealed class ListenerSource(CreatorFeeds owner,WasapiOut player) : ISampleProvider
@@ -291,11 +334,16 @@ internal sealed class CreatorFeeds : IDisposable
         public WaveFormat WaveFormat=>owner.mixes[PersonalBus].WaveFormat;
         public int Read(float[] samples,int offset,int count)
         {
-            if(Volatile.Read(ref owner.players[PersonalBus])==player)
+            int epoch=Volatile.Read(ref owner.listenerEpoch);
+            if((epoch&1)==0 && Volatile.Read(ref owner.players[PersonalBus])==player)
             {
                 owner.mixes[PersonalBus].Read(samples,offset,count);
+                if(owner.audienceMonitor && owner.OutputConflict)Array.Clear(samples,offset,count);
                 // A switch may have retired this renderer during the read.
-                if(Volatile.Read(ref owner.players[PersonalBus])==player)return count;
+                if(Volatile.Read(ref owner.players[PersonalBus])==player && Volatile.Read(ref owner.listenerEpoch)==epoch){
+                    owner.monitorPeak.Observe(samples.AsSpan(offset,count));
+                    return count;
+                }
             }
             Array.Clear(samples,offset,count);
             return count;
@@ -305,6 +353,23 @@ internal sealed class CreatorFeeds : IDisposable
     private readonly HashSet<string> destinationsInUse=new(StringComparer.OrdinalIgnoreCase);
     private int conflict;
     internal bool OutputConflict=>Volatile.Read(ref conflict)!=0;
+    // Observe the final sum, including cancellation, instead of adding visible
+    // strip peaks or reading a shared Windows endpoint. No audio is retained.
+    internal sealed class BusPeak
+    {
+        private long stamp;
+        private float peak;
+        internal void Observe(ReadOnlySpan<float> samples)
+        {
+            float value=0;
+            foreach(float sample in samples)value=Math.Max(value,Math.Abs(sample));
+            Volatile.Write(ref peak,float.IsFinite(value)?Math.Min(1,value):0);
+            Volatile.Write(ref stamp,Environment.TickCount64);
+        }
+        internal float Read()=>Environment.TickCount64-Volatile.Read(ref stamp)<120?Volatile.Read(ref peak):0;
+    }
+    private readonly BusPeak monitorPeak=new(),audiencePeak=new();
+    internal float MixPeak(bool audience)=>audience?(OutputConflict?0:audiencePeak.Read()):monitorPeak.Read();
     // Keep draining the bounded sends while isolated. Recovery requires
     // deliberate reopening, never an automatic unmute on a quiet packet.
     internal sealed class GuardedOutput(CreatorFeeds owner,ISampleProvider source) : ISampleProvider
@@ -314,6 +379,7 @@ internal sealed class CreatorFeeds : IDisposable
         {
             int read=source.Read(samples,offset,count);
             if(owner.OutputConflict)Array.Clear(samples,offset,read);
+            if(ReferenceEquals(source,owner.mixes[0]))owner.audiencePeak.Observe(samples.AsSpan(offset,read));
             return read;
         }
     }
@@ -371,6 +437,16 @@ internal sealed class CreatorFeeds : IDisposable
     private EventWaitHandle? ownership;
     private long revision;
     internal long Version {get {lock(sync)return revision;}}
+    internal float AudienceGain(int pid)
+    {
+        if(OutputConflict || players[0]==null)return 0;
+        if(pid==0)return microphone.Mix[0].RequestedGain;
+        if(!Monitor.TryEnter(sync))return 0;
+        try{
+            if(pid==-1)return systemTap?.Pair.Mix[0].RequestedGain??0;
+            return taps.TryGetValue(pid,out var tap)?tap.Pair.Mix[0].RequestedGain:0;
+        }finally{Monitor.Exit(sync);}
+    }
     internal (float L,float R,float RmsL,float RmsR) Meter(int pid)
     {
         if(pid==0)return microphone.Meter();
@@ -388,6 +464,21 @@ internal sealed class CreatorFeeds : IDisposable
         Chat=HasChat?gain.Chat:0,Vod2=HasVod2?gain.Vod2:0,
         Vod3=HasVod3?gain.Vod3:0,Personal=HasPersonal?gain.Personal:0
     };
+    internal FeedGain CinemaGain(FeedGain gain)=>Available(gain);
+    internal void AddCinema(FeedPair pair)
+    {
+        lock(sync){
+            cinemaPair=pair;
+            for(int i=0;i<mixes.Length;i++)mixes[i].AddMixerInput(pair.Mix[i]);
+        }
+    }
+    internal void RemoveCinema(FeedPair pair)
+    {
+        lock(sync){
+            if(cinemaPair==pair)cinemaPair=null;
+            for(int i=0;i<mixes.Length;i++)mixes[i].RemoveMixerInput(pair.Mix[i]);
+        }
+    }
     // This input captures all audio on a dedicated virtual System endpoint.
     // Never fall back to a physical speaker, default device or mix destination.
     internal void AttachSystem(string endpointId,FeedGain gain)
@@ -456,23 +547,38 @@ internal sealed class CreatorFeeds : IDisposable
         lock(sync)
             foreach(int pid in blocked)
                 if(taps.TryGetValue(pid,out var tap))
-                    for(int bus=0;bus<PersonalBus;bus++)tap.Pair.Mix[bus].Set(0);
+                    tap.Pair.Set(default);
     }
     internal volatile bool Fault;
     private readonly FeedPair microphone=new();
+    internal CreatorFeeds(){microphone.Mix[PersonalBus].ImmediateMonitorStart=true;}
     private readonly float[] stereo=new float[960];
-    private bool headphones;
+    private bool headphones,speakers,speakerMic;
+    internal bool Speakers=>speakers;
+    internal void AllowSpeakerMic(bool allow)
+    {
+        lock(listenerSync){
+            bool next=allow && speakers && !headphones && audienceMonitor;
+            if(next==speakerMic)return;
+            microphone.ClearListener();
+            speakerMic=next;
+            if(next)mixes[PersonalBus].AddMixerInput(microphone.Mix[PersonalBus]);
+            else mixes[PersonalBus].RemoveMixerInput(microphone.Mix[PersonalBus]);
+            MicLevel(micRequest);
+        }
+    }
     private FeedGain micRequest;
     internal void MicLevel(FeedGain gain)
     {
         lock(listenerSync)
         {
             micRequest=gain;
-            microphone.Set(Available(headphones?gain:gain with {Personal=0}));
+            microphone.Set(Available(headphones?gain:gain with {Personal=speakerMic && audienceMonitor?gain.Live:0}));
         }
     }
     internal void Voice(float[] mono)
     {
+        if(!microphone.Active)return;
         int frames=Math.Min(stereo.Length/2,mono.Length);
         for(int i=0;i<frames;i++)stereo[i*2]=stereo[i*2+1]=mono[i];
         microphone.Push(stereo.AsSpan(0,frames*2));
@@ -506,6 +612,8 @@ internal sealed class CreatorFeeds : IDisposable
             if(reserved.Any(s=>next.FriendlyName.Contains(s,StringComparison.OrdinalIgnoreCase) ||
                 next.DeviceFriendlyName.Contains(s,StringComparison.OrdinalIgnoreCase)))return false;
             bool canMonitor=CanMonitorMic(next);
+            bool isSpeaker=false;
+            try{isSpeaker=Convert.ToInt32(next.Properties[PropertyKeys.PKEY_AudioEndpoint_FormFactor].Value)==1;}catch{}
             var candidate=new WasapiOut(next,AudioClientShareMode.Shared,true,30);
             replacement=candidate;
             using(var client=next.AudioClient)candidate.Init(new MixerOutput(new ListenerSource(this,candidate),client.MixFormat));
@@ -515,8 +623,9 @@ internal sealed class CreatorFeeds : IDisposable
             lock(listenerSync)
             {
                 if(disposed || ownership==null || candidate.PlaybackState!=PlaybackState.Playing)return false;
-                // Exclude the entire send (including its last-frame mute ramp)
-                // from speaker renders. Never add it while speakers own the bus.
+                // A replacement listener requires a fresh Audience selection.
+                AllowSpeakerMic(false);
+                speakers=isSpeaker;
                 if(headphones && !canMonitor)mixes[PersonalBus].RemoveMixerInput(microphone.Mix[PersonalBus]);
                 replacement=players[PersonalBus];
                 Volatile.Write(ref players[PersonalBus],candidate);

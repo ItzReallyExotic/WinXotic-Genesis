@@ -8,6 +8,7 @@
 #define ProductName "WinXotic Genesis"
 #define ProductId "WinXotic.Genesis"
 #define AppExe "WinXoticGenesis.exe"
+#define LaunchDescription "Launch WinXotic Genesis"
 
 [Setup]
 AppId={#ProductId}
@@ -44,7 +45,9 @@ SignedUninstallerDir={#SignedUninstallerOutput}
 
 [Tasks]
 Name: desktopicon; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"
-Name: startup; Description: "Start WinXotic Genesis and the Axiom background assistant when I sign in (local wake-word voice, controller-to-mouse control before the HUD opens)"; GroupDescription: "Startup:"
+Name: startup; Check: not StartupDisabledInConfig; Description: "Start WinXotic Genesis and the Axiom background assistant when I sign in (local wake-word voice, controller-to-mouse control before the HUD opens)"; GroupDescription: "Startup:"
+Name: mixer; Description: "Set up Mixer for live audio and voice chat"; GroupDescription: "Optional audio (guided after install):"; Flags: unchecked dontinheritcheck
+Name: mixer\vod; Description: "Separate VOD tracks (Potato download, replaces Banana)"; Flags: unchecked
 Name: playstation; Description: "Set up Exotic PlayStation (official Chiaki-ng download, about 119 MB if needed)"; GroupDescription: "Optional streaming components:"
 Name: controllers; Description: "Open missing ViGEmBus and HidHide driver installers (administrator approval and restart may be required)"; GroupDescription: "Optional controller isolation:"; Flags: unchecked; Check: NeedsControllerSetup
 
@@ -52,7 +55,7 @@ Name: controllers; Description: "Open missing ViGEmBus and HidHide driver instal
 Source: "{#Payload}\AudioSetup\vc_redist.x64.exe"; DestDir: "{app}\AudioSetup"; Flags: ignoreversion
 Source: "{#Payload}\ControllerSetup\ViGEmBus_1.22.0_x64_x86_arm64.exe"; DestDir: "{app}\ControllerSetup"; Flags: ignoreversion
 Source: "{#Payload}\ControllerSetup\HidHide_1.5.230_x64.exe"; DestDir: "{app}\ControllerSetup"; Flags: ignoreversion
-Source: "{#Payload}\*"; DestDir: "{app}"; Excludes: "vc_redist.x64.exe,ViGEmBus_1.22.0_x64_x86_arm64.exe,HidHide_1.5.230_x64.exe"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Payload}\*"; DestDir: "{app}"; Excludes: "VoicemeeterSetup_v2134.zip,vc_redist.x64.exe,ViGEmBus_1.22.0_x64_x86_arm64.exe,HidHide_1.5.230_x64.exe"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\{#ProductName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"
@@ -61,8 +64,8 @@ Name: "{group}\Uninstall {#ProductName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#ProductName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#AppExe}"; Parameters: "--mixer-audio-setup"; Description: "Check optional VB-Audio drivers and open setup"; Flags: postinstall unchecked skipifsilent waituntilterminated
-Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Description: "Launch {#ProductName}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#AppExe}"; Parameters: "{code:AudioArguments}"; Tasks: mixer; Description: "Continue guided Mixer setup"; Flags: postinstall skipifsilent waituntilterminated
+Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Description: "{#LaunchDescription}"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [UninstallRun]
 Filename: "{app}\{#AppExe}"; Parameters: "remove-startup"; Flags: runhidden waituntilterminated; RunOnceId: "WinXoticGenesisRemoveStartup"
@@ -71,7 +74,137 @@ Filename: "{app}\{#AppExe}"; Parameters: "remove-startup"; Flags: runhidden wait
 var
   LegacyUninstall: String;
   LegacyLocation: String;
+  LaunchFromDesktop: Boolean;
 
+function AudioArguments(Param: String): String;
+begin
+  Result := '--mixer-live';
+  if WizardIsTaskSelected('mixer\vod') then Result := '--mixer-vod';
+end;
+
+function OpenForUpgrade(Path: String; Access, Sharing, Security, Creation, Flags, Template: Cardinal): Integer;
+  external 'CreateFileW@kernel32.dll stdcall';
+
+function CloseUpgradeHandle(Handle: Integer): Boolean;
+  external 'CloseHandle@kernel32.dll stdcall';
+
+function DesktopWindow(): HWND;
+  external 'GetShellWindow@user32.dll stdcall';
+function DesktopProcess(Window: HWND; var ProcessId: Cardinal): Cardinal;
+  external 'GetWindowThreadProcessId@user32.dll stdcall';
+function OpenProcessForQuery(Access: Cardinal; Inherit: Boolean; ProcessId: Cardinal): Integer;
+  external 'OpenProcess@kernel32.dll stdcall';
+function OpenTokenForQuery(ProcessHandle: Integer; Access: Cardinal; var Token: Integer): Boolean;
+  external 'OpenProcessToken@advapi32.dll stdcall';
+function QueryElevation(Token: Integer; InfoClass: Cardinal; var Elevated: Cardinal;
+  Size: Cardinal; var Returned: Cardinal): Boolean;
+  external 'GetTokenInformation@advapi32.dll stdcall';
+
+function StandardDesktop(Window: HWND): Boolean;
+var
+  Pid, Elevated, Returned: Cardinal;
+  ProcessHandle, Token: Integer;
+begin
+  Result := False;
+  if (Window = 0) or (Window <> DesktopWindow()) then Exit;
+  if DesktopProcess(Window, Pid) = 0 then Exit;
+  ProcessHandle := OpenProcessForQuery($1000, False, Pid); // PROCESS_QUERY_LIMITED_INFORMATION
+  if ProcessHandle = 0 then Exit;
+  try
+    if not OpenTokenForQuery(ProcessHandle, 8, Token) then Exit; // TOKEN_QUERY only
+    try
+      if QueryElevation(Token, 20, Elevated, 4, Returned) then // TokenElevation
+        Result := (Returned = 4) and (Elevated = 0);
+    finally
+      CloseUpgradeHandle(Token);
+    end;
+  finally
+    CloseUpgradeHandle(ProcessHandle);
+  end;
+end;
+
+// Explicit "Run as administrator" also elevates Inno's original user.
+// Keep the normal Finish checkbox but defer just this launch until ssDone,
+// after any selected, synchronous audio setup has closed.
+function NextButtonClick(CurPageID: Integer): Boolean;
+var
+  I: Integer;
+begin
+  Result := True;
+  if (CurPageID <> wpFinished) or WizardSilent or (not IsAdmin) then Exit;
+  for I := 0 to WizardForm.RunList.Items.Count - 1 do
+    if WizardForm.RunList.Items[I] = '{#LaunchDescription}' then
+    begin
+      LaunchFromDesktop := WizardForm.RunList.Checked[I];
+      WizardForm.RunList.Checked[I] := False;
+      Exit;
+    end;
+end;
+
+procedure LaunchThroughDesktop;
+var
+  Shell, Windows, Desktop, Broker, ProfileFolder: Variant;
+  DesktopClass: Cardinal;
+  Window: HWND;
+begin
+  try
+    Shell := CreateOleObject('Shell.Application');
+    Windows := Shell.Windows;
+    // IShellWindows.Item requires VT_UI4 for SWC_DESKTOP, not an index.
+    DesktopClass := 8;
+    Desktop := Windows.Item(DesktopClass);
+    Window := Desktop.HWND;
+    if not StandardDesktop(Window) then
+      RaiseException('No standard Windows desktop is available.');
+    Broker := Desktop.Document.Application;
+    ProfileFolder := Broker.NameSpace(28); // ssfLOCALAPPDATA
+    if CompareText(ProfileFolder.Self.Path, ExpandConstant('{localappdata}')) <> 0 then
+      RaiseException('Setup and Explorer are running as different users.');
+    // Separate arguments, no command interpreter, no user-provided command.
+    Broker.ShellExecute(ExpandConstant('{app}\{#AppExe}'), '', ExpandConstant('{app}'), 'open', SW_SHOWNORMAL);
+    Log('Requested Genesis launch from the signed-in Windows desktop.');
+  except
+    Log('Desktop launch unavailable: ' + GetExceptionMessage);
+    MsgBox('Genesis was installed. Windows could not start it with standard permissions. ' +
+      'Open WinXotic Genesis from Start in the account used for setup. If you used a different administrator account, run setup normally in your own account.',
+      mbInformation, MB_OK);
+  end;
+end;
+
+function UpgradeProblem(): String;
+var
+  Folder, Path: String;
+  I, Handle: Integer;
+begin
+  Result := 'Quit Genesis from its tray and close Axiom. Check Task Manager for WinXoticGenesis.exe (startup and axiom-agent). If they return, temporarily disable Genesis startup and sign out and back in. Then retry.';
+  if CheckForMutexes('Local\WinXotic.Genesis.Tray.v1') or CheckForMutexes('Local\WinXotic.AxiomAgent.v1') then Exit;
+  Folder := ExpandConstant('{app}\');
+  Result := '';
+  if not DirExists(Folder) then Exit;
+  for I := 0 to 3 do
+  begin
+    case I of
+      0: Path := Folder + 'Accessibility.dll';
+      1: Path := Folder + '{#AppExe}';
+      2: Path := Folder + 'WinXoticGenesis.dll';
+      3: Path := Folder + '.genesis-write-test';
+    end;
+    if I = 3 then
+      Handle := OpenForUpgrade(Path, $40010000, 0, 0, 1, $04000000, 0)
+    else if not FileExists(Path) then Continue
+    else
+      Handle := OpenForUpgrade(Path, $40010000, 0, 0, 3, 0, 0);
+    if Handle <> -1 then CloseUpgradeHandle(Handle);
+
+    if Handle = -1 then
+    begin
+      Result := 'Cannot replace ' + Path + '. Close Genesis and Axiom, then retry from the original Windows account. Check Modify permission or choose a writable per-user folder. Do not skip locked files.';
+      Exit;
+    end;
+  end;
+end;
+
+#define GenesisUpgrade
 #include "MixerPrerequisites.iss"
 
 function DriverPresent(Name: String): Boolean;
@@ -203,12 +336,6 @@ begin
   Result := WizardIsTaskSelected('startup') or (ExpandConstant('{param:ENABLEMOUSECONTROL|0}') = '1');
 end;
 
-procedure InitializeWizard;
-begin
-  if StartupDisabledInConfig and (WizardForm.TasksList.Items.Count > 0) then
-    WizardForm.TasksList.Checked[0] := False;
-end;
-
 procedure VerifyIntelligencePayload;
 var
   Model, Svg, Notices, Llama, Vulkan, Kokoro, Misaki, Onnx, Voice, WhisperBase, WhisperSmall, WhisperRuntime, KwsEncoder, KwsTokens, Sherpa: String;
@@ -268,13 +395,26 @@ procedure RunHelper(const Parameters: String);
 var
   ResultCode: Integer;
 begin
-  Exec(ExpandConstant('{app}\{#AppExe}'), Parameters, ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  if (not Exec(ExpandConstant('{app}\{#AppExe}'), Parameters, ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode)) or (ResultCode <> 0) then
+  begin
+    Log('Could not verify helper: ' + Parameters);
+    if Parameters = '--mixer-labels' then
+      SuppressibleMsgBox('Playback names could not be verified. Open Mixer audio setup to check disabled or duplicate devices. Genesis will retry at startup.', mbInformation, MB_OK, IDOK)
+    else
+      SuppressibleMsgBox('Could not verify Genesis and Axiom startup settings. Open Genesis and check Startup before signing out.', mbInformation, MB_OK, IDOK);
+  end;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   ResultCode: Integer;
 begin
+  if (CurStep = ssDone) and LaunchFromDesktop then
+  begin
+    LaunchFromDesktop := False;
+    LaunchThroughDesktop;
+    Exit;
+  end;
   if CurStep = ssInstall then
   begin
     BackupUserSettings;
@@ -284,6 +424,13 @@ begin
 
   VerifyIntelligencePayload;
   OfferControllers;
+
+  if (LegacyUninstall <> '') and FileExists(LegacyUninstall) then
+  begin
+    WizardForm.StatusLabel.Caption := 'Migrating from the previous WinXotic installation...';
+    Exec(LegacyUninstall, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Log('WinXotic Genesis: previous WinXotic uninstall result ' + IntToStr(ResultCode));
+  end;
 
   if MouseControlRequested and not StartupDisabledInConfig then
   begin
@@ -296,13 +443,7 @@ begin
     RunHelper('remove-startup');
   end;
 
-  if (LegacyUninstall <> '') and FileExists(LegacyUninstall) then
-  begin
-    WizardForm.StatusLabel.Caption := 'Migrating from the previous WinXotic installation...';
-    Exec(LegacyUninstall, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
-    Log('WinXotic Genesis: previous WinXotic uninstall result ' + IntToStr(ResultCode));
-  end;
-
+  if not WizardSilent then RunHelper('--mixer-labels');
   if WizardIsTaskSelected('playstation') then
   begin
     WizardForm.StatusLabel.Caption := 'Checking the official PlayStation Remote Play component...';

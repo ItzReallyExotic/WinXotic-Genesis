@@ -1,0 +1,29 @@
+global using System.IO;
+using GHelper.UI;
+namespace GHelper;
+/*POLICY*/
+internal sealed class CinemaProbe : Form {
+    internal readonly List<string> Opened=new();
+    internal readonly Panel player=new();
+    internal readonly Button open=new();
+    internal readonly Label title=new();
+    internal readonly System.Windows.Controls.Border media=new();
+    internal object? video;
+    internal Form? floating=null;
+    void LoadFile(string file)=>Opened.Add(file);
+    internal CinemaProbe(){
+        TopLevel=false;
+        player.CreateControl();
+        /*FORMS*/
+        AcceptDrop(player);
+        AcceptDrop(title);
+        {
+            /*WPF*/
+        }
+        /*CHOOSE*/
+    }
+    protected override void Dispose(bool disposing){
+       if(disposing){player.Dispose();open.Dispose();title.Dispose();}
+       base.Dispose(disposing);
+    }
+}

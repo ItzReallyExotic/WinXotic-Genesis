@@ -4,6 +4,76 @@ using System.Runtime.InteropServices;
 
 namespace GHelper;
 
+// Only one hardware refresh may run. A second sleep supersedes queued work
+// without waiting for the previous native driver call on the UI thread.
+internal sealed class WakeWork
+{
+    private readonly object gate=new();
+    private Action? pending;
+    private Task? worker;
+    internal Task Submit(Action action)
+    {
+        lock(gate){
+            pending=action;
+            return worker??=Task.Run(Drain);
+        }
+    }
+    internal void CancelPending(){lock(gate)pending=null;}
+    private void Drain()
+    {
+        Exception? failure=null;
+        while(true){
+            Action? action;
+            lock(gate){
+                action=pending;pending=null;
+                if(action==null){worker=null;break;}
+            }
+            try{action();}catch(Exception ex){failure=ex;}
+        }
+        if(failure!=null)throw new InvalidOperationException("Wake refresh failed",failure);
+    }
+}
+
+// UI-thread state only. Windows can report automatic and interactive wake
+// for one suspension. A new suspend always supersedes the previous cycle.
+internal sealed class WakeCycle
+{
+    internal bool Sleeping {get;private set;}
+    private long? resumed;
+    internal bool Suspend()
+    {
+        if(Sleeping)return false;
+        Sleeping=true;
+        return true;
+    }
+    internal bool Resume(long now)
+    {
+        if(!Sleeping && resumed is long last && now-last<5000)return false;
+        Sleeping=false;
+        resumed=now;
+        return true;
+    }
+}
+
+internal sealed class DisplayWake
+{
+    private bool pending=true,restoreBindings;
+    internal void Off(bool suspend)
+    {
+        pending=true;
+        restoreBindings|=suspend;
+    }
+    internal bool Begin(bool interactive,out bool bindings)
+    {
+        bindings=false;
+        if(!interactive || !pending)return false;
+        pending=false;
+        bindings=restoreBindings;
+        return true;
+    }
+    internal void Restored()=>restoreBindings=false;
+}
+
 // UI thread owns the retry clock. Use elapsed time, never wall-clock time.
 internal sealed class MixerRetry
 {

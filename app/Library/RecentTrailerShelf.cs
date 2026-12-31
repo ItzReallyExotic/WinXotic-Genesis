@@ -31,6 +31,7 @@ internal sealed class RecentTrailerShelf : IDisposable
     private readonly Func<bool> enabled;
     private readonly List<Tile> tiles = [];
     private readonly System.Windows.Forms.Timer settle = new() { Interval = 85 };
+    private readonly System.Windows.Forms.Timer retire = new() { Interval = 350 };
     private bool disposed;
     private Tile? audible;
     // WPF can synthesize move/leave when a video source or host changes.
@@ -70,6 +71,17 @@ internal sealed class RecentTrailerShelf : IDisposable
         pointer.Tick += (_, _) => TrackPointer();
         this.enabled = enabled;
         settle.Tick += (_, _) => { settle.Stop(); Sync(); };
+        // Retain muted players briefly across a quick tab bounce. Release one at a
+        // time on the owning dispatcher so closing the shelf cannot block the next tap.
+        retire.Tick += (_, _) =>
+        {
+            if (disposed || enabled()) { retire.Stop(); return; }
+            var tile = tiles.FirstOrDefault(t => t.Player != null);
+            if (tile == null) { retire.Stop(); return; }
+            try { Close(tile); }
+            catch (Exception ex) { Logger.WriteLine("Shelf cleanup: " + ex.GetType().Name); }
+            retire.Interval = 16;
+        };
         viewport.Layout += LayoutChanged;
         viewport.VisibleChanged += VisibilityChanged;
         viewport.EnabledChanged += VisibilityChanged;
@@ -97,26 +109,31 @@ internal sealed class RecentTrailerShelf : IDisposable
     private void VisibilityChanged(object? sender, EventArgs e)
     {
         if (disposed) return;
-        if (!viewport.Visible || !viewport.Enabled || !enabled()) Stop();
+        if (sender is PictureBox) { if (!settle.Enabled && !retire.Enabled) Queue(); return; }
+        if (!viewport.Visible || !viewport.Enabled) Stop();
+        else if (!enabled()) LeavePage();
         else Queue();
     }
 
     internal void Queue()
     {
-        if (disposed) return;
-        settle.Stop();
+        if (disposed || settle.Enabled) return;
+        settle.Interval = 45;
         settle.Start();
     }
 
     internal void Sync()
     {
         if (disposed) return;
-        if (!viewport.Visible || !viewport.Enabled || !enabled()) { Stop(); return; }
+        if (!viewport.Visible || !viewport.Enabled) { Stop(); return; }
+        if (!enabled()) { LeavePage(); return; }
+        retire.Stop();
         if (!pointer.Enabled)
         {
             previousPoint = Cursor.Position;
             pointer.Start();
         }
+        int started = 0;
         Rectangle visible = viewport.RectangleToScreen(viewport.ClientRectangle);
         foreach (var tile in tiles.ToArray())
         {
@@ -128,6 +145,7 @@ internal sealed class RecentTrailerShelf : IDisposable
                 continue;
             }
             if (tile.Player != null || tile.Failed) continue;
+            if (++started > 3) { settle.Interval = 16; settle.Start(); return; }
             try { Open(tile); }
             catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or UriFormatException
                 or System.Runtime.InteropServices.COMException or IOException)
@@ -142,7 +160,7 @@ internal sealed class RecentTrailerShelf : IDisposable
         var video = new Video
         {
             LoadedBehavior = Behavior.Manual, UnloadedBehavior = Behavior.Close,
-            Stretch = Stretch.Uniform, HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
+            Stretch = Stretch.UniformToFill, HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
             VerticalAlignment = System.Windows.VerticalAlignment.Center, IsMuted = true, Volume = 0, Focusable = false
         };
         tile.Player = video;
@@ -167,6 +185,7 @@ internal sealed class RecentTrailerShelf : IDisposable
         {
             if (!Current()) return;
             if (!video.HasVideo) { Fail(tile, new InvalidDataException("Missing video stream")); return; }
+            CropLegacyFrame(video);
             tile.Opened = true;
             tile.PresentPreview = PresentWhenPlaying(video, () =>
             {
@@ -291,7 +310,7 @@ internal sealed class RecentTrailerShelf : IDisposable
             var full = new Video
             {
                 LoadedBehavior = Behavior.Manual, UnloadedBehavior = Behavior.Close,
-                Stretch = Stretch.Uniform, HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
+                Stretch = Stretch.UniformToFill, HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
                 VerticalAlignment = System.Windows.VerticalAlignment.Center, IsMuted = true, Volume = 0,
                 Focusable = false, IsHitTestVisible = false, Opacity = 0
             };
@@ -307,6 +326,7 @@ internal sealed class RecentTrailerShelf : IDisposable
             {
                 if (!Current()) return;
                 if (!full.HasVideo) { ResumePreview(); return; }
+                CropLegacyFrame(full);
                 tile.PresentFocus = PresentWhenPlaying(full, () =>
                 {
                     if (!Current()) return;
@@ -330,6 +350,16 @@ internal sealed class RecentTrailerShelf : IDisposable
             return;
         }
         EnableSound(video);
+    }
+
+    // Older 4:3 captures can include analog blanking inside the encoded picture.
+    // Keep the transform inside the clipped tile and leave widescreen footage alone.
+    private static void CropLegacyFrame(Video player)
+    {
+        double zoom = GHelper.UI.RouteLayout.PreviewZoom(player.NaturalVideoWidth, player.NaturalVideoHeight);
+        if (zoom == 1) return;
+        player.RenderTransformOrigin = new System.Windows.Point(.5, .5);
+        player.RenderTransform = new ScaleTransform(zoom, zoom);
     }
 
     private void EnableSound(Video video)
@@ -405,12 +435,26 @@ internal sealed class RecentTrailerShelf : IDisposable
         }
     }
 
+    internal void LeavePage()
+    {
+        if (disposed || retire.Enabled) return;
+        pointer.Stop();
+        settle.Stop();
+        ClearAudioFocus();
+        if (tiles.Any(t => t.Player != null))
+        {
+            retire.Interval = 350;
+            retire.Start();
+        }
+    }
+
     internal void Stop()
     {
         if (disposed) return;
         settle.Stop();
         pointer.Stop();
         pointerOwnsFocus = false;
+        retire.Stop();
         int count = tiles.Count(t => t.Player != null);
         foreach (var tile in tiles.ToArray())
         {
@@ -426,6 +470,7 @@ internal sealed class RecentTrailerShelf : IDisposable
         if (disposed) return;
         Stop();
         disposed = true;
+        retire.Dispose();
         pointer.Dispose();
         settle.Dispose();
         viewport.Layout -= LayoutChanged;

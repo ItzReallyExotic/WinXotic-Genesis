@@ -20,10 +20,10 @@ public partial class SettingsForm
         new("Show / hide mixer","show"),new("Toggle fullscreen","full"),
         new("Previous page","page",-1),new("Next page","page",1),
         new("Previous channel","channel",-1),new("Next channel","channel",1),
-        new("Selected fader −5%","gain",-5),new("Selected fader +5%","gain",5),
+        new("Selected fader −1 tick","gain",-1),new("Selected fader +1 tick","gain",1),
         new("Switch submix","submix"),new("Selected mute mode","channelmute"),
-        new("Listening −5%","master",-5),new("Listening +5%","master",5),
-        new("Audience −5%","audience",-5),new("Audience +5%","audience",5),
+        new("Listening −1 tick","master",-1),new("Listening +1 tick","master",1),
+        new("Audience −1 tick","audience",-1),new("Audience +1 tick","audience",1),
         new("Toggle mic mute","mute"),new("Stop outputs","stop")
     ];
     private const string StartupKey=@"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -196,7 +196,7 @@ public partial class SettingsForm
             "Copy header includes Bearer and the secret. Keep it private.\n"+
             "Close Settings to enable commands. Send JSON like\n"+
             "{\"command\":\"gain\",\"value\":2}\n\n"+
-            "gain / master / audience     ±1 to 5 percent\n"+
+            "gain / master / audience     ±1 to 5 ticks\n"+
             "channel / page     −1 or +1\n"+
             "submix / channelmute / mute (mic)     omit value"};
         var toggle=new RButton{Bounds=new(16,266,130,44)};

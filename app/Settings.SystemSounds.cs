@@ -13,7 +13,7 @@ public partial class SettingsForm
     private string? systemPort,lastPhysical,systemListener;
     private System.Windows.Forms.Timer? systemWatch;
     private bool observingSystem,routingPaused;
-    private long retryRouting;
+    private long retryRouting,retryBackground;
     private long startupProfileStamp=long.MinValue;
 
     // The Windows endpoint policy outlives the HUD. Recover the actual app taps
@@ -22,26 +22,31 @@ public partial class SettingsForm
     {
         long now=Environment.TickCount64;
         if(feeds!=null || sleeping || routingPaused || playbackRetry.Pending || recoverMix!=null ||
-           IsDisposed || Disposing || now<retryRouting || voiceFilter!=null && filterOutput!=null)return;
-        retryRouting=now+6000;
+           IsDisposed || Disposing || now<retryBackground || voiceFilter!=null && filterOutput!=null)return;
+        retryBackground=now+6000;
         try{
             var store=MixerProfileStore.User;
             long stamp=store.Stamp("wx_mix_0");
             if(stamp!=startupProfileStamp){
                 var json=store.Read("wx_mix_0",AppConfig.GetString("wx_mix_0","null"));
-                if(ValidMixerProfile(json))systemProfile=JsonSerializer.Deserialize<MixSnapshot>(json);
+                if(ValidMixerProfile(json)){
+                    systemProfile=JsonSerializer.Deserialize<MixSnapshot>(json);
+                    if(systemProfile!=null)systemProfile.Preview=MonitorChoice();
+                }
                 startupProfileStamp=stamp;
             }
-            if(systemProfile is not {} saved || !NeedsAppRouting(saved))return;
+            if(systemProfile is not {} saved)return;
+            string resume=store.Read("wx_resume_outputs","");
+            if(resume=="0" || resume!="1" && !NeedsAppRouting(saved))return;
             if(systemOnly==null && EventWaitHandle.TryOpenExisting(@"Local\WinXoticMixer.DedicatedOutputs",out var busy)){
                 busy.Dispose();return;
             }
-            // Never re-arm microphone sends or audience monitoring on startup.
+            // ToggleFeeds checks separate, endpoint-bound consent. Never resume speaker monitoring.
             saved.MicSends=0;
             saved.Preview=false;
             ToggleFeeds(saved);
             if(feeds!=null)Logger.WriteLine("Mixer resumed saved application routes in background");
-            else retryRouting=now+30000;
+            else retryBackground=now+30000;
         }catch(Exception ex){Logger.WriteLine("Mixer background recovery: "+ex.GetType().Name);}
     }
     private static bool NeedsAppRouting(MixSnapshot saved) =>
@@ -52,6 +57,19 @@ public partial class SettingsForm
     private static bool KeepSystemDefault()=>MixerProfileStore.User.Read(SystemDefaultKey,"")=="1";
     private static void RememberSystemDefault(bool keep)=>MixerProfileStore.User.Write(SystemDefaultKey,keep?"1":"0");
     private bool SystemActive=>systemPort!=null && (systemOnly!=null || feeds!=null);
+    // Cinema can be playing in Genesis while the desktop mixer monitors System.
+    // Advertise only an attached loopback, never a saved endpoint preference.
+    private const string SystemTapSignal=@"Local\WinXoticMixer.SystemLoopback";
+    private EventWaitHandle? systemTapSignal;
+    private bool SystemMonitored()
+    {
+        if(SystemActive)return true;
+        try{
+            if(EventWaitHandle.TryOpenExisting(SystemTapSignal,out var signal))
+                using(signal)return signal.WaitOne(0);
+        }catch(UnauthorizedAccessException){return true;}
+        return false;
+    }
     // The Windows volume keys normally target the default endpoint. While
     // listening elsewhere, redirect only those keys to the physical master.
     private sealed class ListeningKeys(Action<int> step) : NativeWindow, IDisposable
@@ -147,9 +165,10 @@ public partial class SettingsForm
         if(systemWatch!=null)return;
         StartDefaultsBackup();
         systemWatch=new(){Interval=900};
-        systemWatch.Tick+=(_,_)=>{SyncSuppression();CheckMissingRoles();ResumeSavedMix();CheckSystemPort();};
+        systemWatch.Tick+=(_,_)=>{SyncPrivacy();SyncSuppression();CheckMissingRoles();ResumeSavedMix();CheckSystemPort();SyncMonitorChoice();};
         systemWatch.Start();
         StartMuteWatch();
+        StartMonitorWatch();
         StartMixerRecovery();
         Application.ApplicationExit+=EndSystemWatch;
         Disposed+=EndSystemWatch;
@@ -159,13 +178,17 @@ public partial class SettingsForm
         Application.ApplicationExit-=EndSystemWatch;
         Disposed-=EndSystemWatch;
         systemWatch?.Dispose();systemWatch=null;
+        privacy.Dispose();
         EndMuteWatch();
+        EndMonitorWatch();
         EndMixerRecovery();
         EndDefaultsBackup();
         ReleaseSystem();
     }
     private void ReleaseSystem()
     {
+        systemTapSignal?.Reset();
+        systemTapSignal?.Dispose();systemTapSignal=null;
         StopListeningKeys();
         sharedSystem=null;
         if(systemPort!=null)try{feeds?.DetachSystem();}catch(Exception){Logger.WriteLine("System device already detached");}
@@ -242,6 +265,8 @@ public partial class SettingsForm
                 windowsOutput=target;
             }
             systemPort=target;
+            systemTapSignal??=new EventWaitHandle(false,EventResetMode.ManualReset,SystemTapSignal);
+            systemTapSignal.Set();
             systemListener=router.ListenerId;
             systemDefaultRetry=0;
             systemRetry.Cancel();
@@ -272,6 +297,7 @@ public partial class SettingsForm
         if(feeds!=null || SystemActive)return "Pause routing in Settings and choose a physical Windows output first.";
         try{
             if(!MixerSystemEndpoint.RenameAll(enable))return "Could not verify the Windows names. Check Audio setup.";
+            GuidedAudio.Remember(enable);
             return enable?"WinXotic output names enabled":"Original output names restored";
         }catch(Exception){return "Windows could not change the device names.";}
     }

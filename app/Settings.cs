@@ -756,8 +756,42 @@ namespace GHelper
         }
 
         private CancellationTokenSource? pendingDisplayWake;
+        private readonly DisplayWake displayWake=new();
+        private readonly WakeWork powerWake=new();
+        private bool monitorWasOff;
+        private void RecoverControllerAfterWake()
+        {
+            if(IsDisposed || Disposing || closingSetup || !AppConfig.IsAlly())return;
+            try{allyControl?.RecoverModeShortcut();}
+            catch(Exception ex){Logger.Capture("Resume controller",ex);}
+        }
+        private void QueueWakePower(bool interactive)
+        {
+            // SetAutoModes also runs on the power-settle worker. DeviceInit,
+            // ACPI reads and closing an old HID stream can block on resume.
+            _=powerWake.Submit(()=>{
+                if(closingSetup || IsDisposed || Disposing || GPUModeControl.suspended)return;
+                try{
+                    if(!interactive || !Program.SetAutoModes(wakeup:true))BatteryControl.AutoBattery();
+                }catch(Exception ex){Logger.Capture("Resume power settings",ex);}
+            });
+        }
+        private bool refreshDisplayQueued;
+        private async void RefreshAfterDisplayChange()
+        {
+            if(refreshDisplayQueued)return;
+            refreshDisplayQueued=true;
+            try{
+                await Task.Delay(300);
+                if(closingSetup || IsDisposed || Disposing || changingResolution || GPUModeControl.suspended)return;
+                if(Visible)RefreshCosmicResolutions();
+                SyncCosmicDisplayRefresh();
+            }catch(Exception ex){Logger.Capture("Display refresh",ex);}
+            finally{refreshDisplayQueued=false;}
+        }
         private async Task RestoreAfterDisplayWakeAsync()
         {
+            if(!displayWake.Begin(true,out _))return;
             pendingDisplayWake?.Cancel();
             using var wake = new CancellationTokenSource();
             pendingDisplayWake = wake;
@@ -766,11 +800,17 @@ namespace GHelper
                 // Keep the hardware settling delays off the Windows message loop.
                 await Task.Delay(1000, wake.Token);
                 if (IsDisposed || Disposing || wake.IsCancellationRequested) return;
-                if (!Program.SetAutoModes(wakeup: true)) BatteryControl.AutoBattery();
-                PeripheralsProvider.RestoreKeyboardLighting();
-                Program.hardwareOverlay?.ResumeForDisplayOn();
+                // Refit the existing window. Never open a hidden HUD or take focus.
+                QueueHudDisplayRefit();
+                QueueWakePower(true);
+                try { PeripheralsProvider.RestoreKeyboardLighting(); }
+                catch(Exception ex){Logger.Capture("Resume lighting",ex);}
+                try { Program.hardwareOverlay?.ResumeForDisplayOn(); }
+                catch(Exception ex){Logger.Capture("Resume overlay",ex);}
                 await Task.Delay(2000, wake.Token);
-                if (!IsDisposed && !Disposing && !wake.IsCancellationRequested) InputDispatcher.InitFNLock();
+                if (IsDisposed || Disposing || wake.IsCancellationRequested)return;
+                displayWake.Restored();
+                InputDispatcher.InitFNLock();
             }
             catch (OperationCanceledException) when (wake.IsCancellationRequested) { }
             catch (Exception ex) { Logger.Capture("Restore display wake settings", ex); }
@@ -788,14 +828,13 @@ namespace GHelper
             const int wmDisplayChange = 0x007E;
             if (m.Msg == wmDisplayChange) QueueHudDisplayRefit();
             if (m.Msg == wmDisplayChange && IsHandleCreated && !changingResolution)
-                BeginInvoke(() =>
-                {
-                    RefreshCosmicResolutions();
-                    SyncCosmicDisplayRefresh();
-                });
+                RefreshAfterDisplayChange();
 
             if (m.Msg == NativeMethods.WM_POWERBROADCAST && m.WParam == (IntPtr)NativeMethods.PBT_APMSUSPEND)
             {
+                displayWake.Off(true);
+                AllyControl.CancelModeRecovery();
+                powerWake.CancelPending();
                 pendingDisplayWake?.Cancel();
                 screenOffDownloads?.Cancel();
                 Logger.WriteLine("System Suspend");
@@ -806,12 +845,19 @@ namespace GHelper
             }
 
             if (m.Msg == NativeMethods.WM_POWERBROADCAST && m.WParam == (IntPtr)NativeMethods.PBT_APMRESUMESUSPEND)
+            {
+                GPUModeControl.suspended = false;
+                RecoverControllerAfterWake();
                 Library.QuickResumeSession.ResumeAfterSleep();
+                if(sleeping)QueueMixerChange(MixerChange.Resume,null);
+                _ = RestoreAfterDisplayWakeAsync();
+            }
             if (m.Msg == NativeMethods.WM_POWERBROADCAST && m.WParam == (IntPtr)NativeMethods.PBT_APMRESUMEAUTOMATIC)
             {
                 Logger.WriteLine("System Resume");
                 GPUModeControl.suspended = false;
-                BatteryControl.AutoBattery();
+                RecoverControllerAfterWake();
+                QueueWakePower(false);
                 m.Result = (IntPtr)1;
             }
 
@@ -850,6 +896,8 @@ namespace GHelper
                     switch (settings.Data)
                     {
                         case 0:
+                            monitorWasOff=true;
+                            displayWake.Off(false);
                             pendingDisplayWake?.Cancel();
                             Logger.WriteLine("Monitor Power Off");
                             Aura.SleepBrightness();
@@ -859,6 +907,9 @@ namespace GHelper
                         case 1:
                             Logger.WriteLine("Monitor Power On");
                             GPUModeControl.suspended = false;
+                            if(monitorWasOff)RecoverControllerAfterWake();
+                            monitorWasOff=false;
+                            if(sleeping)QueueMixerChange(MixerChange.Resume,null);
                             _ = RestoreAfterDisplayWakeAsync();
                             break;
                         case 2:

@@ -5,8 +5,36 @@ using Behavior = System.Windows.Controls.MediaState;
 
 namespace GHelper;
 
+internal static class CinemaDrop
+{
+    internal const string Videos="*.mp4;*.m4v;*.wmv;*.mov;*.avi;*.mkv;*.webm;*.mpg;*.mpeg;*.m2ts;*.ts;*.3gp;*.asf";
+    private static readonly HashSet<string> extensions=new(Videos.Split(';').Select(x=>x[1..]),StringComparer.OrdinalIgnoreCase);
+    // Validate the shell's file list without opening videos or probing drives
+    // during drag-over. Never request a move or accept executable shortcuts.
+    internal static string? SingleVideo(object? data)
+    {
+        if(data is not string[] {Length:1} files || string.IsNullOrWhiteSpace(files[0]))return null;
+        string path=files[0];
+        return Path.IsPathFullyQualified(path) && extensions.Contains(Path.GetExtension(path))?path:null;
+    }
+    internal static string Prompt(bool elevated)=>elevated
+        ? "Select Open to choose a video.\nWindows blocks drops from Explorer while Genesis runs as administrator."
+        : "Select Open or drop one video here.";
+}
+
 public partial class SettingsForm
 {
+    private CinemaAudio? cinemaAudio;
+    private Action? refreshCinema;
+    private static FeedGain MovieGains(MixSnapshot mix,float level)
+    {
+        string group=mix.Groups.GetValueOrDefault("cinema","Music");
+        if(group=="Solo")return new(0,0,Personal:mix.Preview?0:level);
+        if(group=="Mic")return default;
+        var gain=GainFor(mix,group,true);
+        return new(gain.Live*level,gain.Vod*level,gain.Chat*level,
+            gain.Vod2*level,gain.Vod3*level,gain.Personal*level);
+    }
     private sealed class CinemaWindow : Form
     {
         [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool ReleaseCapture();
@@ -64,20 +92,24 @@ public partial class SettingsForm
         var slot = new Panel { Height = HudPixels(340), Dock = DockStyle.Top };
         var player = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(9,14,35) };
         var surface = new Panel { Dock = DockStyle.Fill, BackColor = Color.Black, AllowDrop = true };
-        var title = CreateHudLabel("Open or drop a video here", 10, HudText);
+        string prompt=CinemaDrop.Prompt(GHelper.Helpers.ProcessHelper.IsUserAdministrator());
+        var title = CreateHudLabel(prompt, 10, HudText);
+        title.Cursor = Cursors.Hand;
+        title.AccessibleName = "Choose a video";
         title.TextAlign = ContentAlignment.MiddleCenter;
         title.Dock = DockStyle.Fill;
         title.AutoEllipsis = true;
         title.BackColor = Color.Black;
         surface.Controls.Add(title);
-        var actions = new TableLayoutPanel { Dock = DockStyle.Bottom, ColumnCount = 4, RowCount = 1, Height = HudPixels(39) };
+        var actions = new TableLayoutPanel { Dock = DockStyle.Bottom, ColumnCount = 3, RowCount = 1, Height = HudPixels(39) };
         var open = CreateHudLink("Open", "Open video");
-        var play = CreateHudLink("Play", "Play or pause video");
+        var controls = new MediaBar((text,name)=>CreateHudLink(text,name),CreateHudLabel("",9,HudMuted),
+            HudPixels(66),new WindowsPlaybackTarget());
         var pop = CreateHudLink("Pop out", "Pop out video");
         var stop = CreateHudLink("Close", "Close video");
-        foreach (var button in new[] { open, play, pop, stop })
+        foreach (var button in new[] { open, pop, stop })
         {
-            actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,25));
+            actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100f/3));
             actions.Controls.Add(button, actions.Controls.Count, 0);
         }
         var strip = new Panel { Dock = DockStyle.Bottom, Height = HudPixels(32) };
@@ -98,7 +130,52 @@ public partial class SettingsForm
         sound.Dock = DockStyle.Right;
         sound.Width = HudPixels(29);
         strip.Controls.AddRange([seek,time,sound,volume]);
-        player.Controls.AddRange([surface,strip,actions]);
+        var grip = new Panel { Dock = DockStyle.Bottom, Height = HudPixels(22), Cursor = Cursors.SizeNS,
+            AccessibleName = "Resize video vertically. Double-click to reset.", AccessibleRole = AccessibleRole.Grip };
+        const string sizeKey = "cinema_bottom_permille";
+        int edge = Math.Clamp(AppConfig.Get(sizeKey, 650), 0, 1000);
+        int? grab = null;
+        grip.Paint += (_, e) =>
+        {
+            using var pen = new Pen(grip.Capture ? HudAccent : HudMuted, HudPixels(3))
+                { StartCap = System.Drawing.Drawing2D.LineCap.Round, EndCap = System.Drawing.Drawing2D.LineCap.Round };
+            int x = grip.Width / 2, y = grip.Height / 2;
+            e.Graphics.DrawLine(pen, x - HudPixels(26), y, x + HudPixels(26), y);
+        };
+        grip.MouseDown += (_, e) =>
+        {
+            if (e.Button != MouseButtons.Left) return;
+            if (e.Clicks > 1)
+            {
+                edge = 650;
+                AppConfig.Set(sizeKey, edge);
+                QueueHudLayout();
+                return;
+            }
+            grab = e.Y;
+            grip.Capture = true;
+            grip.Invalidate();
+        };
+        grip.MouseMove += (_, e) =>
+        {
+            if (grab is not int offset || !grip.Capture) return;
+            int bottom = PointToClient(grip.PointToScreen(e.Location)).Y - offset;
+            edge = Math.Clamp((int)Math.Round(1000d * bottom / Math.Max(1, ClientSize.Height)), 0, 1000);
+            LayoutHudCards();
+        };
+        grip.MouseUp += (_, e) => { if (e.Button == MouseButtons.Left) grip.Capture = false; };
+        grip.MouseCaptureChanged += (_, _) =>
+        {
+            if (grip.Capture || grab == null) return;
+            grab = null;
+            if (!grip.IsDisposed && grip.Visible)
+            {
+                edge = (int)Math.Round(1000d * PointToClient(grip.PointToScreen(Point.Empty)).Y / Math.Max(1, ClientSize.Height));
+                AppConfig.Set(sizeKey, edge);
+                grip.Invalidate();
+            }
+        };
+        player.Controls.AddRange([surface,grip,strip,controls,actions]);
         var bringBack = CreateHudLink("Dock floating player", "Dock floating player");
         bringBack.Visible = false;
         slot.Controls.AddRange([player,bringBack]);
@@ -112,14 +189,55 @@ public partial class SettingsForm
         Movie? video = null;
         ElementHost? host = null;
         bool playing = false, moving = false, ready = false;
-        var clock = new System.Windows.Forms.Timer { Interval = 500 };
+        var clock = new System.Windows.Forms.Timer { Interval = 32 };
+        MixSnapshot? localMix=null;
+        bool? lastPreview=null;
+        MixSnapshot ReadCinemaMix()
+        {
+            try{
+                var json=MixerProfileStore.User.Read("wx_mix_0",AppConfig.GetString("wx_mix_0","null"));
+                if(ValidMixerProfile(json))return System.Text.Json.JsonSerializer.Deserialize<MixSnapshot>(json)!;
+            }catch(Exception ex){Logger.WriteLine("Cinema profile: "+ex.GetType().Name);}
+            return new();
+        }
+        void SyncMovie(bool seeked=false)
+        {
+            if(!ready || video==null || cinemaAudio==null)return;
+            var mix=broadcast??systemProfile??(localMix??=ReadCinemaMix());
+            if(mix==localMix)mix.Preview=MonitorChoice();
+            if(lastPreview!=mix.Preview){
+                cinemaAudio.ClearListener();
+                lastPreview=mix.Preview;
+            }
+            string? Physical(){
+                using var devices=new NAudio.CoreAudioApi.MMDeviceEnumerator();
+                return ListeningId(devices,mix);
+            }
+            string group=mix.Groups.GetValueOrDefault("cinema","Music");
+            float volumeScale=volume.Value/100f;
+            var gains=MovieGains(mix,volumeScale);
+            bool systemTap=group=="System" && SystemMonitored();
+            // When System loopback owns the mix, it applies the group fader.
+            // Otherwise mirror the personal fader to the chosen app input.
+            float personalSend=MixerMute.Silent(mix.MutedBuses.GetValueOrDefault(group),0,
+                mix.Routes.GetValueOrDefault(group+".0",true))?0:
+                volumeScale*Math.Clamp(mix.Draft.GetValueOrDefault(group,.5f),0,1);
+            float send=systemTap?(gains==default && personalSend==0?0:volumeScale):personalSend;
+            cinemaAudio.Assign(group,CinemaPort.Open);
+            cinemaAudio.Update(feeds??systemOnly,Physical,gains,video.Position,playing,seeked,send,systemTap);
+            if(cinemaAudio.Failed){
+                sound.Text="Audio off";
+                sound.Width=HudPixels(70);
+                sound.AccessibleDescription="Cinema audio unavailable. Check the audio codec and listening device.";
+            }
+        }
+        refreshCinema=()=>SyncMovie();
         void SetPlaying(bool value)
         {
             playing = value;
-            if (ready && value) cinemaGain = volume;
-            else if (cinemaGain == volume) cinemaGain = null;
             if (value) video?.Play(); else video?.Pause();
-            play.Text = value ? "Pause" : "Play";
+            SyncMovie();
+            controls.RefreshTarget();
             clock.Enabled = value && ready;
         }
         void Clear(string message)
@@ -127,6 +245,8 @@ public partial class SettingsForm
             clock.Stop();
             playing = ready = false;
             if (cinemaGain == volume) cinemaGain = null;
+            cinemaAudio?.Dispose();cinemaAudio=null;
+            sound.Text="Vol";sound.Width=HudPixels(29);sound.AccessibleDescription=null;
             var old = video;
             video = null;
             old?.Close();
@@ -134,8 +254,8 @@ public partial class SettingsForm
             title.Text = message;
             title.Visible = true;
             time.Text = "0:00";
-            play.Text = "Play";
-            play.Enabled = seek.Enabled = false;
+            volume.Enabled=seek.Enabled=false;
+            controls.RefreshTarget();
             stop.Enabled = floating != null;
             seek.Value = 0;
             if (floating != null) floating.Text = "WinXotic Cinema";
@@ -156,31 +276,65 @@ public partial class SettingsForm
             }
             else time.Text = Stamp(pos);
         }
-        clock.Tick += (_,_) => ReadTime();
+        clock.Tick += (_,_) => {SyncMovie();ReadTime();};
         seek.ValueChanged += (_,_) =>
         {
             if (syncingSeek) return;
             if (ready && video?.NaturalDuration.HasTimeSpan == true)
                 video.Position = TimeSpan.FromSeconds(video.NaturalDuration.TimeSpan.TotalSeconds * seek.Value / seek.Maximum);
+            SyncMovie(true);
             ReadTime();
         };
-        volume.ValueChanged += (_,_) => { if (video != null) video.Volume = volume.Value / 100d; };
+        volume.ValueChanged += (_,_) => { SyncMovie();controls.RefreshTarget(); };
+        void QueueDrop(string? file)
+        {
+            if(file==null || player.IsDisposed || !player.IsHandleCreated)return;
+            // Finish the OLE operation before tearing down the current WPF host.
+            player.BeginInvoke(() => { if(!player.IsDisposed)LoadFile(file); });
+        }
+        void AcceptDrop(Control target)
+        {
+            target.AllowDrop=true;
+            bool accepted=false;
+            void Over(object? sender,DragEventArgs e) =>
+                e.Effect=accepted ? e.AllowedEffect & DragDropEffects.Copy : DragDropEffects.None;
+            target.DragEnter+=(_,e)=>{
+                accepted=CinemaDrop.SingleVideo(e.Data?.GetData(DataFormats.FileDrop,false))!=null;
+                Over(target,e);
+            };
+            target.DragOver+=Over;
+            target.DragLeave+=(_,_)=>accepted=false;
+            target.DragDrop+=(_,e)=>{
+                Over(target,e);
+                accepted=false;
+                if(e.Effect==DragDropEffects.Copy)QueueDrop(CinemaDrop.SingleVideo(e.Data?.GetData(DataFormats.FileDrop,false)));
+            };
+        }
         void LoadFile(string file)
         {
-            if (!File.Exists(file)) return;
+            if (!File.Exists(file))
+            {
+                MessageBox.Show(floating is { } owner ? owner : this,"This file is unavailable. Select Open and choose an accessible video.","WinXotic Cinema");
+                return;
+            }
             Clear("Opening video…");
             try
             {
                 var media = new Movie { LoadedBehavior = Behavior.Manual, UnloadedBehavior = Behavior.Manual,
-                    Stretch = System.Windows.Media.Stretch.Uniform, Volume = volume.Value / 100d, AllowDrop = true };
+                    Stretch = System.Windows.Media.Stretch.Uniform, IsMuted=true, Volume=0, AllowDrop = true };
                 video = media;
                 media.MediaOpened += (_,_) =>
                 {
                     if (video != media) return;
                     ready = true;
-                    if (playing) cinemaGain = volume;
+                    if(media.HasAudio){
+                        cinemaGain=volume;
+                        cinemaAudio=new CinemaAudio(file);
+                        SyncMovie();
+                    }
                     title.Visible = false;
-                    play.Enabled = true;
+                    volume.Enabled=media.HasAudio && cinemaAudio?.Failed==false;
+                    controls.RefreshTarget();
                     seek.Enabled = media.NaturalDuration.HasTimeSpan;
                     clock.Enabled = playing;
                     ReadTime();
@@ -196,10 +350,23 @@ public partial class SettingsForm
                 {
                     if (video == media) Clear("Cannot play this file. Check the Windows video codec.");
                 };
-                media.Drop += (_,e) =>
+                bool accepted=false;
+                void OverMovie(object sender,System.Windows.DragEventArgs e)
                 {
-                    if (e.Data.GetData(System.Windows.DataFormats.FileDrop) is string[] { Length: 1 } files)
-                    { e.Handled = true; BeginInvoke(() => LoadFile(files[0])); }
+                    e.Effects=accepted ? e.AllowedEffects & System.Windows.DragDropEffects.Copy : System.Windows.DragDropEffects.None;
+                    e.Handled=true;
+                }
+                media.PreviewDragEnter+=(_,e)=>{
+                    accepted=CinemaDrop.SingleVideo(e.Data.GetData(System.Windows.DataFormats.FileDrop,false))!=null;
+                    OverMovie(media,e);
+                };
+                media.PreviewDragOver+=OverMovie;
+                media.PreviewDragLeave+=(_,_)=>accepted=false;
+                media.PreviewDrop+=(_,e)=>{
+                    OverMovie(media,e);
+                    accepted=false;
+                    if(e.Effects==System.Windows.DragDropEffects.Copy)
+                        QueueDrop(CinemaDrop.SingleVideo(e.Data.GetData(System.Windows.DataFormats.FileDrop,false)));
                 };
                 media.MouseLeftButtonDown += (_,e) =>
                 {
@@ -217,20 +384,18 @@ public partial class SettingsForm
             catch (Exception ex) when (ex is IOException or ArgumentException or InvalidOperationException or NotSupportedException or System.Runtime.InteropServices.COMException)
             { Clear("Could not open this video."); }
         }
-        foreach (var target in new Control[] { surface, title, player })
+        foreach(var target in new Control[]{slot,player,surface,title,strip,controls,actions,open,pop,stop,seek,volume,time,sound})
+            AcceptDrop(target);
+        foreach(Control target in controls.Controls)AcceptDrop(target);
+        void ChooseMovie()
         {
-            target.AllowDrop = true;
-            target.DragEnter += (_,e) => e.Effect = e.Data?.GetDataPresent(DataFormats.FileDrop) == true ? DragDropEffects.Copy : DragDropEffects.None;
-            target.DragDrop += (_,e) => { if (e.Data?.GetData(DataFormats.FileDrop) is string[] { Length: 1 } files) LoadFile(files[0]); };
-        }
-        open.Click += (_,_) =>
-        {
-            using var pick = new OpenFileDialog { Filter = "Videos|*.mp4;*.m4v;*.wmv;*.mov;*.avi;*.mkv;*.webm;*.mpg;*.mpeg", CheckFileExists = true, RestoreDirectory = true };
+            using var pick = new OpenFileDialog { Title="Open a video", Filter = "Videos|"+CinemaDrop.Videos+"|All files|*.*", CheckFileExists = true, RestoreDirectory = true };
             var result = floating is { } window ? pick.ShowDialog(window) : ScreenNavigation.Pick(this,pick);
             if (result == DialogResult.OK && !player.IsDisposed) LoadFile(pick.FileName);
-        };
-        play.Click += (_,_) => SetPlaying(!playing);
-        stop.Click += (_,_) => { Clear("Open or drop a video here"); DockMovie(); };
+        }
+        open.Click += (_,_) => ChooseMovie();
+        title.MouseClick+=(_,e)=>{if(floating==null && video==null && e.Button==MouseButtons.Left)ChooseMovie();};
+        stop.Click += (_,_) => { Clear(prompt); DockMovie(); };
         void DockMovie()
         {
             if (floating == null) return;
@@ -238,6 +403,7 @@ public partial class SettingsForm
             var window = floating;
             floating = null;
             player.Parent = slot;
+            grip.Visible = true;
             bringBack.Visible = false;
             pop.Text = "Pop out";
             pop.AccessibleName = "Pop out video";
@@ -264,9 +430,10 @@ public partial class SettingsForm
                 if (e.CloseReason == CloseReason.UserClosing && floating == window)
                 {
                     e.Cancel = true;
-                    window.BeginInvoke(() => { if (floating == window) { Clear("Open or drop a video here"); DockMovie(); } });
+                    window.BeginInvoke(() => { if (floating == window) { Clear(prompt); DockMovie(); } });
                 }
             };
+            grip.Visible = false;
             player.Parent = window;
             pop.Text = "Dock";
             pop.AccessibleName = "Dock video";
@@ -285,11 +452,31 @@ public partial class SettingsForm
         slot.Disposed += (_,_) =>
         {
             clock.Dispose();
+            refreshCinema=null;
+            cinemaGain=null;
+            cinemaAudio?.Dispose();cinemaAudio=null;
             video?.Close();
             video = null;
             floating?.Dispose();
         };
-        Clear("Open or drop a video here");
+        Clear(prompt);
         AddHudSection(slot,HudPage.Media,HudGlyph.Media,"WinXotic Cinema",fullWidth:true);
+        var card = slot.Parent!;
+        shelfLayouts[HudPage.Media] = (card, available =>
+        {
+            int top = PointToClient(hudViewport!.PointToScreen(Point.Empty)).Y + HudPixels(5) + card.Padding.Top;
+            int chrome = strip.Height + controls.Height + actions.Height + grip.Height;
+            int height = RouteLayout.CinemaHeight(ClientSize.Height, top, edge, chrome,
+                available - card.Padding.Vertical, HudPixels(90));
+            if (slot.Height != height) slot.Height = height;
+            return height + card.Padding.Vertical;
+        });
+        controls.Bind(()=>video==null?default:new MediaTarget(video,ready?"Cinema · Single video":"Cinema · Opening…",
+            new MediaControls(playing,ready,ready,false,false,false),
+            ready && video.HasAudio && cinemaAudio?.Failed==false?volume.Value==0:null),
+            mute=>{
+                if(mute)volume.Value=volume.Value==0?cinemaRestore:0;
+                else SetPlaying(!playing);
+            });
     }
 }

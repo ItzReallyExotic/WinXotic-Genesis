@@ -21,6 +21,14 @@ var
   Code: Integer;
 begin
   Result := '';
+#ifdef GenesisUpgrade
+  try
+    Result := UpgradeProblem();
+  except
+    Result := 'Cannot write to this installation folder. Check permissions or choose a writable per-user folder.';
+  end;
+  if Result <> '' then Exit;
+#endif
   if VcReady then Exit;
   Result := 'Microsoft Visual C++ x64 14.52.37029 or newer is required. Run the Microsoft installer, then retry setup.';
   if WizardSilent then Exit;

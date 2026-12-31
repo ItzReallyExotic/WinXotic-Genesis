@@ -9,5 +9,6 @@
     <PackageReference Include="NAudio" Version="2.4.0" />
     <Compile Include="../../app/CreatorFeeds.cs" Link="CreatorFeeds.cs" />
     <Compile Include="../../app/MixerDsp.cs" Link="MixerDsp.cs" />
+    <Compile Include="../../app/MixerRouting.cs" Link="MixerRouting.cs" />
   </ItemGroup>
 </Project>

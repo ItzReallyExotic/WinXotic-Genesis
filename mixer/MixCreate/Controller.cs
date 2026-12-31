@@ -51,8 +51,6 @@ internal sealed class Controller : IDisposable
     readonly bool raw=Environment.GetCommandLineArgs().Contains("--trace-controller");
     int traces;
     readonly object logSync=new();
-    readonly long[] previous=new long[4];
-    readonly int[] direction=new int[4];
     bool overflow;
     internal Controller(){worker=new Thread(Run){Name="WinXotic • Mix Create",IsBackground=true};}
     internal void Start()=>worker.Start();
@@ -69,15 +67,12 @@ internal sealed class Controller : IDisposable
     internal void Publish(View state)=>latest=state;
     internal void Turn(int index,int ticks){
         if(index<0||index>3||ticks==0||Paused)return;
-        long now=Environment.TickCount64;
-        int scale=direction[index]==Math.Sign(ticks)&&now-previous[index]<65?2:1;
-        previous[index]=now;direction[index]=Math.Sign(ticks);
-        Push(new("turn",index,Math.Clamp(ticks,-20,20)*scale));
+        Push(new("turn",index,Math.Clamp(ticks,-20,20)));
     }
     internal void Button(string id,bool pressed){
         if(!pressed){held.Remove(id);return;}
         if(!held.Add(id)||Paused)return;
-        Array.Clear(direction);
+
         if(id is "mix" or "left" or "right")Push(new(id));
         else if(id.Length==5&&id[4] is >= '0' and <= '3'&&id[..4] is "mute" or "dial")Push(new(id[..4],id[4]-'0'));
     }
@@ -152,7 +147,7 @@ internal sealed class Controller : IDisposable
                     if(identified)Trace("in ",b);
                     return b;
                 },Turn,Button);
-                held.Clear();Array.Clear(direction);
+                held.Clear();
                 try{
                     protocol.Start();identified=true;Online=true;
                     Report("Connected "+usb.Description);

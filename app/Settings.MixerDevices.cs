@@ -22,9 +22,18 @@ public partial class SettingsForm
     }
     internal static bool RunAudioSetupWizard(string[] args)
     {
-        bool setup=args is ["--mixer-audio-setup"];
+        if(args is ["--mixer-labels"])
+        {
+            try{Environment.ExitCode=GuidedAudio.VerifyInstalled(true)?0:1;}
+            catch(Exception){Environment.ExitCode=1;}
+            return true;
+        }
+        bool setup=args is ["--mixer-audio-setup" or "--mixer-live" or "--mixer-vod" or "--mixer-resume"];
         // No prompts or installer processes for tray startup, maintenance or watchdogs.
-        if(!setup && args.Length!=0)return false;
+        if(!setup && args.Length!=0){
+            if(args is ["startup" or "--tray"])GuidedAudio.MaintainLabels();
+            return false;
+        }
         if(!HasMixerRuntime() && MessageBox.Show(
             "Microsoft Visual C++ x64 14.52.37029 or newer is required for native audio processing. Open the included Microsoft installer, then relaunch WinXotic?",
             "WinXotic · Audio prerequisite",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)==DialogResult.Yes)
@@ -41,10 +50,14 @@ public partial class SettingsForm
             catch(Exception){MessageBox.Show("The verified runtime installer could not start. Check administrator approval or reinstall from the complete package.","WinXotic");}
             return true;
         }
-        if(!setup)return false;
+        if(!setup)
+        {
+            if(args.Length==0)GuidedAudio.MaintainLabels();
+            return false;
+        }
         Application.EnableVisualStyles();
-        StartDefaultsBackup();
-        MixDesk.ShowAudioSetup(null,()=>false);
+        StartDefaultsBackup(false);
+        GuidedAudio.Show(null,()=>false,args[0]);
         return true;
     }
 
@@ -127,11 +140,11 @@ public partial class SettingsForm
             return backup.Restore(manual,eligible,Read,Replace);
         });
     }
-    private static void StartDefaultsBackup()
+    private static void StartDefaultsBackup(bool restore=true)
     {
         try
         {
-            RestoreDefaults(false,OwnerGone);
+            if(restore)RestoreDefaults(false,OwnerGone);
             MixerDefaultsBackup.Edit((backup,_)=>{
                 using var system=new MMDeviceEnumerator();
                 foreach(var flow in new[]{DataFlow.Render,DataFlow.Capture})
@@ -325,126 +338,7 @@ public partial class SettingsForm
         }
         internal static void ShowAudioSetup(Form? owner,Func<bool> busy)
         {
-            using var window=new RForm {Text="WinXotic • Audio setup",ClientSize=new Size(570,500),BackColor=Face,StartPosition=owner==null?FormStartPosition.CenterScreen:FormStartPosition.CenterParent};
-            var status=new Label {Bounds=new Rectangle(22,14,526,105),ForeColor=Ink,Font=new Font("Segoe UI",10)};
-            var note=new Label {Bounds=new Rectangle(22,288,526,151),ForeColor=Dim,Font=new Font("Segoe UI",10),
-                Text="Included • Banana and VB-CABLE. Apply labels after restart. Browser and Music share the Apps line when available.\nStreamers and editors • VOD tracks require the separate Potato download from VB-Audio. Choose Potato instead of Banana.\n\nBanana and VB-CABLE are donationware. Contributions welcome at www.voicemeeter.com and www.vb-cable.com. Restart Windows after driver changes, then reopen Audio setup to check devices and apply labels."};
-            Button Command(string text,int x,int y,int width)
-            {
-                var button=new Button {Text=text,Bounds=new Rectangle(x,y,width,43),BackColor=Edge,ForeColor=Ink,FlatStyle=FlatStyle.Flat};
-                window.Controls.Add(button);
-                return button;
-            }
-            var mix=Command("Install Voicemeeter Banana",22,130,257);
-            var cable=Command("Install VB-CABLE",289,130,257);
-            var potato=Command("Download VOD tracks ↗",22,182,257);
-            var aliases=Command("Apply WinXotic labels",289,182,257);
-            var refresh=Command("Check devices",22,234,524);
-            var close=Command(owner==null?"Finish":"Back to mixer",22,445,524);
-            bool partialMix=false,partialCable=false,cablePlayback=false;
-            window.Controls.AddRange([status,note]);
-            close.Click+=(_,_)=>window.Close();
-            void Check()
-            {
-                mix.Enabled=cable.Enabled=aliases.Enabled=potato.Enabled=false;
-                try
-                {
-                    using var system=new MMDeviceEnumerator();
-                    var names=new List<string>();
-                    bool receive=false,hasMix=false,hasCable=false;
-                    foreach(var d in system.EnumerateAudioEndPoints(DataFlow.All,DeviceState.Active|DeviceState.Disabled))
-                    using(d){
-                        hasMix|=d.DeviceFriendlyName.Contains("Voicemeeter",StringComparison.OrdinalIgnoreCase);
-                        hasCable|=d.DeviceFriendlyName.Equals("VB-Audio Virtual Cable",StringComparison.OrdinalIgnoreCase);
-                        if(d.State!=DeviceState.Active)continue;
-                        if(d.DataFlow==DataFlow.Render)names.Add(d.FriendlyName);
-                        else if(d.DataFlow==DataFlow.Capture && IsBus(d.FriendlyName,"CABLE Output"))receive=true;
-                    }
-                    foreach(var view in new[]{Microsoft.Win32.RegistryView.Registry32,Microsoft.Win32.RegistryView.Registry64})
-                    {
-                        using var machine=Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine,view);
-                        using var uninstall=machine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall");
-                        foreach(var key in uninstall?.GetSubKeyNames()??Array.Empty<string>())
-                        {
-                            hasMix|=key.StartsWith("VB:Voicemeeter ",StringComparison.OrdinalIgnoreCase);
-                            hasCable|=key.StartsWith("VB:VBCABLE ",StringComparison.OrdinalIgnoreCase);
-                        }
-                    }
-                    bool Has(string name)=>names.Any(n=>IsBus(n,name));
-                    string Display(string name)=>names.FirstOrDefault(n=>IsBus(n,name))?.Split(" (VB-Audio")[0]??name;
-                    bool aux=Has(CreatorFeeds.LiveDevice),third=Has(CreatorFeeds.VodDevice),first=Has(CreatorFeeds.BananaVod);
-                    bool send=cablePlayback=Has(CreatorFeeds.ChatDevice);
-                    bool idle=!busy();
-                    if(EventWaitHandle.TryOpenExisting(@"Local\WinXoticMixer.DedicatedOutputs",out var engine))
-                    {engine.Dispose();idle=false;}
-                    bool complete=aux&&first;
-                    hasMix|=aux || first || third || Has(CreatorFeeds.Vod2Device) || Has(CreatorFeeds.Vod3Device) ||
-                        File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),"VB","Voicemeeter","voicemeeter8.exe"));
-                    partialMix=!complete && hasMix;
-                    partialCable=!(send&&receive) && (hasCable||send||receive);
-                    mix.Text=complete?"Voicemeeter detected":partialMix?"Check Voicemeeter devices":"Install Voicemeeter Banana";
-                    cable.Text=send&&receive?"VB-CABLE detected":partialCable?"Check VB-CABLE devices":"Install VB-CABLE";
-                    mix.Enabled=idle&&!complete;
-                    cable.Enabled=idle&&!(send&&receive);
-                    potato.Enabled=!third || !Has(CreatorFeeds.Vod2Device) || !Has(CreatorFeeds.Vod3Device);
-                    bool allPorts=first&&third&&aux&&Enumerable.Range(1,5).All(i=>Has("Voicemeeter In "+i));
-                    bool named=complete && MixerSystemEndpoint.AllAvailableNamed();
-                    aliases.Text=named?"WinXotic labels active":"Apply WinXotic labels";
-                    aliases.Enabled=idle&&complete&&!named;
-                    status.Text="Audience   ·   "+(aux?Display(CreatorFeeds.LiveDevice):"Missing AUX")+
-                        "\nVOD   ·   "+(third?Display(CreatorFeeds.VodDevice):"Optional download for streamers and editors")+
-                        "\nVoice chat   ·   "+(send&&receive?"CABLE Output":"Missing VB-CABLE pair")+
-                        "\n"+(!idle?"Pause routing and stop mic processing in both mixers before installing.":partialMix||partialCable?"Check disabled devices, then restart or repair with the original vendor installer.":allPorts?"Full playback set detected. Check your defaults in Assignments.":complete?"Apply labels for available ports. Some app lines require Potato.":"Install Banana or download Potato, then install VB-CABLE.");
-                }
-                catch(Exception){status.Text="Unable to read Windows audio devices.";}
-            }
-            refresh.Click+=(_,_)=>Check();
-            potato.Click+=(_,_)=>{
-                Check();
-                if(!potato.Enabled)return;
-                try{
-                    using var browser=Process.Start(new ProcessStartInfo("https://download.vb-audio.com/Download_CABLE/Voicemeeter8Setup_v3134.zip"){UseShellExecute=true});
-                    status.Text="Download requested. If replacing Banana, uninstall it and reboot first. Extract the ZIP, run Potato setup, restart and apply labels.";
-                }catch(Exception){status.Text="Open https://vb-audio.com/Voicemeeter/potato.htm in your browser.";}
-            };
-            aliases.Click+=(_,_)=>{
-                Check();
-                if(!aliases.Enabled)return;
-                if(MixerSystemEndpoint.RenameAll(true))Check();
-                else status.Text="Windows could not verify the available labels. Check for custom or duplicate names.";
-            };
-            void Install(bool chat)
-            {
-                Check();
-                var button=chat?cable:mix;
-                if(!button.Enabled)return;
-                try
-                {
-                    if(chat?partialCable:partialMix)
-                    {
-                        using var panel=Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"control.exe"),
-                            chat?"mmsys.cpl,,"+(cablePlayback?"1":"0"):"mmsys.cpl,,0"){UseShellExecute=true});
-                        return;
-                    }
-                    string archive=chat?"VBCABLE_Driver_Pack46.zip":"VoicemeeterSetup_v2134.zip";
-                    string hash=chat?"BC44E8974191A5A2427D6C979E2DAB08DBB09925F3F435DFA2F0BA3E45B6EB90":"AE31D7A9B3CF49E6AE6D5D745D216653A91B1C0DEE022274436205BF180FDC24";
-                    using var file=System.IO.File.OpenRead(System.IO.Path.Combine(AppContext.BaseDirectory,"AudioSetup",archive));
-                    if(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(file))!=hash)throw new InvalidOperationException();
-                    file.Position=0;
-                    string folder=System.IO.Path.Combine(System.IO.Path.GetTempPath(),"WinXotic-Audio-"+Guid.NewGuid().ToString("N"));
-                    System.IO.Compression.ZipFile.ExtractToDirectory(file,folder);
-                    string installer=System.IO.Path.Combine(folder,chat?"VBCABLE_Setup_x64.exe":"voicemeeterprosetup.exe");
-                    using var launch=Process.Start(new ProcessStartInfo(installer){UseShellExecute=true,WorkingDirectory=folder,Verb="runas"});
-                    button.Enabled=false;
-                    status.Text="Finish setup in the VB-Audio window. Restart Windows manually, then check devices.";
-                }
-                catch(System.ComponentModel.Win32Exception){status.Text="Windows did not start the driver installer. Check administrator approval.";}
-                catch(Exception){status.Text="Audio package missing or verification failed. Reinstall from the complete WinXotic setup.";}
-            }
-            mix.Click+=(_,_)=>Install(false);
-            cable.Click+=(_,_)=>Install(true);
-            Check();
-            window.ShowDialog(owner);
+            GuidedAudio.Show(owner,busy,"--mixer-audio-setup");
         }
         private void OpenSystemAudio(int page=-1)
         {

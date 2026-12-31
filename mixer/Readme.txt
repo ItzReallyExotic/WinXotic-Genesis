@@ -1,6 +1,6 @@
-WinXotic Mixer 1.0.4 | Windows 11 x64
+WinXotic Genesis 2.2.7 and standalone Mixer 1.0.4 | Windows 11 x64
 
-The standalone app includes the .NET runtime and runs independently of Genesis. Quit an existing instance before upgrading.
+Genesis includes the mixer. Select Mixer during Genesis setup or open Mixer audio setup from Start. The standalone app includes the .NET runtime and runs independently of Genesis. Quit an existing instance before upgrading.
 
 AUDIO SETUP
 Leave the recommended device check selected. Choose Separate VOD tracks for recordings before setup if needed. New installations use Potato for both live and VOD. Keep a working Banana setup for live mixing. If migrating to Potato, save your settings, use the vendor uninstaller when prompted, and keep a working VB-CABLE pair.

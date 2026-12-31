@@ -1,13 +1,19 @@
 # WinXotic Genesis
-**ROG Ally & Ally X · Windows 11 x64 · Genesis 2.2.7 + Mixer 1.0.4**
+**ROG Ally & Ally X · Windows 11 x64 · Genesis 2.2.8 + Mixer 1.0.4**
 
 Turn up the soundtrack in your headphones. Keep voice chat clear for the stream. Leave music out of the replay. Do it all from the same Side Hub you use to launch games and tune your Ally.
 
-**[Download Genesis for Windows](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.7/WinXotic-Genesis-Setup-v2.2.7.exe)**　 [Download standalone Mixer 1.0.4](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.5/WinXotic-Mixer-Setup-1.0.4-x64.exe)　 [Portable edition](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.7/WinXotic-Genesis-Portable-v2.2.7.zip)　 [Genesis checksums](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.7/SHA256SUMS.txt)
+**[Download Genesis 2.2.8 for Windows x64](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.8/WinXotic-Genesis-Setup-v2.2.8.exe)**　 [Download standalone Mixer 1.0.4](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.5/WinXotic-Mixer-Setup-1.0.4-x64.exe)　 [Portable edition](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.8/WinXotic-Genesis-Portable-v2.2.8.zip)　 [Genesis checksums](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.8/SHA256SUMS.txt)
+
+**Genesis 2.2.8 installer SHA-256**
+
+`58796fdfee6889b0da29d6405155cdd4f8d988bd7ae2dc6988597dc67d3ad565`
+
+For the current Windows x64 installer, open [Latest release](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/latest) and select the **Setup** executable matching the release tag. For v2.2.8, choose **WinXotic-Genesis-Setup-v2.2.8.exe**. The source archives are for building from source. The standalone Mixer has its own version number.
 
 **Choose one installer.** Genesis includes the mixer. Standalone Mixer runs on Windows 11 x64 without Genesis or an Ally and includes its own .NET runtime. The [Mixer download page](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/tag/v2.2.5) lists its checksum. Internet access is needed to download Potato for a new virtual audio setup.
 
-**Home in 2.2.7.** Recently played trailers stay in compact tiles. Scroll down after the last row to return to the first.
+**Home in 2.2.8.** Three trailers fit across the standard Side Hub. Scroll through recent games to the bottom and back to the first row. Drag the handle below Cinema to resize the movie. In Audio Mixer, select your microphone and confirm Enable and Broadcast once.
 
 **Display fix in 2.2.6.** Choose a resolution once in the Side Hub or fullscreen Display page. Genesis saves it automatically and checks Windows before refreshing the layout. Quit Genesis and Axiom before upgrading. The installers are unsigned. [Read the setup guide](docs/README.md) before installing drivers.
 

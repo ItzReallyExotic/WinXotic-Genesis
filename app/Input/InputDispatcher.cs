@@ -146,6 +146,11 @@ namespace GHelper.Input
             return modifiers;
         }
 
+        internal bool RenewModeShortcut()
+        {
+            lock(keyRegistrationGate)return hook.Renew(keyModifierAlt,Keys.F4);
+        }
+
         public void RegisterKeys()
         {
             // Serialize hotkey re-registration; repeated calls cannot overlap or duplicate shortcuts.
@@ -534,7 +539,12 @@ namespace GHelper.Input
                         Program.settingsForm.gpuControl.ToggleXGM(true);
                         break;
                     case Keys.F4:
-                        Program.settingsForm.BeginInvoke(Program.settingsForm.allyControl.ToggleModeHotkey);
+                        // WM_HOTKEY is already delivered on the UI thread. A hidden or recreating
+                        // HUD must not be a prerequisite for the rear-button shortcut.
+                        if(Program.settingsForm is { IsDisposed:false, Disposing:false } hub){
+                            if(hub.InvokeRequired)hub.BeginInvoke(hub.allyControl.ToggleModeHotkey);
+                            else hub.allyControl.ToggleModeHotkey();
+                        }
                         break;
                     case Keys.F6:
                         ToggleTouchScreen();

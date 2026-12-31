@@ -39,8 +39,8 @@ namespace GHelper.Ally
 
         SettingsForm settings;
 
-        static ControllerMode _mode = ControllerMode.Auto;
-        static ControllerMode _applyMode = ControllerMode.Mouse;
+        static volatile ControllerMode _mode = ControllerMode.Auto;
+        static volatile ControllerMode _applyMode = ControllerMode.Mouse;
 
         static int _autoCount = 0;
 
@@ -745,6 +745,11 @@ namespace GHelper.Ally
 
         static private void BindZone(BindingZone zone)
         {
+            if(BindingReport(zone) is {} report)AsusHid.WriteInput(report, null);
+        }
+
+        private static byte[]? BindingReport(BindingZone zone)
+        {
             string KeyL1, KeyR1;
             string KeyL2, KeyR2;
 
@@ -808,21 +813,10 @@ namespace GHelper.Ally
                     break;
             }
 
-            if (KeyL1 == "" && KeyR1 == "") return;
+            if (KeyL1 == "" && KeyR1 == "") return null;
 
-            byte[] bindings = new byte[50];
-            byte[] init = new byte[] { AsusHid.INPUT_ID, 0xd1, 0x02, (byte)zone, 0x2c };
-
-            init.CopyTo(bindings, 0);
-
-            DecodeBinding(KeyL1).CopyTo(bindings, 5);
-            DecodeBinding(KeyL2).CopyTo(bindings, 16);
-
-            DecodeBinding(KeyR1).CopyTo(bindings, 27);
-            DecodeBinding(KeyR2).CopyTo(bindings, 38);
-
-            //AsusHid.WriteInput(CommandReady, null);
-            AsusHid.WriteInput(bindings, null);
+            return ModeRecovery.Report(AsusHid.INPUT_ID,(byte)zone,DecodeBinding(KeyL1),DecodeBinding(KeyL2),
+                DecodeBinding(KeyR1),DecodeBinding(KeyR2));
 
         }
 
@@ -902,6 +896,79 @@ namespace GHelper.Ally
             AsusHid.WriteInput([AsusHid.INPUT_ID, 0xD1, 0x1F, 0x01, enhanced], $"VibrationEnhanced: {enhanced}");
         }
 
+        private static readonly ModeRecovery modeRecovery=new();
+        private static readonly object bindingGate=new();
+        internal static void CancelModeRecovery()=>modeRecovery.Cancel();
+
+        internal void RecoverModeShortcut()
+        {
+            if(!AppConfig.IsAlly() || settings.IsDisposed || settings.Disposing)return;
+            if(settings.InvokeRequired){
+                try{settings.BeginInvoke(RecoverModeShortcut);}catch(InvalidOperationException){ }
+                return;
+            }
+            bool Allowed()=>!settings.IsDisposed && !settings.Disposing && _mode!=ControllerMode.Skip &&
+                !AppConfig.Is("controller_disabled") && !AppConfig.Is(AppConfig.AntiCheatMode);
+            if(!Allowed())return;
+            int ticket=modeRecovery.Begin(Environment.TickCount64);
+            if(ticket==0)return;
+            _=RenewShortcutAsync();
+            async Task RenewShortcutAsync(){
+                try{
+                    foreach(int delay in new[]{0,500,2000,5000}){
+                        if(delay>0)await Task.Delay(delay);
+                        if(!modeRecovery.Current(ticket)||!Allowed())return;
+                        if(Program.inputDispatcher?.RenewModeShortcut()==true)return;
+                    }
+                    Logger.WriteLine("Controller shortcut unavailable after resume");
+                }catch(Exception ex){Logger.Capture("Renew controller shortcut",ex);}
+            }
+            _=Task.Run(async ()=>{
+                try{
+                    bool ok=await modeRecovery.Restore(ticket,Allowed,()=>RestoreBindings(ticket),Task.Delay);
+                    if(modeRecovery.Current(ticket) && Allowed())
+                        Logger.WriteLine(ok?"Controller bindings restored after wake":"Controller unavailable after wake retries");
+                }catch(Exception ex){Logger.Capture("Restore controller bindings",ex);}
+            });
+        }
+
+        private static bool RestoreBindings(int ticket)
+        {
+            lock(bindingGate)
+            lock(AsusHid.hidLock)
+            {
+                if(!modeRecovery.Current(ticket) || _mode==ControllerMode.Skip)return false;
+                try{
+                    // Reconnect to a fresh interface. A successful open does not guarantee
+                    // that the firmware can already accept a binding after Modern Standby.
+                    // Use the same Ally X product identity as PadBridge. Never use
+                    // a plugged-in keyboard as proof the built-in controller is ready.
+                    int[]? models=AppConfig.ContainsModel("RC72LA") ? [0x1b4c] : null;
+                    var devices=AsusHid.FindDevices(AsusHid.INPUT_ID,models)
+                        ?.Where(d=>d.GetMaxFeatureReportLength()>=50).Take(2).ToArray();
+                    if(devices is not {Length:1})return false;
+                    using var input=devices[0].Open();
+                    int length=input.Device.GetMaxFeatureReportLength();
+                    if(length<50)return false;
+                    bool Write(byte[] report){
+                        if(!modeRecovery.Current(ticket) || _mode==ControllerMode.Skip)return false;
+                        var payload=new byte[length];
+                        report.CopyTo(payload,0);
+                        input.SetFeature(payload);
+                        return true;
+                    }
+                    var selected=_mode==ControllerMode.Auto?_applyMode:_mode;
+                    if(!Write([AsusHid.INPUT_ID,0xD1,0x01,0x01,(byte)selected]))return false;
+                    _applyMode=selected;
+                    foreach(var zone in Enum.GetValues<BindingZone>())
+                        if(BindingReport(zone) is {} report && !Write(report))return false;
+                    return true;
+                }catch(Exception ex) when(ex is IOException or InvalidOperationException or UnauthorizedAccessException or TimeoutException){
+                    return false;
+                }
+            }
+        }
+
         public static void ApplyMode(ControllerMode applyMode = ControllerMode.Auto, bool init = false)
         {
             Task.Run(() =>
@@ -927,6 +994,9 @@ namespace GHelper.Ally
 
                 input.Dispose();
 
+                lock(bindingGate){
+                if(!init && (_mode==ControllerMode.Skip ||
+                    _mode!=ControllerMode.Auto && applyMode!=ControllerMode.Auto && applyMode!=_mode))return;
                 if (applyMode != ControllerMode.Auto) _applyMode = applyMode;
 
                 if (init)
@@ -957,6 +1027,7 @@ namespace GHelper.Ally
                 {
                     Thread.Sleep(500);
                     DisableXBoxController(true);
+                }
                 }
 
             });
@@ -1008,7 +1079,7 @@ namespace GHelper.Ally
 
         public void ToggleModeHotkey()
         {
-            if (_applyMode == ControllerMode.Gamepad)
+            if (!ModeRecovery.NextGamepad(_mode==ControllerMode.Gamepad,_mode==ControllerMode.Auto,_applyMode==ControllerMode.Gamepad))
             {
                 SetMode(ControllerMode.Mouse);
 

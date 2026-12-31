@@ -17,6 +17,8 @@ public partial class SettingsForm
         internal required Func<MixChannel,string> Alias;
         internal required Action Commit;
         internal Action CommitSafety=null!;
+        internal Action<int,int> RememberMic=(_,_)=>{};
+        internal Action RestoreMic=()=>{};
         private EventWaitHandle? muteAck;
         private string muteStatus="";
         private bool midiOverflow;
@@ -76,27 +78,88 @@ public partial class SettingsForm
             return members.Length==0?OutputOn():members.All(c=>c.VirtualSource);
         }
         private string Label(string key)=>Data.Labels.GetValueOrDefault(key,key switch{"Aux"=>"Aux 1","Alerts"=>"Aux 2",_=>key});
+        internal string GroupLabel(string key)=>key=="Solo"?"Solo":Label(key);
+        internal Func<bool> PersistAssignment=()=>true;
+        internal Func<MixChannel,string,bool> Verified=(_,_)=>true;
         private Color Tint(string key)=>Data.Accents.TryGetValue(key,out int rgb)?C(rgb):Highlights[Math.Max(0,Array.IndexOf(Sources,key))];
         private int Mask(string key)=>Data.MutedBuses.GetValueOrDefault(key);
         private static int Scope(int mode)=>mode switch{1=>1,2=>2,3=>4,4=>56,_=>63};
         private int MicPlan=>Enumerable.Range(1,5).Where(n=>Allowed("Mic",n)).Sum(n=>1<<n);
         private bool MicHeld=>MicPlan!=0 && (Data.MicSends&MicPlan)==0;
+        internal MicPrivacy? Privacy;
+        internal Func<string?> PrivacyInput=()=>null;
+        internal Action SyncPrivacyInput=()=>{};
+        private string previousPrivacy="";
+        internal void ToggleMicMaster()=>ToggleMute("Mic",0);
+        private bool MicLocked(){
+            if(Privacy?.Held!=true && Mask("Mic")!=63)return false;
+            Notice("Unmute the mixer microphone before changing individual sends.");
+            return true;
+        }
+        private void ToggleMicAudience()
+        {
+            if(MicLocked())return;
+            if(Allowed("Mic",1) && (Data.MicSends&2)!=0 && (Mask("Mic")&2)==0){
+                RememberMic(2,0);
+                ToggleMute("Mic",2);
+                Notice("Mic muted for Audience only");
+                return;
+            }
+            if(!OutputOn() || !BusReady(1)){Notice("Start outputs before enabling Mic Audience");return;}
+            var inputs=Members("Mic");
+            if(inputs.Length!=1){Notice("Select a microphone before enabling Mic Audience");return;}
+            try{
+                if(inputs[0].Muted()){Notice("Windows microphone muted · Unmute in Windows first");return;}
+            }catch(Exception){Notice("Microphone unavailable · Refresh the mixer");return;}
+            Data.Routes["Mic.1"]=true;
+            Data.MicSends|=2;
+            RememberMic(2,2);
+            Data.MutedBuses["Mic"]=Mask("Mic")&~2;
+            CommitSafety();
+            Notice("Mic enabled for Audience only");
+            Redraw();
+        }
+        private bool MicReady(){
+            try{var m=Members("Mic");if(m.Length==1 && !m[0].Muted())return true;}catch{}
+            Notice("Check Windows mic mute and your selected input");return false;
+        }
+        private void ArmSavedMic(){
+            if(!OutputOn()||Members("Mic").Length==0){Notice("Check your microphone and audio devices.");return;}
+            if(MicLocked() || !MicReady())return;
+            Data.MicSends=MicPlan;
+            RememberMic(62,MicPlan & ~Mask("Mic"));
+            CommitSafety();Redraw();
+        }
         private void ToggleMute(string key,int mode,bool hardware=false)
         {
             int bits=Scope(mode),old=Mask(key);
             int next=(old&bits)==bits?old&~bits:old|bits;
-            if(key=="Mic" && mode==0 && MicHeld){
-                if(hardware){
-                    if(OutputOn()){Notice("Confirm the microphone on the Mic strip before enabling saved sends.");return;}
-                    next=bits; // The other process may have live sends. Never arm them blindly.
-                }else{
-                    if(!OutputOn()||Members("Mic").Length==0){Notice("Check your microphone and audio devices.");return;}
-                    Data.MicSends=MicPlan;
-                    next=old==bits?0:old;
+            if(key=="Mic"){
+                if(mode!=0 && MicLocked())return;
+                if(mode==0){
+                    if(Privacy!=null){
+                        if(!Privacy.Held){
+                            if(old!=63)Data.MicBeforeMute=old;
+                            Privacy.Hold();
+                            Data.MutedBuses[key]=63;
+                            SyncPrivacyInput();
+                            CommitSafety();
+                            if(Monitoring())ToggleMonitor();
+                            Notice(Privacy.Status);Redraw();return;
+                        }
+                        if(!Privacy.Release(PrivacyInput)){Notice(Privacy.Status);return;}
+                    }
+                    // Unmuting restores previous exclusions. It never grants permission to capture.
+                    next=old==63?Data.MicBeforeMute??0:63;
+                    Data.MicBeforeMute=old==63?null:old;
                 }
             }
             Data.MutedBuses[key]=next;
+            if(key=="Mic" && mode==0 && old==63)RestoreMic();
             CommitSafety();
+            if(key=="Mic")Notice(mode==0?
+                (Privacy?.Status??(next==63?"Mixer mic muted":"Mixer mic unmuted · Check selected sends")):
+                "Mic · "+new[]{"All","Personal","Audience","Chat","VOD"}[mode]+" only · Other sends unchanged");
             if((bits&1)!=0){
                 if(key=="Mic"){
                     if(Monitoring() && (next&1)!=0)ToggleMonitor();
@@ -107,6 +170,7 @@ public partial class SettingsForm
         }
         private static void TogglePair(MixSnapshot state,string key,float personal)
         {
+            personal=Step(personal);
             state.Draft[key]=personal;
             if(state.Unlinked.Remove(key))
                 state.LinkOffsets[key]=state.Draft.GetValueOrDefault(key+".aud",.5f)-personal;
@@ -118,7 +182,7 @@ public partial class SettingsForm
         private static bool WritePair(MixSnapshot state,string key,bool audience,float value)
         {
             string right=key+".aud";
-            value=Math.Clamp(value,0,1);
+            value=Step(value);
             if(state.Unlinked.Contains(key)){
                 state.Draft[audience?right:key]=value;
                 return !audience;
@@ -127,33 +191,93 @@ public partial class SettingsForm
             // Older profiles have no saved offset. Derive it before the first move.
             // Clamp only the follower, never recompute the gap from clipped levels.
             if(!state.LinkOffsets.TryGetValue(key,out var delta)){
-                delta=state.Draft.GetValueOrDefault(right,.5f)-state.Draft.GetValueOrDefault(key,.5f);
+                delta=state.Draft.GetValueOrDefault(right,.5f)-state.Draft.GetValueOrDefault(key,key=="Cinema"?1f:.5f);
                 state.LinkOffsets[key]=delta;
             }
-            state.Draft[key]=audience?Math.Clamp(value-delta,0,1):value;
-            state.Draft[right]=audience?value:Math.Clamp(value+delta,0,1);
+            state.Draft[key]=audience?Step(value-delta):value;
+            state.Draft[right]=audience?value:Step(value+delta);
             return true;
+        }
+        private static float Step(float level,int ticks=0)=>
+            Math.Clamp(MathF.Round(level*100,MidpointRounding.AwayFromZero)+ticks,0,100)/100;
+        private float Reading(MixChannel input)
+        {
+            if(meters.TryGetValue(input.Key,out var sample))return sample.Level;
+            try{return input.Read();}catch(Exception){return 0;}
+        }
+        private float StripLevel(string key,bool audience)
+        {
+            if(audience)return Data.Draft.GetValueOrDefault(key+".aud",.5f);
+            if(Data.Draft.TryGetValue(key,out var owned))return Step(owned);
+            var members=Members(key);
+            // A pending direct session must not replace the virtual fader with its source trim.
+            if(members.Length!=0 && !Studio(key) && !members.Any(m=>m.VirtualSource))
+                {
+                    if(!initialLevels.TryGetValue(key,out var initial))
+                        initialLevels[key]=initial=Step(members.Max(Reading));
+                    return initial;
+                }
+            return Data.Draft.GetValueOrDefault(key,key=="Cinema"?1f:.5f);
+        }
+        private readonly Dictionary<string,float> initialLevels=new();
+        private string? wheelTarget,lastTarget;
+        private int remainder,lastDirection;
+        private long lastTurn;
+        internal int Relative(string target,int delta,bool wheel)=>Turn(target,delta,wheel,Environment.TickCount64);
+        private int Turn(string target,int delta,bool wheel,long now)
+        {
+            if(wheel){
+                if(wheelTarget!=target)remainder=0;
+                wheelTarget=target;
+                long total=(long)remainder+delta;
+                remainder=(int)(total%120);
+                delta=(int)(total/120);
+                target="wheel:"+target;
+            }
+            if(delta==0)return 0;
+            long elapsed=now-lastTurn;
+            int speed=Data.Accelerate && target==lastTarget && Math.Sign(delta)==lastDirection && elapsed>=0
+                ? elapsed<35?4:elapsed<85?2:1 : 1;
+            lastTurn=now;lastTarget=target;lastDirection=Math.Sign(delta);
+            return (int)Math.Clamp((long)delta*Data.EncoderStep*speed,-100L,100L);
+        }
+        private void Nudge(string key,bool audience,int ticks,bool wheel=false)
+        {
+            ticks=Relative(key+(audience?".aud":".personal"),ticks,wheel);
+            if(ticks==0)return;
+            if(key=="Master"){
+                if(audience){
+                    Data.Draft["Audience"]=Step(Data.Draft.GetValueOrDefault("Audience",1),ticks);
+                    Commit();Redraw();
+                }else if(Inputs.FirstOrDefault(c=>c.Key.StartsWith("master:")) is {} master)
+                    Set("Master",Step(Reading(master),ticks),null);
+            }else Level(key,audience,Step(StripLevel(key,audience),ticks));
         }
         private void Level(string key,bool audience,float v)
         {
-            v=Math.Clamp(v,0,1);
+            v=Step(v);
             bool direct=!Studio(key)&&Members(key).Length>0;
+            float before=StripLevel(key,false);
             if(direct && !Data.Unlinked.Contains(key) && !Data.LinkOffsets.ContainsKey(key))
-                Data.Draft[key]=Members(key).Max(m=>meters.TryGetValue(m.Key,out var sample)?sample.Level:Data.Draft.GetValueOrDefault(key,.5f));
+                Data.Draft[key]=before;
             if(WritePair(Data,key,audience,v) && direct)
-                Set(key,Data.Draft[key],null);
+            {
+                Set(key,Data.Draft[key],null,before);
+            }
             else Commit();
-            Redraw();
+            Notice($"{Label(key)} · {(audience?"Audience":"Personal")} {MathF.Round(v*100)}%");
         }
         internal void HardwareCommand(string command,int value)
         {
             var all=Strips;
+            int pageStart=offset;
             selected=Math.Clamp(selected,0,all.Length-1);
             var key=all[selected];
             switch(command){
                 case "usboverflow":
                     // A missed mute must never expose a live source. Preserve the
                     // listener path, revoke mic consent and require manual recovery.
+                    RememberMic(62,0);
                     Data.MicSends=0;
                     foreach(var source in all)Data.MutedBuses[source]=source=="Mic"?63:Mask(source)|62;
                     CommitSafety();
@@ -163,6 +287,7 @@ public partial class SettingsForm
                 case "overflow":
                     // Selection is indeterminate. Never guess an unmute.
                     midiOverflow=true;
+                    RememberMic(62,0);
                     Data.MicSends=0;
                     foreach(var source in all)Data.MutedBuses[source]=63;
                     CommitSafety();
@@ -173,40 +298,75 @@ public partial class SettingsForm
                 case "stop":if(!Paused())OutputSetup();break;
                 case "mute":ToggleMute("Mic",0,true);break;
                 case "channelmute":ToggleMute(key,Data.Modes.GetValueOrDefault(key),true);break;
-                case "master":
-                    if(Inputs.FirstOrDefault(c=>c.Key.StartsWith("master:")) is {} master)
-                        Set("Master",Math.Clamp(master.Read()+value*.01f,0,1),null);
-                    break;
-                case "audience":Data.Draft["Audience"]=Math.Clamp(Data.Draft.GetValueOrDefault("Audience",1)+value*.01f,0,1);Commit();break;
+                case "master":Nudge("Master",false,value);break;
+                case "audience":Nudge("Master",true,value);break;
                 case "submix":audienceFocus=!audienceFocus;break;
                 case "channel":selected=(all.Length+selected+value)%all.Length;break;
                 case "page":selected=Math.Clamp(offset+value*perPage,0,all.Length-1);offset=Math.Min(selected,Math.Max(0,all.Length-perPage));break;
-                case "gain":
-                    float initial=Data.Draft.GetValueOrDefault(key+(audienceFocus?".aud":""),.5f);
-                    if(!audienceFocus&&!Studio(key))initial=Members(key).Select(c=>c.Read()).DefaultIfEmpty(initial).Max();
-                    Level(key,audienceFocus,initial+value*.01f);
-                    break;
+                case "gain":Nudge(key,audienceFocus,value);break;
             }
             if(selected<offset||selected>=offset+perPage)offset=selected/perPage*perPage;
             focus=all[selected]+(audienceFocus?" audience":" personal");
+            if(pageStart==offset && command is "submix" or "channel"){
+                Invalidate();return;
+            }
             Redraw();
+        }
+        internal Func<bool> SpeakerListener=()=>false;
+        internal Action<bool> SpeakerMonitor=_=>{};
+        private const string SpeakerKey="wx_speaker_mic";
+        private string SpeakerChoice()=>MixerProfileStore.User.Read(SpeakerKey,"");
+        private bool SpeakerQuestion(){
+            var yes=new TaskDialogButton("Monitor mic on speakers");
+            var no=new TaskDialogButton("Keep mic off speakers");
+            var page=new TaskDialogPage{
+                Caption="Audio Mixer",Heading="Hear your mic on speakers?",
+                Text="Speakers can cause loud feedback. Turn the volume down first or use headphones. This only changes what you hear in Audience. Your outgoing mix stays the same. Change this later in Audio Mixer Settings.",
+                Icon=TaskDialogIcon.Warning,AllowCancel=true,Buttons={no,yes},DefaultButton=no
+            };
+            var answer=TaskDialog.ShowDialog(this,page);
+            if(answer!=yes && answer!=no)return false;
+            try{MixerProfileStore.User.Write(SpeakerKey,answer==yes?"1":"0");}
+            catch(Exception){Notice("Could not save choice · Speaker mic stays off");return false;}
+            return answer==yes;
+        }
+        private bool LiveMic(){
+            if(GainFor(Data,"Mic").Live<=0 || Privacy?.Held==true)return false;
+            try{var inputs=Members("Mic");return inputs.Length==1 && !inputs[0].Muted();}
+            catch{return false;}
         }
         private void Listen(bool audience)
         {
             if(!SelectListen(audience)){Notice("Audience preview needs active routing.");return;}
             Redraw();
-            Notice(audience?"Audience · routed sources only · mic requires headphones":"Personal listening");
+            if(!audience){Notice("Personal listening");return;}
+            if(!SpeakerListener()){Notice("Audience · Only sounds sent to your audience");return;}
+            string choice=SpeakerChoice();
+            bool allow=choice=="1" || choice=="" && LiveMic() && SpeakerQuestion();
+            if(IsDisposed || !Data.Preview || !SpeakerListener())return;
+            SpeakerMonitor(allow);
+            Notice(!LiveMic()?"Audience · Mic send is off or muted":allow?"Audience · Hearing mic on speakers":"Audience · Mic off speakers only");
         }
         internal void MixMenu(Action? desktop=null)
         {
             var entries=new List<(string,Action)>{
                 ("Channel levels and profiles…",Options),
-                (Paused()?"Resume routing":"Pause routing for setup",OutputSetup),
+                ($"Volume step · {Data.EncoderStep}% per tick ▾",()=>BeginInvoke((Action)(()=>{
+                    Popup(Enumerable.Range(1,5).Select(step=>((step==Data.EncoderStep?"✓ ":"")+step+"% per tick · 50% → "+(50+step)+"%",
+                        (Action)(()=>{Data.EncoderStep=step;lastTarget=null;Commit();Redraw();}))));
+                }))),
+                ((Data.Accelerate?"✓ ":"")+"Fast turns · 2× or 4× steps",()=>{Data.Accelerate=!Data.Accelerate;lastTarget=null;Commit();Redraw();}),
+                ("Mic on speakers · "+(SpeakerChoice() switch{"1"=>"On","0"=>"Off",_=>"Ask"})+" · Only you…",()=>BeginInvoke((Action)(()=>{
+                    bool allow=SpeakerQuestion();
+                    if(Data.Preview && SpeakerListener())SpeakerMonitor(allow || SpeakerChoice()=="1");
+                    Redraw();
+                }))),
+                (Paused()?"Resume mixer outputs":"Pause mixer outputs",OutputSetup),
                 ("Audio setup…",AudioSetup),
                 ("Windows defaults…",()=>BeginInvoke((Action)DefaultsMenu)),
                 ("Restore Original Windows Audio",RestoreOriginalAudio),
-                ("Style microphone…",()=>EditStrip("Mic")),
-                ("Refresh sessions",Rescan)
+                ("Mic name and colors…",()=>EditStrip("Mic")),
+                ("Refresh app list",Rescan)
             };
 #if !MIXER_DESKTOP
             if(Connections!=null)entries.Add(("Mixer connections…",Connections));
@@ -255,7 +415,7 @@ public partial class SettingsForm
         }
         private string Group(MixChannel channel)=>channel.Key.StartsWith("mic:")?"Mic":
             channel.Key=="cinema"?Data.Groups.GetValueOrDefault(channel.Key,"Music"):
-            Data.Groups.GetValueOrDefault(channel.Key,"Solo");
+            MixerRouting.Group(Data.Rules,Data.Groups,channel.Key,channel.Image);
         private MixChannel[] Members(string source)=>Inputs.Where(c=>Group(c)==source).ToArray();
         internal MixDesk()
         {
@@ -285,7 +445,8 @@ public partial class SettingsForm
             _=>""
         };
         private readonly Dictionary<string,(Rectangle Bounds, Color Color, Rectangle Thumb)> tracks=new();
-        private readonly Dictionary<string,(int Pixels,float Target)> signals=new();
+        private readonly Dictionary<string,float> signals=new();
+        private readonly Dictionary<string,(int L,int R,int A,int B)> paintedLevels=new();
         private readonly Dictionary<string,float> pendingLevels=new();
         private long lastFrame;
         private int sampleFrames;
@@ -294,7 +455,7 @@ public partial class SettingsForm
         private void Visibility()
         {
             bool active=Visible && IsHandleCreated && !Disposing && !IsDisposed;
-            if(!active){ frames.Stop();micMeter.Reset();envelopes.Clear();return; }
+            if(!active){ frames.Stop();ResetLevels();return; }
             lastFrame=sampleStart=System.Diagnostics.Stopwatch.GetTimestamp();
             sampleFrames=0;
             frames.Start();
@@ -317,6 +478,63 @@ public partial class SettingsForm
             pendingLevels.Clear();
         }
         private readonly Dictionary<string,float> fallbackPeaks=[];
+        private void ResetLevels()
+        {
+            micMeter.Reset();
+            envelopes.Clear();
+            stereo.Clear();
+            signals.Clear();
+            paintedLevels.Clear();
+            fallbackPeaks.Clear();
+        }
+        // Keep the two route keys separate even when the monitor changes sides.
+        // Only the visible strips are sampled. Never use an endpoint-wide peak
+        // as a substitute for an individual application's Audience send.
+        internal Func<int,float> AudienceGain=_=>0;
+        internal Func<bool,float> MixPeak=_=>0;
+        private Rectangle selectedMeter;
+        private int selectedPixels;
+        private readonly Dictionary<string,string> audienceKeys=[];
+        private readonly Dictionary<string,string> audienceSources=[];
+        private bool MeterOff(string key)
+        {
+            if(audienceSources.TryGetValue(key,out var group))
+                return !OutputOn() || !Allowed(group,1) || (Mask(group)&2)!=0 ||
+                    group=="Mic" && (Data.MicSends&2)==0 ||
+                    Data.Draft.GetValueOrDefault(key,.5f)<=0 || Data.Draft.GetValueOrDefault("Audience",1)<=0;
+            return MixerMute.Silent(Mask(key),0,key=="Mic" ? !MicHeld || Monitoring() : Allowed(key,0));
+        }
+        private void Merge(string key,(float L,float R,float RmsL,float RmsR) m,float gain)
+        {
+            if(gain<=0 || !float.IsFinite(gain) || m.L+m.R<=0 || !float.IsFinite(m.L+m.R))return;
+            var v=stereo[key];
+            stereo[key]=(Math.Max(v.L,m.L*gain),Math.Max(v.R,m.R*gain),
+                Math.Max(v.A,m.RmsL*gain),Math.Max(v.B,m.RmsR*gain));
+        }
+        private void Tap(string key,string aud,int pid,float personal)
+        {
+            var m=Meter(pid);
+            if(signals.ContainsKey(key))Merge(key,m,personal);
+            if(signals.ContainsKey(aud))Merge(aud,m,AudienceGain(pid));
+        }
+        internal float AudienceLevel(MixChannel input,string source)
+        {
+            if(!OutputOn() || !Allowed(source,1) || (Mask(source)&2)!=0 ||
+               source=="Mic" && (Data.MicSends&2)==0)return 0;
+            float Read(int pid){
+                float gain=AudienceGain(pid);
+                if(gain<=0)return 0;
+                var m=Meter(pid);
+                return Math.Max(m.L,m.R)*gain;
+            }
+            if(source=="System" && SystemOn())return Read(-1);
+            if(input.Key=="cinema")return Read(-2);
+            if(source=="Mic")return Read(0);
+            float peak=0;
+            if(input.Pids!=null)foreach(var pid in input.Pids)peak=Math.Max(peak,Read(pid));
+            return peak;
+        }
+        private static int Pixels(int height,float v)=>(int)(height*Math.Clamp(1+MathF.Log10(Math.Max(.001f,v))/3,0,1));
         private long nextFallback;
         private void Frame()
         {
@@ -335,59 +553,92 @@ public partial class SettingsForm
                     Logger.WriteLine($"Mixer level sampling: {sampleFrames} ticks in {elapsed:F2}s ({sampleFrames/elapsed:F1} Hz)");
                 }
             }
+            if(Privacy!=null && previousPrivacy!=Privacy.Status){previousPrivacy=Privacy.Status;Redraw();}
             if(expires!=0 && Environment.TickCount64>=expires){expires=0;Redraw();}
-            if(Inputs.Count==0||tracks.Count==0)return;
+            int pixelsNow=Pixels(selectedMeter.Width,MixPeak(Data.Preview));
+            if(pixelsNow!=selectedPixels){
+                selectedPixels=pixelsNow;
+                if(!selectedMeter.IsEmpty)Invalidate(selectedMeter);
+            }
+            if(tracks.Count==0)return;
             bool sampleFallback=Environment.TickCount64>=nextFallback;
             if(sampleFallback)nextFallback=Environment.TickCount64+50;
-            foreach(var key in tracks.Keys){signals[key]=(0,0);stereo[key]=default;}
-            foreach(var input in Inputs)
-            {
-                string source=Group(input);
-                if(!signals.TryGetValue(source,out var signal))continue;
-                try
-                {
-                    float peak=0;
-                    if(OutputOn()){
-                        var s=stereo[source];
-                        void Merge(int pid){
-                            var m=Meter(pid);
-                            s=(Math.Max(s.L,m.L),Math.Max(s.R,m.R),Math.Max(s.A,m.RmsL),Math.Max(s.B,m.RmsR));
-                        }
-                        if(source=="Mic")Merge(0);
-                        else if(input.Pids!=null)foreach(int pid in input.Pids)Merge(pid);
-                        stereo[source]=s;
-                    }
-                    var measuredPair=stereo[source];
-                    if(measuredPair.L+measuredPair.R==0 && !(source=="System" && SystemOn())){
-                        if(sampleFallback || !fallbackPeaks.TryGetValue(input.Key,out peak))
-                            fallbackPeaks[input.Key]=peak=input.Peak();
-                    }
-                    if(float.IsFinite(peak)&&peak>signal.Target)signals[source]=(0,Math.Min(peak,1));
-                }
-                catch(Exception){ /* Device removed. The slow scan retires expired sessions. */ }
+            signals.Clear();
+            bool outputOn=OutputOn(),systemOn=SystemOn();
+            foreach(var key in tracks.Keys){
+                stereo[key]=default;
+                if(!MeterOff(key))signals[key]=0;
             }
-            foreach(var (source,track) in tracks)
-            {
-                var peak=signals[source].Target;
-                if(source=="System" && SystemOn()){
-                    var m=Meter(-1);
-                    stereo[source]=(m.L,m.R,m.RmsL,m.RmsR);
-                }
+            if(systemOn && audienceKeys.TryGetValue("System",out var systemKey) &&
+               (signals.ContainsKey("System")||signals.ContainsKey(systemKey)))
+                Tap("System",systemKey,-1,Data.Draft.GetValueOrDefault("System",.5f));
+            foreach(var input in Inputs){
+                string source=Group(input);
+                if(!audienceKeys.TryGetValue(source,out var aud) ||
+                   source=="System" && systemOn ||
+                   !signals.ContainsKey(source) && !signals.ContainsKey(aud))continue;
+                try{
+                    if(!Verified(input,source) || input.Muted()){fallbackPeaks.Remove(input.Key);continue;}
+                    float gain=input.VirtualSource || source=="Mic"?Data.Draft.GetValueOrDefault(source,source=="Cinema"?1f:.5f):1f;
+                    if(input.Key=="cinema"){
+                        Tap(source,aud,-2,gain*input.Read());
+                        // A personal-only movie may continue feeding its isolated virtual
+                        // port while the listener is on Audience. That peak includes trim.
+                        if(gain>0 && Data.Preview && signals.ContainsKey(source) && stereo[source].L+stereo[source].R==0)
+                            signals[source]=Math.Max(signals[source],input.Peak());
+                        continue;
+                    }
+                    if(outputOn){
+                        if(source=="Mic")Tap(source,aud,0,gain);
+                        else if(input.Pids!=null)foreach(int pid in input.Pids)Tap(source,aud,pid,gain);
+                    }
+                    if(!signals.TryGetValue(source,out float signal) ||
+                       outputOn && (input.VirtualSource || source=="Mic") ||
+                       stereo[source].L+stereo[source].R>0)continue;
+                    if(sampleFallback || !fallbackPeaks.TryGetValue(input.Key,out var peak))
+                        fallbackPeaks[input.Key]=peak=input.Peak();
+                    if(float.IsFinite(peak))signals[source]=Math.Max(signal,Math.Clamp(peak*gain,0,1));
+                }catch(Exception){ /* A device was removed between scans. */ }
+            }
+            foreach(var (source,track) in tracks){
                 var pair=stereo[source];
-                if(pair.L+pair.R>0){peak=Math.Max(pair.L,pair.R);Invalidate(track.Bounds);}
+                float peak=Math.Max(signals.GetValueOrDefault(source),Math.Max(pair.L,pair.R));
+                if(!signals.ContainsKey(source) || peak<=0){
+                    if(source=="Mic")micMeter.Reset();
+                    paintedLevels.Remove(source);
+                    if(envelopes.Remove(source))Invalidate(track.Bounds);
+                    continue;
+                }
                 if(source=="Mic")peak=micMeter.Filter(peak,Data.MicFloorDb,dt);
                 // dB scale keeps quiet voices legible. Fast attack and time-based release.
-                float target=peak>.001f ? Math.Clamp(1+MathF.Log10(peak)/3,0,1) : 0;
+                int h=track.Bounds.Height;
+                int limit=MeterLimit(track.Bounds,track.Thumb);
+                float target=MeterPixels(h,limit,peak)/(float)h;
                 float old=envelopes.GetValueOrDefault(source);
-                float current=target>=old ? target : Math.Max(target,old-(float)dt*2.65f);
+                float current=target==0?0:Math.Min(limit/(float)h,Math.Max(target,old-(float)dt*2.65f));
                 envelopes[source]=current;
-                if((int)(old*track.Bounds.Height)!=(int)(current*track.Bounds.Height))
+                var pixels=pair.L+pair.R>0
+                    ?(MeterPixels(h,limit,pair.L),MeterPixels(h,limit,pair.R),MeterPixels(h,limit,pair.A),MeterPixels(h,limit,pair.B))
+                    :(0,0,(int)(current*h),(int)(current*h));
+                if(!paintedLevels.TryGetValue(source,out var last) || last!=pixels){
+                    paintedLevels[source]=pixels;
                     Invalidate(track.Bounds);
+                }
             }
+        }
+        private static int MeterLimit(Rectangle bounds,Rectangle thumb)=>Math.Clamp(bounds.Bottom-thumb.Bottom,0,bounds.Height);
+        // Map already mixed levels into the visible rail below the thumb. A
+        // relative dB scale preserves dynamics even at low fader positions.
+        private static int MeterPixels(int height,int limit,float level)
+        {
+            if(limit<=0 || !float.IsFinite(level) || level<=.001f)return 0;
+            return Pixels(limit,level*height/limit);
         }
         private void PaintMeter(Graphics g,string source,Rectangle bounds,Color color,Rectangle thumb)
         {
-            int height=(int)(envelopes.GetValueOrDefault(source)*bounds.Height);
+            bool silent=MeterOff(source);
+            int limit=MeterLimit(bounds,thumb);
+            int height=silent?0:Math.Min(limit,(int)(envelopes.GetValueOrDefault(source)*bounds.Height));
             using var rail=new SolidBrush(C(0x02071a));
             using var fill=new SolidBrush(color);
             var saved=g.Save();
@@ -397,11 +648,10 @@ public partial class SettingsForm
                 int x=bounds.Left+i*7;
                 g.FillRectangle(rail,x,bounds.Top,3,bounds.Height);
                 var pair=stereo.GetValueOrDefault(source);
-                if(pair.L+pair.R>0){
-                    int Pixels(float v)=>(int)(bounds.Height*Math.Clamp(1+MathF.Log10(Math.Max(.001f,v))/3,0,1));
-                    height=Pixels(i==0?pair.A:pair.B);
-                    int marker=Pixels(i==0?pair.L:pair.R);
-                    if(marker>0)g.FillRectangle(Brushes.White,x,bounds.Bottom-marker,3,2);
+                if(!silent && pair.L+pair.R>0){
+                    height=MeterPixels(bounds.Height,limit,i==0?pair.A:pair.B);
+                    int marker=MeterPixels(bounds.Height,limit,i==0?pair.L:pair.R);
+                    if(marker>0)g.FillRectangle(Brushes.White,x,bounds.Bottom-marker,3,Math.Min(marker,2));
                 }
                 if(height>0)g.FillRectangle(fill,x,bounds.Bottom-height,3,height);
             }
@@ -417,7 +667,7 @@ public partial class SettingsForm
             monitorActive=Monitoring();
             feedState=nextState;
             if(force){
-                meters.Clear();tracks.Clear();signals.Clear();fallbackPeaks.Clear();
+                meters.Clear();tracks.Clear();ResetLevels();
                 if(picked!=null && !Inputs.Any(c=>c.Key==picked))picked=null;
             }
             foreach(var input in Inputs)
@@ -432,10 +682,28 @@ public partial class SettingsForm
             }
             if(changed)Redraw();
         }
-        private void Set(string source, float? level, bool? mute)
+        private readonly Dictionary<string,Dictionary<string,float>> directBalance=[];
+        private void Set(string source, float? level, bool? mute,float? before=null)
         {
             var inputs=source=="Master"?Inputs.Where(a=>a.Key.StartsWith("master:")).ToArray():Members(source);
             if(inputs.Length==0){Notice("Drag an application onto "+source+" first.");return;}
+            Dictionary<string,float>? balance=null;
+            if(level!=null && source!="Master"){
+                // Keep relative app levels, including a deliberately silent app.
+                // Retain the last ratio across a trip to zero and back.
+                var native=inputs.Where(c=>!c.VirtualSource).ToArray();
+                float prior=before??native.Select(Reading).DefaultIfEmpty().Max();
+                directBalance.TryGetValue(source,out var saved);
+                balance=new();
+                foreach(var channel in native){
+                    float current=Data.Levels.GetValueOrDefault(channel.Key)?.Gain??Reading(channel);
+                    // Retain unclipped ratios at both limits, but rebase after a compact app trim.
+                    if(saved!=null && saved.TryGetValue(channel.Key,out var ratio) &&
+                       Math.Abs(Math.Clamp(ratio*prior,0,1)-current)<.00001f)balance[channel.Key]=ratio;
+                    else balance[channel.Key]=prior>0?current/prior:1;
+                }
+                directBalance[source]=balance;
+            }
             foreach(var input in inputs)
             {
                 // The other window may own the router. A personal adjustment must never scale its taps.
@@ -443,7 +711,7 @@ public partial class SettingsForm
                 try
                 {
                     var old=meters.GetValueOrDefault(input.Key);
-                    var gain=level.HasValue?Math.Clamp(level.Value,0,1):old.Level;
+                    var gain=level.HasValue?Math.Clamp(level.Value*(balance?.GetValueOrDefault(input.Key,1)??1),0,1):old.Level;
                     if(level!=null)pendingLevels[input.Key]=gain;
                     bool muted=old.Muted;
                     if(mute!=null){
@@ -451,7 +719,8 @@ public partial class SettingsForm
                         muted=input.Muted();
                     }
                     meters[input.Key]=(gain,muted);
-                    Data.Levels[input.Key]=new(gain,muted);
+                    // OS readings are telemetry. Save only an explicit mixer operation.
+                    if(level!=null)Data.Levels[input.Key]=new(gain,Data.Levels.GetValueOrDefault(input.Key)?.Muted??false);
                 }
                 catch(Exception){Notice("This audio session ended. Refresh the mixer.");}
             }
@@ -461,17 +730,28 @@ public partial class SettingsForm
         internal required Func<MixChannel,string,bool> Redirect;
         internal void Assign(string key,string source)
         {
-            if(source=="Mic"||!Inputs.Any(c=>c.Key==key&&(key.StartsWith("app:")||key=="cinema")))return;
-            Data.Groups[key]=source;
+            if(source!="Solo" && MixerRouting.Port(source)<0 || !Inputs.Any(c=>c.Key==key&&(key.StartsWith("app:")||key=="cinema")))return;
             var input=Inputs.First(c=>c.Key==key);
-            bool direct=false;
-            if(input.Pids is {Length:>0} && Identity(input.Pids[0]) is string path){
-                Data.Rules[path]=source;Data.Groups["exe:"+path]=source;
-                try{direct=!Redirect(input,source);}catch(Exception){direct=true;}
+            if(key!="cinema" && (input.Image==null || input.Pids==null || !input.Pids.Any(pid=>Identity(pid)==input.Image))){
+                Notice("App unavailable · Refresh before assigning");return;
             }
-            ApplyExclusion(input);
+            bool unavailable=false;
+            if(input.Image is string path){
+                MixerRouting.Assign(Data.Rules,Data.Groups,path,source);
+                try{unavailable=!Redirect(input,source);}catch(Exception){unavailable=true;}
+            }
+            foreach(var item in Inputs.Where(c=>c==input || input.Image!=null && c.Image==input.Image)){
+                pendingLevels.Remove(item.Key);
+                Data.Groups[item.Key]=source;
+                ApplyExclusion(item);
+            }
+            ResetLevels();
             picked=null;poolPage=0;
-            Commit();Notice(direct?"Group saved · Windows device switch unavailable":source=="Solo"?"Returned to Applications":"Assigned to "+Label(source));
+            Commit();
+            Notice(!PersistAssignment()?"Assignment not saved · Check mixer profile":
+                unavailable?"Windows device switch unavailable · Check app settings":
+                source=="Solo"?"Returned to Applications":key=="cinema"?"Assigned to "+Label(source):
+                !OutputOn()?"Group saved · Routing inactive":"Checking route to "+Label(source));
         }
         private sealed class MixerMenuRenderer : ToolStripProfessionalRenderer
         {
@@ -563,10 +843,11 @@ public partial class SettingsForm
         {
             void Configure(bool mic)
             {
-                if(mic && Members("Mic").Length==0){Notice("Connect a microphone first.");return;}
+                if(mic && (MicLocked() || !MicReady()))return;
                 foreach(var key in Data.Routes.Keys.Where(k=>k.EndsWith(".2")).ToArray())Data.Routes[key]=false;
                 Data.Routes["Mic.2"]=mic;
                 Data.MicSends=mic && OutputOn()?Data.MicSends|4:Data.MicSends&~4;
+                RememberMic(4, Data.MicSends & 4);
                 CommitSafety();
                 Notice(mic?"Mic Relay only · Select CABLE Output as your chat mic":"Voice Chat Mic routes cleared");
             }
@@ -575,6 +856,7 @@ public partial class SettingsForm
         }
         private void ToggleRoute(string name,int row)
         {
+            if(name=="Mic" && (MicLocked() || (!Allowed(name,row) || (Mask(name)&(1<<row))!=0) && !MicReady()))return;
             if((Mask(name)&(1<<row))!=0){
                 if(row==0 && name!="Mic"){ToggleMute(name,1);return;}
                 Data.MutedBuses[name]=Mask(name)&~(1<<row);CommitSafety();Redraw();return;
@@ -594,6 +876,7 @@ public partial class SettingsForm
             if(name=="Mic"){
                 if(Data.Routes[k] && OutputOn() && Members("Mic").Length>0)Data.MicSends|=1<<row;
                 else Data.MicSends&=~(1<<row);
+                RememberMic(1<<row,Data.MicSends & (1<<row));
             }
             CommitSafety();Redraw();
             if(row==2 && Data.Routes[k] && !ChatAvailable())Notice(OutputOn()?"Check the VB-CABLE chat device.":"Chat unavailable · Check Audio setup.");
@@ -606,9 +889,46 @@ public partial class SettingsForm
         }
         private Bitmap? layer;
         private bool dirty=true;
-        internal void Redraw(){dirty=true;Invalidate();}
-        protected override void OnGotFocus(EventArgs e){base.OnGotFocus(e);Redraw();}
-        protected override void OnLostFocus(EventArgs e){base.OnLostFocus(e);Redraw();}
+        internal void Redraw(){
+            foreach(var source in tracks.Keys)
+                if(MeterOff(source)){
+                    envelopes.Remove(source);stereo.Remove(source);paintedLevels.Remove(source);fallbackPeaks.Clear();
+                    if(source=="Mic")micMeter.Reset();
+                }
+            dirty=true;Invalidate();
+        }
+        protected override void OnGotFocus(EventArgs e){base.OnGotFocus(e);Invalidate();}
+        protected override void OnLostFocus(EventArgs e){base.OnLostFocus(e);Invalidate();}
+        private readonly Dictionary<(int Index,bool Audience),Rectangle> faderBounds=[];
+        private Rectangle submixBounds;
+        private float paintScale;
+        // Controller navigation changes focus, not the mixer layout. Keep
+        // selection out of the cached layer, including the submix switch.
+        private void PaintSelection(Graphics g,Rectangle clip)
+        {
+            int P(int n)=>Math.Max(1,(int)Math.Round(n*paintScale));
+            if(clip.IntersectsWith(submixBounds)){
+                bool large=submixBounds.Width>P(90);
+                using var font=new Font(large?"Segoe UI":"Segoe UI Semibold",P(large?12:11),
+                    large?FontStyle.Bold:FontStyle.Regular,GraphicsUnit.Pixel);
+                HudDrawing.Surface(g,submixBounds,P(7),Face,Edge,audienceFocus);
+                TextRenderer.DrawText(g,audienceFocus?"Edit Audience":"Edit Personal",font,submixBounds,
+                    Color.White,TextFormatFlags.VerticalCenter|TextFormatFlags.HorizontalCenter|
+                    TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix|TextFormatFlags.SingleLine|TextFormatFlags.NoPadding);
+            }
+            if(faderBounds.TryGetValue((selected,audienceFocus),out var track) &&
+                track.Width>2 && track.Height>2 && track.IntersectsWith(clip)){
+                int radius=Math.Min(P(8),(Math.Min(track.Width,track.Height)-1)/2);
+                using var outline=new Pen(Ink,1.5f);
+                g.SmoothingMode=SmoothingMode.AntiAlias;
+                g.DrawRoundedRectangle(outline,new Rectangle(track.X,track.Y,track.Width-1,track.Height-1),new Size(radius,radius));
+            }
+            if(!Focused || focus==null || zones.FirstOrDefault(z=>z.Name==focus) is not {} current)return;
+            using var glow=new SolidBrush(Color.FromArgb(adjust?66:40,adjust?Color.Gold:Aqua));
+            if(focus is not ("Listen Personal" or "Listen Audience"))g.FillRectangle(glow,current.R);
+            using var marker=new SolidBrush(adjust?Color.Gold:Aqua);
+            g.FillEllipse(marker,current.R.Left+1,current.R.Top+current.R.Height/2-2,4,4);
+        }
         protected override void OnPaint(PaintEventArgs e)
         {
             if(Width<1||Height<1)return;
@@ -619,7 +939,7 @@ public partial class SettingsForm
             if(layer==null || layer.Size!=ClientSize)
             {
                 layer?.Dispose();
-                layer=new Bitmap(Width,Height);
+                layer=new Bitmap(Width,Height,System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
                 dirty=true;
             }
             if(dirty)
@@ -632,12 +952,19 @@ public partial class SettingsForm
             var clip=e.ClipRectangle;
             if(clip.Width<=0 || clip.Height<=0)return;
             g.DrawImage(layer,clip,clip,GraphicsUnit.Pixel);
+            PaintSelection(g,clip);
+            if(selectedMeter.IntersectsWith(clip) && selectedPixels>0){
+                using var brush=new SolidBrush(Data.Preview?C(0xd5adff):Aqua);
+                g.FillRectangle(brush,selectedMeter.X,selectedMeter.Y,Math.Min(selectedPixels,selectedMeter.Width),selectedMeter.Height);
+            }
             foreach(var (source,track) in tracks)
-                if(track.Bounds.IntersectsWith(clip) && !dragging)PaintMeter(g,source,track.Bounds,track.Color,track.Thumb);
+                if(track.Bounds.IntersectsWith(clip))PaintMeter(g,source,track.Bounds,track.Color,track.Thumb);
         }
         private void DrawDesk(Graphics g)
         {
-            tracks.Clear();
+            tracks.Clear();audienceKeys.Clear();audienceSources.Clear();
+            selectedMeter=Rectangle.Empty;
+            faderBounds.Clear();
             g.Clear(BackColor);
             if(Width<250||Height<290)return;
             g.SmoothingMode=SmoothingMode.AntiAlias;
@@ -645,6 +972,7 @@ public partial class SettingsForm
             int w=Width,h=Height;
             bool wide=(Expanded || !Side) && w>=680 && h>=510;
             float scale=Math.Clamp(Math.Min(w/520f,h/600f),.84f,wide?1.12f:Math.Max(.9f,DeviceDpi/96f));
+            paintScale=scale;
             int P(int n)=>Math.Max(1,(int)Math.Round(n*scale));
             using var normal=new Font("Segoe UI Semibold",P(12),FontStyle.Regular,GraphicsUnit.Pixel);
             using var small=new Font("Segoe UI Semibold",P(11),FontStyle.Regular,GraphicsUnit.Pixel);
@@ -707,7 +1035,10 @@ public partial class SettingsForm
                 bool mic=input.Key.StartsWith("mic:");
                 if(picked==input.Key || mic)Accent(r,picked==input.Key?Aqua:color,4,picked==input.Key);
                 Box(new(r.Left+3,r.Top+r.Height/2-P(5),P(2),P(10)),color);
-                TextIn(mic?input.Name:ShortName(input),new(r.Left+9,r.Y,r.Width-10-(mic?17:0),r.Height),Ink,small,true);
+                string tag=mic?input.Name:ShortName(input);
+                bool blocked=meters.TryGetValue(input.Key,out var actual) && (actual.Muted || actual.Level<=0);
+                if(blocked)tag=(actual.Muted?(mic?"PC muted":"Muted"):"0%")+" · "+tag;
+                TextIn(tag,new(r.Left+9,r.Y,r.Width-10-(mic?17:0),r.Height),blocked?C(0xffd080):Ink,small,true);
                 if(mic){TextIn("⌄",new(r.Right-19,r.Y,17,r.Height),Aqua,keyFont);Add(r,"Mic input",()=>DeviceMenu(-1));}
                 else Add(r,"app "+input.Key,()=>{picked=picked==input.Key?null:input.Key;Redraw();},app:input.Key);
             }
@@ -735,7 +1066,8 @@ public partial class SettingsForm
             int right=Standalone?w:w-P(184);
             int toolbar=right-P(all.Length>visible?65:5);
             int micWidth=Math.Max(50,Math.Min(P(150),toolbar/2));
-            Key(new(micWidth+4,0,Math.Min(P(135),toolbar-micWidth-4),top-1),audienceFocus?"Edit Audience":"Edit Personal","Control submix",()=>HardwareCommand("submix",0),audienceFocus);
+            submixBounds=new(micWidth+4,0,Math.Min(P(135),toolbar-micWidth-4),top-1);
+            Add(submixBounds,"Control submix",()=>HardwareCommand("submix",0));
 
             Key(new(1,0,micWidth,top-1),FilterActive()?"Mic filter · ON":"Mic filter","Microphone noise removal",()=>{Filter();Redraw();},FilterActive());
             if(all.Length>visible){
@@ -755,7 +1087,7 @@ public partial class SettingsForm
                 int x=card.Left,y=card.Top,cw=card.Width;
                 stripTargets.Add((card,name));
                 bool hover=dragging && card.Contains(pointer) && (MovingStrip!=null || name!="Mic");
-                Box(card,C(0x0c1630),hover || focus=="Channel "+name?color:Edge);
+                Box(card,C(0x0c1630),hover?color:Edge);
                 Box(new(x+1,y+1,cw-2,P(29)),Color.FromArgb(32,color));
                 if(name!="Mic")drops.Add((card,name));
                 var heading=new Rectangle(x,y,cw,P(30));
@@ -775,7 +1107,7 @@ public partial class SettingsForm
                 Box(new(x+P(9),y+heading.Height-P(3),cw-P(18),P(2)),color);
                 var members=Members(name);
                 var readings=members.Where(m=>meters.ContainsKey(m.Key)).Select(m=>meters[m.Key]).ToArray();
-                float gain=Studio(name)||readings.Length==0?Data.Draft.GetValueOrDefault(name,0.5f):readings.Max(m=>m.Level);
+                float gain=StripLevel(name,false);
                 bool quiet=readings.Length>0&&readings.All(m=>m.Muted);
                 int foot=card.Bottom-P(28);
                 int room=foot-heading.Bottom-P(83);
@@ -788,31 +1120,36 @@ public partial class SettingsForm
                     int spread=wide?Math.Min(cw/4,P(30)):cw/4;
                     var track=new Rectangle(x+cw/2+(audience?spread:-spread)-fw/2,heading.Bottom+P(4),fw,end-heading.Bottom-P(4));
                     int cx=track.Left+track.Width/2;
-                    bool muted=(name=="Mic" && audience && (Data.MicSends&2)==0) || (Mask(name)&(audience?2:1))!=0 || (audience?!Allowed(name,1):name=="Mic"?quiet:!Allowed(name,0));
+                    bool muted=(name=="Mic" && audience && ((Data.MicSends&2)==0 || quiet || !OutputOn() || !BusReady(1) || Privacy?.Held==true)) || (Mask(name)&(audience?2:1))!=0 || (audience?!Allowed(name,1):name=="Mic"?quiet:!Allowed(name,0));
+                    if(name=="Mic" && !audience)muted=Mask(name)==63;
                     HudDrawing.Surface(g,track,P(8),C(0x071229),Color.Transparent);
-                    Accent(track,Array.IndexOf(all,name)==selected && audienceFocus==audience?Ink:audience?Edge:color,P(8));
+                    faderBounds[(Array.IndexOf(all,name),audience)]=track;
+                    Accent(track,audience?Edge:color,P(8));
                     int a=track.Top+P(9),b=track.Bottom-P(38);
                     int length=Math.Max(1,b-a);
-                    float value=audience?Data.Draft.GetValueOrDefault(name+".aud",.5f):gain;
+                    float value=audience?StripLevel(name,true):gain;
                     foreach(int delta in new[]{-4,3})
                     {
                         Box(new(cx+delta,a,3,length),C(0x02071a));
                     }
-                    int thumb=b-(int)(Math.Clamp(value,0,1)*length);
+                    int thumb=b-(int)Math.Round(Math.Clamp(value,0,1)*length);
                     var handle=new Rectangle(track.Left+3,thumb-P(5),fw-6,P(10));
-                    if(!audience)
-                    {
-                        var bars=new Rectangle(cx-4,a,10,length);
-                        tracks[name]=(bars,color,handle);
-                        // Live levels are composited over the cached strip, excluding its handle.
+                    string barKey=name;
+                    if(audience){
+                        barKey=name+".aud";
+                        audienceKeys[name]=barKey;
+                        audienceSources[barKey]=name;
                     }
+                    tracks[barKey]=(new Rectangle(cx-4,a,10,length),audience?C(0xd5adff):color,handle);
                     HudDrawing.Surface(g,handle,P(4),audience?Dim:color,Color.White);
                     Box(new(handle.Left+4,thumb,Math.Max(2,handle.Width-8),1),Face);
                     string id=name+(audience?" audience":" personal");
                     void Fader(Point p)
                     {
                         selected=Array.IndexOf(all,name);audienceFocus=audience;
-                        float v=Math.Clamp((b-p.Y)/(float)length,0,1);
+                        bool grab=Capture && handle.Contains(origin);
+                        float v=grab?(p.Y==origin.Y?value:Step(value+(origin.Y-p.Y)/(float)length)):Step((b-p.Y)/(float)length);
+                        if(v==StripLevel(name,audience))return;
                         Level(name,audience,v);
                     }
                     Add(new(track.Left,track.Top,fw,track.Height-P(31)),id,()=>{adjust=!adjust;Redraw();},Fader);
@@ -820,7 +1157,13 @@ public partial class SettingsForm
                     HudDrawing.Surface(g,mute,P(6),Face,Color.Transparent);
                     using var pen=new Pen(muted?C(Data.Leds.GetValueOrDefault(name,Red.ToArgb())):audience?Dim:color,1.8f);
                     int cy=mute.Top+mute.Height/2;
-                    if(audience)
+                    if(name=="Mic" && !audience){
+                        g.DrawEllipse(pen,cx-3,cy-10,6,11);
+                        g.DrawArc(pen,cx-7,cy-8,14,13,0,180);
+                        g.DrawLine(pen,cx,cy+5,cx,cy+10);
+                        g.DrawLine(pen,cx-5,cy+10,cx+5,cy+10);
+                    }
+                    else if(audience)
                     {
                         g.DrawEllipse(pen,cx-2,cy-2,4,4);
                         foreach(int r in new[]{6,10}){g.DrawArc(pen,cx-r,cy-r,2*r,2*r,-48,96);g.DrawArc(pen,cx-r,cy-r,2*r,2*r,132,96);}
@@ -831,7 +1174,9 @@ public partial class SettingsForm
                         g.DrawRectangle(pen,cx-9,cy-1,3,7);g.DrawRectangle(pen,cx+6,cy-1,3,7);
                     }
                     if(muted)g.DrawLine(pen,cx-10,cy-10,cx+10,cy+10);
-                    Add(mute,"Mute "+id,()=>{if((Mask(name)&(audience?2:1))!=0)ToggleMute(name,audience?2:1);else ToggleRoute(name,audience?1:0);});
+                    if(name=="Mic" && !audience)Add(mute,"Mute Mic all sends",ToggleMicMaster);
+                    else if(name=="Mic")Add(mute,"Mute Mic audience",ToggleMicAudience);
+                    else Add(mute,"Mute "+id,()=>ToggleMute(name,audience?2:1));
                 }
                 var link=new Rectangle(x+cw/2-P(28),end,P(56),P(21));
                 bool linked=!Data.Unlinked.Contains(name);
@@ -869,8 +1214,9 @@ public partial class SettingsForm
                 int split=P(23);
                 Key(new(x+3,foot+1,split,P(23)),"⌄","Mute mode "+name,()=>
                     Popup(modes.Select((m,k)=>(m,(Action)(()=>{Data.Modes[name]=k;Commit();Redraw();})))));
-                Key(new Rectangle(x+split+6,foot+1,cw-split-9,P(23)),((name=="Mic"&&mode==0&&MicHeld)||(Mask(name)&Scope(mode))==Scope(mode))?"Unmute":modes[mode],"Mute mode action "+name,()=>{
-                    ToggleMute(name,mode);
+                bool arm=name=="Mic"&&mode==0&&MicHeld&&Mask(name)!=63;
+                Key(new Rectangle(x+split+6,foot+1,cw-split-9,P(23)),arm?"Enable":name=="Mic"&&mode==0&&Privacy!=null&&!Privacy.Held?"Mute PC":(Mask(name)&Scope(mode))==Scope(mode)?"Unmute":modes[mode],"Mute mode action "+name,()=>{
+                    if(arm)ArmSavedMic();else ToggleMute(name,mode);
                 });
             }
             int px=gap+col*visible;
@@ -896,6 +1242,9 @@ public partial class SettingsForm
                         var button=new Rectangle(w/2+(side-1)*half+2,master+(deviceBlock-P(44))/2,half-4,P(44));
                         var tone=audience?C(0xd5adff):Aqua;
                         if(selected){
+                            var rail=new Rectangle(button.Left+P(7),button.Top+P(4),Math.Max(1,button.Width-P(14)),P(3));
+                            if(rail!=selectedMeter)selectedPixels=Pixels(rail.Width,MixPeak(audience));
+                            selectedMeter=rail;
                             Accent(button,tone,P(8),bright:true,listening:true);
                             using var stripe=new Pen(tone,P(3)){StartCap=LineCap.Round,EndCap=LineCap.Round};
                             g.DrawLine(stripe,button.Left+button.Width/3,button.Bottom-P(6),
@@ -906,14 +1255,14 @@ public partial class SettingsForm
                     }
                 }
                 int rowTop=master+(deviceBlock-P(54))/2;
-                float level=personal && output!=null?meters.GetValueOrDefault(output.Key).Level:Data.Draft.GetValueOrDefault("Audience",1);
+                float level=personal?(output!=null?Reading(output):0):Data.Draft.GetValueOrDefault("Audience",1);
                 int inset=personal?Math.Min(width-P(80),Math.Max(width/2,P(138))):P(12);
                 if(personal)
                 {
                     inset=Math.Max(width/2,inset);
-                    TextIn("Saved listening devices",new(x+P(2),captionTop,width-P(4),P(19)),Aqua,wide?keyFont:small,true);
+                    TextIn(Data.Preview?"Hearing Audience":"Hearing Personal",new(x+P(2),captionTop,width-P(4),P(19)),Aqua,wide?keyFont:small,true);
                 }
-                TextIn((personal?inset>P(133)?"Personal Mix":"Personal":"Audience Mix")+"  "+(int)Math.Round(level*100)+"%",new(x+inset,rowTop,width-inset,P(22)),Ink,wide?normal:small,true);
+                TextIn((personal?inset>P(133)?"My volume":"Volume":"Audience Mix")+"  "+(int)Math.Round(level*100)+"%",new(x+inset,rowTop,width-inset,P(22)),Ink,wide?normal:small,true);
                 var r=new Rectangle(x,rowTop+P(22),width,P(32));
                 if(personal){
                     for(int n=0;n<2;n++){
@@ -931,10 +1280,14 @@ public partial class SettingsForm
                 var bar=new Rectangle(x+inset+4,r.Y,width-inset-10,r.Height);
                 int mid=r.Top+r.Height/2;
                 Box(new(bar.Left,mid-3,bar.Width,6),Edge);
-                Box(new(bar.Left,mid-3,(int)(bar.Width*level),6),personal?Aqua:C(0xb88cff));
-                Box(new(bar.Left+(int)(bar.Width*level)-3,mid-9,6,18),Ink,Edge);
+                int filled=(int)Math.Round(bar.Width*level);
+                Box(new(bar.Left,mid-3,filled,6),personal?Aqua:C(0xb88cff));
+                Box(new(bar.Left+filled-3,mid-9,6,18),Ink,Edge);
                 Add(bar,personal?"Listening volume":"Audience volume",()=>{adjust=!adjust;Redraw();},p=>{
-                    float v=Math.Clamp((p.X-bar.Left)/(float)Math.Max(1,bar.Width),0,1);
+                    bool grab=Capture && Math.Abs(origin.X-bar.Left-filled)<=3;
+                    float current=personal?(output!=null?Reading(output):0):Data.Draft.GetValueOrDefault("Audience",1);
+                    float v=grab?(p.X==origin.X?level:Step(level+(p.X-origin.X)/(float)Math.Max(1,bar.Width))):Step((p.X-bar.Left)/(float)Math.Max(1,bar.Width));
+                    if(current==v)return;
                     if(personal)Set("Master",v,null);else{Data.Draft["Audience"]=v;Commit();Redraw();}
                 });
             }
@@ -1018,8 +1371,8 @@ public partial class SettingsForm
                 Accent(pool,Aqua,P(8),dragging && pool.Contains(pointer));
                 drops.Add((pool,"Solo"));
                 TextIn("Applications",new(pool.X+6,pool.Y,P(79),appHeight),Ink,small,true);
-                var apps=Inputs.Where(c=>(c.Key.StartsWith("app:")||c.Key=="cinema") && Group(c)=="Solo")
-                    .OrderBy(Alias,StringComparer.CurrentCultureIgnoreCase).ToArray();
+                var apps=Inputs.Where(c=>c.Key=="cinema" || c.Key.StartsWith("app:") && Group(c)=="Solo")
+                    .OrderBy(c=>c.Key!="cinema").ThenBy(Alias,StringComparer.CurrentCultureIgnoreCase).ToArray();
                 if(apps.Length==0)
                     TextIn(Inputs.Any(c=>c.Key.StartsWith("app:")||c.Key=="cinema")?"All apps assigned":"Play audio in a game or browser to see it here.",
                         new(appX+3,appY,appWidth-6,chipHeight),Dim,small,true);
@@ -1041,16 +1394,9 @@ public partial class SettingsForm
                 }
             }
             bool exclusive=feedState.StartsWith("Device in exclusive use",StringComparison.Ordinal);
-            string warning=muteStatus!=""?muteStatus:midiOverflow?"MIDI overloaded · Sends muted · Reconnect MIDI":"";
-            TextIn(warning!=""?warning:exclusive?"Device in exclusive use · Close the other audio app":Environment.TickCount64<expires?message:!route?health:MicHeld?"Mic muted · Use Unmute on the Mic strip for saved sends":wide?"":feedState,new(5,limit,w-10,h-limit),exclusive||warning!=""?C(0xffd080):Aqua,small,true);
-            if(Focused && focus!=null && zones.FirstOrDefault(z=>z.Name==focus) is { } current)
-            {
-                // Preserve controller focus with light only, without a second outline.
-                using var glow=new SolidBrush(Color.FromArgb(adjust?66:40,adjust?Color.Gold:Aqua));
-                if(focus is not ("Listen Personal" or "Listen Audience"))g.FillRectangle(glow,current.R);
-                using var marker=new SolidBrush(adjust?Color.Gold:Aqua);
-                g.FillEllipse(marker,current.R.Left+1,current.R.Top+current.R.Height/2-2,4,4);
-            }
+            string warning=muteStatus!=""?muteStatus:midiOverflow?"MIDI overloaded · Sends muted · Reconnect MIDI":
+                feedState.Contains("Route pending",StringComparison.Ordinal) || feedState.StartsWith("External sends paused",StringComparison.Ordinal)?feedState:"";
+            TextIn(warning!=""?warning:exclusive?"Device in exclusive use · Close the other audio app":Environment.TickCount64<expires?message:Privacy?.Held==true?Privacy.Status:Mask("Mic")==63?MicPrivacy.Local:!route?health:MicHeld?"Mic sends off · Use Enable on the Mic strip for saved sends":wide?"":feedState,new(5,limit,w-10,h-limit),exclusive||warning!=""?C(0xffd080):Aqua,small,true);
             if(MovingStrip is string lifted)
             {
                 var ghost=new Rectangle(Math.Clamp(pointer.X-45,0,w-90),Math.Clamp(pointer.Y-15,0,h-30),90,30);
@@ -1064,6 +1410,13 @@ public partial class SettingsForm
             }
         }
         private Zone? Hit(Point p)=>zones.LastOrDefault(z=>z.R.Contains(p));
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            if(Hit(e.Location) is not {Slide:not null} z){base.OnMouseWheel(e);return;}
+            if(e is HandledMouseEventArgs handled)handled.Handled=true;
+            Nudge(z.Name.EndsWith("volume")?"Master":z.Name[..z.Name.LastIndexOf(' ')],
+                z.Name.Contains("audience",StringComparison.OrdinalIgnoreCase),e.Delta,true);
+        }
         protected override void OnMouseDown(MouseEventArgs e)
         {
             if(e.Button!=MouseButtons.Left)return;
@@ -1109,19 +1462,13 @@ public partial class SettingsForm
         public bool Adjust(int direction)
         {
             var z=zones.FirstOrDefault(z=>z.Name==focus);
-            if(z==null){focus=zones.FirstOrDefault()?.Name;Redraw();return true;}
+            if(z==null){focus=zones.FirstOrDefault()?.Name;Invalidate();return true;}
             if(adjust && z.Slide!=null)
             {
                 int inc=direction is 1 or 8?1:-1;
                 bool master=z.Name.EndsWith("volume");
                 bool audience=z.Name.Contains("audience",StringComparison.OrdinalIgnoreCase);
-                string name=z.Name.Split(' ')[0];
-                var member=master?Inputs.FirstOrDefault(c=>c.Key.StartsWith("master:")):Members(name).FirstOrDefault();
-                float gain=member!=null && (master || !Studio(name))?meters.GetValueOrDefault(member.Key).Level:Data.Draft.GetValueOrDefault(name,.5f);
-                if(audience)gain=Data.Draft.GetValueOrDefault(master?"Audience":name+".aud",master?1:gain);
-                gain=Math.Clamp(gain+inc*.03f,0,1);
-                if(master)z.Slide(new(z.R.Left+(int)(gain*z.R.Width),0));
-                else Level(name,audience,gain);
+                Nudge(master?"Master":z.Name[..z.Name.LastIndexOf(' ')],audience,inc);
                 return true;
             }
             bool vertical=direction is 1 or 2;
@@ -1132,7 +1479,7 @@ public partial class SettingsForm
                 .Where(t=>(vertical?t.dy:t.dx)*sign>4)
                 .OrderBy(t=>vertical?Math.Abs(t.dy)+Math.Abs(t.dx)*3:Math.Abs(t.dx)+Math.Abs(t.dy)*3).FirstOrDefault();
             if(next.a==null)return false;
-            focus=next.a.Name;Redraw();return true;
+            focus=next.a.Name;Invalidate();return true;
         }
         protected override void OnKeyDown(KeyEventArgs e)
         {

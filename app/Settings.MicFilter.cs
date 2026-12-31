@@ -24,10 +24,45 @@ public partial class SettingsForm
     private MicStream? voiceFilter;
     private EventWaitHandle? relayLease;
     private string? filterInput,filterOutput,preferredMic;
+    private int filterMask;
+    private readonly MicPrivacy privacy=new();
+    private sealed class WindowsMicSwitch:IMicSwitch
+    {
+        private readonly MMDevice input;
+        private readonly AudioEndpointVolume volume;
+        private readonly Guid token=Guid.NewGuid();
+        private volatile bool external;
+        public string Id {get;}
+        public bool Muted {get=>volume.Mute;set=>volume.Mute=value;}
+        public bool ChangedExternally=>external;
+        internal WindowsMicSwitch(string id){
+            using var devices=new MMDeviceEnumerator();
+            input=devices.GetDevice(id);
+            try{
+                if(!IsMic(input)||input.State!=DeviceState.Active||input.ID!=id)throw new InvalidOperationException();
+                Id=id;volume=input.AudioEndpointVolume;volume.NotificationGuid=token;
+                volume.OnVolumeNotification+=Observe;
+            }catch{input.Dispose();throw;}
+        }
+        private void Observe(AudioVolumeNotificationData data){
+            if(data.EventContext!=token && !data.Muted)external=true;
+        }
+        public void Dispose(){try{volume.OnVolumeNotification-=Observe;}finally{input.Dispose();}}
+    }
+    private string? CurrentPrivacyInput(){
+        using var inputs=new MMDeviceEnumerator();
+        return ResolveMic(inputs,preferredMic);
+    }
+    private void SyncPrivacy(){
+        if(privacy.Held)privacy.Sync(CurrentPrivacyInput,id=>new WindowsMicSwitch(id));
+    }
     private void ChooseMicrophone(string? id)
     {
+        if (!string.Equals(preferredMic,id,StringComparison.OrdinalIgnoreCase))
+            MixerProfileStore.User.Write("wx_mic_resume","null");
         MixerProfileStore.User.Write("wx_mic_device",id??"");
         preferredMic=id;
+        SyncPrivacy();
     }
     internal static int EndpointKind(MMDevice d)
     {
@@ -71,11 +106,12 @@ public partial class SettingsForm
             relayLease?.Dispose();
             relayLease=null;
             filterOutput=null;
+            filterMask=0;
             Disposed-=DisposeVoice;
         }
     }
     private void DisposeVoice(object? sender,EventArgs e)=>StopVoice();
-    private void ShowMicFilter(Form owner)
+    private void ShowMicFilter(Form owner,Func<int> micMask)
     {
         using var dialog=new RForm { Text="Mic filter",ClientSize=new Size(540,475) };
         using var devices=new MMDeviceEnumerator();
@@ -94,8 +130,8 @@ public partial class SettingsForm
             foreach(var d in devices.EnumerateAudioEndPoints(DataFlow.Render,DeviceState.Active))
             using(d)
             {
-                if(!d.FriendlyName.StartsWith("Voicemeeter ",StringComparison.OrdinalIgnoreCase) &&
-                   !d.FriendlyName.StartsWith("CABLE Input",StringComparison.OrdinalIgnoreCase))continue;
+                if(MixerSystemEndpoint.Identify(d.DeviceFriendlyName,d.FriendlyName)<0 &&
+                   !CreatorFeeds.IsPort(d.FriendlyName,CreatorFeeds.ChatDevice))continue;
                 sink.Items.Add(d.FriendlyName);outputs.Add(d.ID);
             }
         }
@@ -129,7 +165,9 @@ public partial class SettingsForm
         Put(CreateHudLabel("Input",9,HudText),16,180,84,24);Put(before,104,185,418,13);
         Put(CreateHudLabel("Filtered",9,HudText),16,211,84,24);Put(after,104,216,418,13);
         Put(CreateHudLabel("Output",10,HudText),16,245,490,24);Put(sink,16,271,506,34);
-        Put(status,16,312,506,83);Put(start,16,403,335,48);Put(stop,360,403,162,48);
+        Put(status,16,309,506,52);
+        Put(CreateHudLabel("Choose CABLE Output in chat. Mute PC affects this mic in other apps. Audience mute affects the stream only.",9,HudText),16,361,506,42);
+        Put(start,16,403,335,48);Put(stop,360,403,162,48);
         var inDb=CreateHudLabel("—",9,HudMuted);
         var outDb=CreateHudLabel("—",9,HudMuted);
         before.Width=after.Width=319;
@@ -170,14 +208,18 @@ public partial class SettingsForm
             try
             {
                 var outputId=outputs[sink.SelectedIndex];
+                using var destination=outputId==null?null:devices.GetDevice(outputId);
+                int scope=CreatorFeeds.RelayMask(destination?.FriendlyName);
+                if(MixerMute.BlockFilter(micMask(),scope)){
+                    status.Text="Microphone muted. Check the Mic strip before starting.";return;
+                }
                 if(!MixerOutputLease.Shared.TryAcquireRelay(outputId,out relayLease))
                 {
                     status.Text="Another audio route is active. Use Voice Chat Mic in the active mixer or stop routing first. Private test remains available.";
                     return;
                 }
-                filterInput=ids[source.SelectedIndex];filterOutput=outputId;
+                filterInput=ids[source.SelectedIndex];filterOutput=outputId;filterMask=scope;
                 using var mic=devices.GetDevice(filterInput);
-                using var destination=filterOutput==null?null:devices.GetDevice(filterOutput);
                 if(destination!=null && mic.DeviceFriendlyName==destination.DeviceFriendlyName)
                     throw new InvalidOperationException("Feedback risk");
                 voiceFilter=new MicStream();

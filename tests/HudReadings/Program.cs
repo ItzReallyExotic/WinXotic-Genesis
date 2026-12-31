@@ -12,6 +12,64 @@ internal sealed class Harness : Form
     [STAThread]
     static int Main(string[] args)
     {
+        if (args.Contains("--home-tiles"))
+        {
+            int cases = 0;
+            foreach (int dpi in new[] { 96, 120, 144, 168, 192 })
+            foreach (int panel in new[] { 600, 720, 800, 900, 1046, 1080, 1200, 1440, 2160 })
+            foreach (int edge in new[] { -500, 0, 120, 400, 650, 730, 1000, 1500 })
+            {
+                int top = 137 * dpi / 96, controls = 159 * dpi / 96;
+                int available = panel - top - 100 * dpi / 96;
+                int height = RouteLayout.CinemaHeight(panel, top, edge, controls, available, 90 * dpi / 96);
+                if (height <= controls || height > Math.Max(controls+1,available))
+                    throw new Exception("Cinema escaped its allocated space");
+                if (panel == 1046 && dpi == 96 && edge == 650 && top + height - controls != 680)
+                    throw new Exception("Cinema default edge");
+                cases++;
+            }
+            Console.WriteLine($"PASS {cases} Cinema dock bounds");
+            if (RouteLayout.PreviewZoom(320,240) * 294 < 320 || RouteLayout.PreviewZoom(480,356) * 460 < 480 ||
+                RouteLayout.PreviewZoom(1920,1080) != 1 || RouteLayout.PreviewZoom(0,0) != 1)
+                throw new Exception("Legacy video border coverage");
+            foreach (int dpi in new[] { 96, 120, 144, 168, 192 })
+            foreach (int screen in new[] { 720, 800, 900, 1080, 1200, 1440 })
+            for (int count = 1; count <= 101; count++)
+            {
+                int chrome = 40 * dpi / 96;
+                int available = screen - 260 * dpi / 96;
+                int width = RouteLayout.PanelWidth(575, 6) * dpi / 96;
+                if (width != 698 * dpi / 96) throw new Exception("Panel changed width");
+                var (capacity, height) = RouteLayout.HomeGrid(available, chrome, width, dpi);
+                const int columns = RouteLayout.HomeColumns;
+                int rows = capacity / columns;
+                if (height + chrome != available || rows < 1 || columns != 3)
+                    throw new Exception("Shelf gap, overflow or reordered top row");
+                if (height * 96 >= 760 * dpi && rows < 4) throw new Exception("Fixed row limit");
+                int mediaHeight = height / rows - (32 * dpi + 48) / 96;
+                int mediaWidth = (width - 110 * dpi / 96) / columns;
+                if (rows > 1 && mediaHeight + 2 < mediaWidth * 9 / 16) throw new Exception("Preview compressed");
+                if (screen == 1080 && dpi == 96 && (mediaWidth < 195 || mediaHeight < 120))
+                    throw new Exception("Small Ally preview");
+                int start = 0;
+                var seen = new HashSet<int>();
+                for (int step = 0; step < count; step++)
+                {
+                    var window = RouteLayout.HomeWindow(start, count, capacity);
+                    if (window.Distinct().Count() != Math.Min(count, capacity)) throw new Exception("Duplicate");
+                    seen.UnionWith(window);
+                    int next = RouteLayout.ScrollHome(start, count, 1);
+                    var after = RouteLayout.HomeWindow(next, count, capacity);
+                    if (!window.Skip(columns).SequenceEqual(after.Take(Math.Max(0, window.Length - columns))))
+                        throw new Exception("Jump at wrap");
+                    if (RouteLayout.ScrollHome(next,count,-1) != start) throw new Exception("Reverse");
+                    start = next;
+                }
+                if (seen.Count != count || start != 0) throw new Exception("Incomplete loop");
+            }
+            Console.WriteLine("PASS Home grid, 3030 combinations of DPI, height and history, continuous wrap and reverse");
+            return 0;
+        }
         if (args.Contains("--pulse"))
         {
             var soft = new GHelper.Ally.BatteryBudget();

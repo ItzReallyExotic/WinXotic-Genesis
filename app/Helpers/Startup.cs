@@ -15,8 +15,60 @@ public class Startup
     static string agentArgument = "axiom-agent";
     static string runKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
     static string strExeFilePath = Application.ExecutablePath.Trim();
-    static string userTaskName = taskName + "_" + WindowsIdentity.GetCurrent().User.Value;
-    static string userAgentTaskName = taskName + "Agent_" + WindowsIdentity.GetCurrent().User.Value;
+    static readonly string userSid = WindowsIdentity.GetCurrent().User.Value;
+    static readonly string userAccount = WindowsIdentity.GetCurrent().Name;
+    static string userTaskName = taskName + "_" + userSid;
+    static string userAgentTaskName = taskName + "Agent_" + userSid;
+
+    static bool CurrentUser(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return false;
+        if (id == userSid || string.Equals(id, userAccount, StringComparison.OrdinalIgnoreCase)) return true;
+        // Task Scheduler can return a bare local name even when the task XML
+        // contains a SID. Resolve aliases before comparing, never match by suffix.
+        try
+        {
+            return new NTAccount(id).Translate(typeof(SecurityIdentifier)).Value == userSid;
+        }
+        catch (SystemException)
+        {
+            // Invalid, unmapped or inaccessible principal.
+            return false;
+        }
+    }
+
+    // Setup may have been started as administrator. The tray and Axiom must
+    // still use the signed-in user's ordinary interactive token at logon.
+    static void SetInteractiveUser(TaskDefinition definition)
+    {
+        definition.Principal.UserId = userSid;
+        definition.Principal.LogonType = TaskLogonType.InteractiveToken;
+        definition.Principal.RunLevel = TaskRunLevel.LUA;
+    }
+
+    static bool MatchesLogin(Microsoft.Win32.TaskScheduler.Task? task, string args)
+    {
+        if (task?.Enabled != true) return false;
+        var definition = task.Definition;
+        return definition.Principal.RunLevel == TaskRunLevel.LUA
+            && definition.Principal.LogonType == TaskLogonType.InteractiveToken
+            && CurrentUser(definition.Principal.UserId)
+            && definition.Triggers.OfType<LogonTrigger>().Any(t => t.Enabled && CurrentUser(t.UserId))
+            && definition.Actions.Count == 1 && definition.Actions.First() is ExecAction action
+            && string.Equals(action.Path?.Trim(), strExeFilePath, StringComparison.OrdinalIgnoreCase)
+            && action.Arguments == args;
+    }
+
+    static bool ElevatedLoginExists(TaskService service)
+    {
+        foreach (string name in new[] { userTaskName, userAgentTaskName, taskName })
+        {
+            using var task = service.GetTask(name);
+            if (task?.Enabled == true && task.Definition.Principal.RunLevel == TaskRunLevel.Highest &&
+                (name != taskName || CurrentUser(task.Definition.Principal.UserId))) return true;
+        }
+        return false;
+    }
 
     static Microsoft.Win32.TaskScheduler.Task? GetUserTask(TaskService taskService)
     {
@@ -27,9 +79,7 @@ public class Startup
 
             var legacy = taskService.GetTask(taskName);
             var owner = legacy?.Definition.Principal.UserId ?? "";
-            if (owner == WindowsIdentity.GetCurrent().User.Value ||
-                string.Equals(owner.Split('\\').Last(), Environment.UserName, StringComparison.OrdinalIgnoreCase))
-                return legacy;
+            if (CurrentUser(owner)) return legacy;
         }
         catch (Exception e)
         {
@@ -37,6 +87,22 @@ public class Startup
         }
 
         return null;
+    }
+
+    public static bool VerifyInstalledStartup()
+    {
+        try
+        {
+            using var service = new TaskService();
+            // A Run value cannot make a competing elevated tray safe.
+            if (ElevatedLoginExists(service)) return false;
+            using var tray = service.GetTask(userTaskName);
+            if (MatchesLogin(tray, "startup") && HasUserAgentTask(service)) return true;
+        }
+        catch (Exception ex) { Logger.WriteLine("Startup task verification: " + ex.Message); }
+        using var key = Registry.CurrentUser.OpenSubKey(runKeyPath);
+        return Equals(key?.GetValue(runKeyName), "\"" + strExeFilePath + "\" startup")
+            && Equals(key?.GetValue(agentRunKeyName), "\"" + strExeFilePath + "\" " + agentArgument);
     }
 
     public static bool IsScheduled()
@@ -65,14 +131,13 @@ public class Startup
 
     // The independent Axiom agent runs as its own scheduled task. Task Scheduler runs actions
     // in sequence, so it cannot share the long-running WinXotic tray task.
-    static bool IsAgentTask(Microsoft.Win32.TaskScheduler.Task? task) =>
-        task != null && task.Definition.Actions.OfType<ExecAction>().Any(a =>
-            strExeFilePath.Equals((a.Path ?? "").Trim(), StringComparison.OrdinalIgnoreCase)
-            && (a.Arguments ?? "").Contains(agentArgument, StringComparison.OrdinalIgnoreCase));
-
     static bool HasUserAgentTask(TaskService taskService)
     {
-        try { return IsAgentTask(taskService.GetTask(userAgentTaskName)); }
+        try
+        {
+            using var agent = taskService.GetTask(userAgentTaskName);
+            return MatchesLogin(agent, agentArgument);
+        }
         catch { return false; }
     }
 
@@ -85,7 +150,7 @@ public class Startup
             td.Triggers.Add(new LogonTrigger { UserId = WindowsIdentity.GetCurrent().Name });
             td.Triggers.Add(new SessionStateChangeTrigger { StateChange = TaskSessionStateChangeType.ConsoleConnect, UserId = WindowsIdentity.GetCurrent().Name, Delay = TimeSpan.FromSeconds(1) });
             td.Actions.Add(strExeFilePath, agentArgument, Path.GetDirectoryName(strExeFilePath));
-            td.Principal.LogonType = TaskLogonType.InteractiveToken;
+            SetInteractiveUser(td);
             td.Settings.StopIfGoingOnBatteries = false;
             td.Settings.DisallowStartIfOnBatteries = false;
             td.Settings.ExecutionTimeLimit = TimeSpan.Zero;
@@ -185,16 +250,21 @@ public class Startup
                         }
                     }
 
-                    if (needsReschedule)
+                    if (ElevatedLoginExists(taskService))
                     {
-                        if (task.Definition.Principal.RunLevel == TaskRunLevel.Highest && !ProcessHelper.IsUserAdministrator())
+                        // Background maintenance must never restart the entire GUI
+                        // as administrator. Leave explicit startup controls available.
+                        if (!ProcessHelper.IsUserAdministrator())
                         {
-                            ProcessHelper.RunAsAdmin();
+                            Logger.WriteLine("Elevated startup entry detected. Re-register Startup from WinXotic controls.");
                             return;
                         }
+                        needsReschedule = true;
+                    }
+                    if (needsReschedule)
+                    {
                         Logger.WriteLine("Rescheduling to: " + strExeFilePath);
-                        UnSchedule();
-                        Schedule();
+                        if (UnSchedule(false)) Schedule(false);
                     }
                 }
                 catch (Exception ex)
@@ -271,8 +341,7 @@ public class Startup
             td.Triggers.Add(new SessionStateChangeTrigger { StateChange = TaskSessionStateChangeType.ConsoleConnect, UserId = WindowsIdentity.GetCurrent().Name, Delay = TimeSpan.FromSeconds(1) });
             td.Actions.Add(strExeFilePath, "startup", Path.GetDirectoryName(strExeFilePath));
 
-            td.Principal.LogonType = TaskLogonType.InteractiveToken;
-            // Default (Limited) runs at sign-in without a UAC prompt; hardware control works through the ASUS driver.
+            SetInteractiveUser(td);
 
             td.Settings.StopIfGoingOnBatteries = false;
             td.Settings.DisallowStartIfOnBatteries = false;
@@ -282,7 +351,7 @@ public class Startup
             try
             {
                 TaskService.Instance.RootFolder.RegisterTaskDefinition(userTaskName, td);
-                TryRegisterAgentTask();
+                if (!TryRegisterAgentTask()) throw new InvalidOperationException("Axiom startup registration failed");
                 AppConfig.Set("startup_mouse_control", 1);
                 AppConfig.Flush();
                 Logger.WriteLine("Startup task scheduled: " + strExeFilePath);
@@ -296,9 +365,15 @@ public class Startup
                 try
                 {
                     using var taskService = new TaskService();
-                    var existing = GetUserTask(taskService);
-                    var existingPath = (existing?.Definition.Actions.FirstOrDefault() as ExecAction)?.Path?.Trim() ?? "";
-                    if (existing != null && strExeFilePath.Equals(existingPath, StringComparison.OrdinalIgnoreCase) && (HasUserAgentTask(taskService) || TryRegisterAgentTask()))
+                    if (ElevatedLoginExists(taskService))
+                    {
+                        Logger.WriteLine("Cannot use Run fallback over an elevated WinXotic startup task.");
+                        if (requestElevation && !ProcessHelper.IsUserAdministrator())
+                            ProcessHelper.RunAsAdmin("schedule-startup");
+                        return false;
+                    }
+                    using var existing = taskService.GetTask(userTaskName);
+                    if (MatchesLogin(existing, "startup") && (HasUserAgentTask(taskService) || TryRegisterAgentTask()))
                     {
                         AppConfig.Set("startup_mouse_control", 1);
                         AppConfig.Flush();

@@ -2,7 +2,6 @@ param([Parameter(Mandatory)][string]$Payload)
 $ErrorActionPreference='Stop'
 $stage=(New-Item -Type Directory -Force -Path (Join-Path $Payload 'AudioSetup')).FullName
 $packages=@{
-    'VoicemeeterSetup_v2134.zip'='AE31D7A9B3CF49E6AE6D5D745D216653A91B1C0DEE022274436205BF180FDC24'
     'VBCABLE_Driver_Pack46.zip'='BC44E8974191A5A2427D6C979E2DAB08DBB09925F3F435DFA2F0BA3E45B6EB90'
 }
 foreach($name in $packages.Keys){
@@ -14,6 +13,8 @@ foreach($name in $packages.Keys){
     }
     if ((Get-FileHash -LiteralPath $destination).Hash -ne $packages[$name]) {throw "Unverified VB-Audio archive: $name"}
 }
+# Always package the user guide, never the repository's owner handoff.
+Copy-Item "$PSScriptRoot/../installer/Genesis-README.md" "$Payload/README.md" -Force
 Copy-Item "$PSScriptRoot/../mixer/Readme.txt" "$stage/Audio guide.txt" -Force
 
 # Microsoft permits redistribution under the Visual Studio license. Use the

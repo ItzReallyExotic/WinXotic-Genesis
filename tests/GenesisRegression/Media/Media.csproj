@@ -1,0 +1,4 @@
+<Project Sdk="Microsoft.NET.Sdk">
+<PropertyGroup><TargetFramework>net10.0-windows10.0.19041.0</TargetFramework><OutputType>Exe</OutputType><UseWindowsForms>true</UseWindowsForms><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><NuGetAudit>false</NuGetAudit></PropertyGroup>
+<ItemGroup><Compile Include="../../../app/UI/MediaBar.cs;../../../app/UI/MediaTransport.cs;../../../app/UI/WindowsPlaybackTarget.cs"/><PackageReference Include="NAudio" Version="2.4.0"/></ItemGroup>
+</Project>

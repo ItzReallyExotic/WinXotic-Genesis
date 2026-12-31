@@ -120,7 +120,7 @@ public sealed class KeyboardHook : IDisposable
             {
                 // get the keys.
                 Keys key = (Keys)(((int)m.LParam >> 16) & 0xFFFF);
-                ModifierKeys modifier = (ModifierKeys)((int)m.LParam & 0xFFFF);
+                ModifierKeys modifier = (ModifierKeys)((int)m.LParam & 0xFFFF) & ~ModifierKeys.NoRepeat;
 
                 // invoke the event to notify the parent.
                 if (KeyPressed != null)
@@ -146,6 +146,25 @@ public sealed class KeyboardHook : IDisposable
     private readonly Dictionary<int, (ModifierKeys Modifier, Keys Key)> _registered = new();
     private readonly HashSet<(ModifierKeys, Keys)> _registeredKeys = new();
     private bool _disposed;
+
+    // Refresh only the controller shortcut. Other application bindings stay registered.
+    internal bool Renew(ModifierKeys modifier,Keys key)
+    {
+        lock(sync){
+            if(_disposed)return false;
+            int id=_registered.FirstOrDefault(entry=>entry.Value==(modifier,key)).Key;
+            if(id!=0)UnregisterHotKey(_window.Handle,id);
+            else id=++_currentId;
+            if(!RegisterHotKey(_window.Handle,id,(uint)(modifier|ModifierKeys.NoRepeat),(uint)key)){
+                _registered.Remove(id);
+                _registeredKeys.Remove((modifier,key));
+                return false;
+            }
+            _registered[id]=(modifier,key);
+            _registeredKeys.Add((modifier,key));
+            return true;
+        }
+    }
 
     public KeyboardHook()
     {

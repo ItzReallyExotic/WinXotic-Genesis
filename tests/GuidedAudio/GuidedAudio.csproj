@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../app/AudioPlan.cs;../../app/MixerSystemEndpoint.cs"/>
+    <PackageReference Include="NAudio.Wasapi" Version="[2.4.0]"/>
+  </ItemGroup>
+</Project>

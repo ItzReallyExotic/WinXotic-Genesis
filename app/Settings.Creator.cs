@@ -11,6 +11,41 @@ public partial class SettingsForm
     // a temporary monitor choice in a profile or change any broadcast routes.
     private const string ListenSignal=@"Local\WinXoticMixer.ListenAudience";
     private EventWaitHandle? listenSignal;
+#if MIXER_DESKTOP
+    private const string ListenInbox=@"Local\WinXotic.Listen.Desktop",ListenPeer=@"Local\WinXotic.Listen.Genesis";
+#else
+    private const string ListenInbox=@"Local\WinXotic.Listen.Genesis",ListenPeer=@"Local\WinXotic.Listen.Desktop";
+#endif
+    private EventWaitHandle? listenWake;
+    private RegisteredWaitHandle? listenWait;
+    private void StartMonitorWatch()
+    {
+        try{
+            listenWake=new(false,EventResetMode.AutoReset,ListenInbox);
+            listenWait=ThreadPool.RegisterWaitForSingleObject(listenWake,(_,_)=>{
+                try{BeginInvoke((Action)SyncMonitorChoice);}
+                catch(InvalidOperationException){ }
+            },null,Timeout.Infinite,false);
+        }catch(Exception){Logger.WriteLine("Monitor notifications unavailable · using timer");}
+    }
+    private void EndMonitorWatch()
+    {
+        listenWait?.Unregister(null);listenWait=null;
+        listenWake?.Dispose();listenWake=null;
+    }
+    private void NotifyMonitorPeer()
+    {
+        try{if(EventWaitHandle.TryOpenExisting(ListenPeer,out var peer))using(peer)peer.Set();}
+        catch(Exception){Logger.WriteLine("Monitor switch pending · waiting for peer");}
+    }
+    private void SyncMonitorChoice()
+    {
+        if(IsDisposed || Disposing || listenWake==null)return;
+        if((broadcast??systemProfile) is {} mix)ApplyMonitorChoice(mix,MonitorChoice());
+#if !MIXER_DESKTOP
+        else refreshCinema?.Invoke();
+#endif
+    }
     private bool MonitorChoice(bool? requested=null)
     {
         try{return ReadMonitorChoice(requested);}
@@ -26,12 +61,28 @@ public partial class SettingsForm
         if(requested==false)signal.Reset();
         return signal.WaitOne(0);
     }
+    private bool speakerRequested;
     private void ApplyMonitorChoice(MixSnapshot mix,bool audience)
     {
-        if(mix.Preview==audience)return;
-        mix.Preview=audience;
-        micMonitor?.ListenLevel(audience?0:mix.Draft.GetValueOrDefault("Mic",.5f));
-        if(feeds!=null)ChangeFeeds(mix);
+        var current=broadcast??systemProfile??mix;
+        if(current.Preview==audience && mix.Preview==audience)return;
+        micMonitor?.ListenLevel(0);
+        mix.Preview=current.Preview=audience;
+        if(systemProfile!=null)systemProfile.Preview=audience;
+        if((feeds??systemOnly) is {} router)router.SwitchListenerMix(audience,()=>{
+            // Open the authorized listener in the same transition as the other
+            // sources. No disk access, device scan or capture startup here.
+            if(audience && speakerRequested)router.AllowSpeakerMic(true);
+            UpdateFeedLevels(current,false);
+        });
+#if !MIXER_DESKTOP
+        else{
+            cinemaAudio?.ClearListener();
+            refreshCinema?.Invoke();
+        }
+#endif
+        if(!audience && (current.MutedBuses.GetValueOrDefault("Mic")&1)==0)
+            micMonitor?.ListenLevel(current.Draft.GetValueOrDefault("Mic",.5f));
     }
     private MicStream? creatorMic;
     private System.Windows.Forms.Timer? feedTimer;
@@ -39,6 +90,9 @@ public partial class SettingsForm
     private long feedRevision;
     private bool changingFeeds;
     private Dictionary<int,string> feedKeys=new();
+    private Dictionary<int,string> verifiedGroups=new();
+    private Dictionary<int,int> feedParents=new();
+    private Dictionary<int,MixerRouting.Pending> requestedRoutes=new();
     private MixSnapshot? broadcast;
     private static string? Identity(int pid)
     {
@@ -67,6 +121,21 @@ public partial class SettingsForm
     }
     private bool ApplyPolicy(MixChannel c,string source)
     {
+        if(c.Image==null || c.Pids is not { Length:>0 })return false;
+        foreach(int pid in c.Pids)requestedRoutes.Remove(pid);
+        // Do not continue sending samples from the old assignment while
+        // Windows moves the app. The next scan owns all new policy requests.
+        if(feeds!=null && broadcast!=null){
+            var revoke=new HashSet<int>(c.Pids);
+            foreach(var (pid,key) in feedKeys)
+                if(key=="exe:"+c.Image)revoke.Add(pid);
+            foreach(int pid in revoke.ToArray()){
+                int ancestor=pid;
+                while(feedParents.TryGetValue(ancestor,out ancestor) && ancestor>0 && revoke.Add(ancestor)){}
+            }
+            foreach(int pid in revoke)verifiedGroups.Remove(pid);
+            feeds.HoldTrees(revoke);
+        }
         // Hold aggregate sends before Windows starts moving the session.
         // A persisted preference does not prove a running app has moved.
         if(feeds!=null && systemPort!=null && c.Key.StartsWith("app:"+systemPort+":",StringComparison.Ordinal))
@@ -74,22 +143,14 @@ public partial class SettingsForm
             sharedSystem=null;
             feeds.SystemLevel(SharedSystemGain(broadcast??new MixSnapshot(),null));
         }
-        if(c.Pids is not {Length:>0})return false;
-        int pid=c.Pids[0];
-        if(Identity(pid) is not string path)return false;
-        return ApplyPolicyForProcess(path,pid,source);
+        if(source!="Solo" && feeds!=null)return true;
+        foreach(int pid in c.Pids)
+            if(Identity(pid)==c.Image && RestorePolicy(c.Image,pid))return true;
+        return false;
     }
-    private bool ApplyPolicyForProcess(string path,int pid,string source)
+    private bool ApplyPolicyForProcess(string path,int pid,string target)
     {
-        if(Identity(pid)!=path)return false;
-        if(source=="Solo"||feeds==null)return RestorePolicy(path,pid);
-        int port=source switch{"System"=>0,"Game"=>1,"Chat"=>2,_=>3};
-        using var devices=new MMDeviceEnumerator();
-        string? target=null;
-        foreach(var d in devices.EnumerateAudioEndPoints(DataFlow.Render,DeviceState.Active))
-        using(d)if(CreatorFeeds.IsPort(d.FriendlyName,StudioPorts[port])
-            && StudioPorts[port]!=feeds.VodEndpoint)target=d.ID;
-        if(target==null || !MixerAppPolicy.TryGet(pid,out var before))return false;
+        if(feeds==null || Identity(pid)!=path || !MixerAppPolicy.TryGet(pid,out var before))return false;
         if(Originals.TryGetValue(path,out var saved)){
             if(before!=saved.Target)return false;
             redirected[path]=pid;
@@ -125,7 +186,7 @@ public partial class SettingsForm
         feeds=null;
         if(broadcast!=null){if(broadcast.Preview)StopMicMonitor();broadcast.Preview=false;broadcast.MicSends=0;}
         personalPids.Clear();broadcast=null;
-        feedKeys.Clear();
+        feedKeys.Clear();verifiedGroups.Clear();feedParents.Clear();requestedRoutes.Clear();
         Disposed-=CloseFeeds;
         feedNote="Waiting for routing";
     }
@@ -136,11 +197,12 @@ public partial class SettingsForm
     private readonly HashSet<int> personalPids=new();
     private static FeedGain GainFor(MixSnapshot data,string name,bool personal=false)
     {
-        bool Enabled(int row)=>(name!="Mic" || (data.MicSends&(1<<row))!=0) && data.Routes.GetValueOrDefault(name+"."+row,row==0 && name!="Mic")
-            && (data.MutedBuses.GetValueOrDefault(name)&(1<<row))==0;
+        int mask=data.MutedBuses.GetValueOrDefault(name);
+        bool Enabled(int row)=>(name!="Mic" || (data.MicSends&(1<<row))!=0) &&
+            !MixerMute.Silent(mask,row,data.Routes.GetValueOrDefault(name+"."+row,row==0 && name!="Mic"));
         float gain=Math.Clamp(data.Draft.GetValueOrDefault(name+".aud",.5f),0,1);
         float live=Enabled(1)?gain*Math.Clamp(data.Draft.GetValueOrDefault("Audience",1),0,1):0;
-        float self=personal && Enabled(0)?Math.Clamp(data.Draft.GetValueOrDefault(name,.5f),0,1):0;
+        float self=personal && Enabled(0)?Math.Clamp(data.Draft.GetValueOrDefault(name,name=="Cinema"?1f:.5f),0,1):0;
         return new(live,Enabled(3)?gain:0,Enabled(2)?gain:0,Enabled(4)?gain:0,Enabled(5)?gain:0,
             (personal || name=="Mic") && data.Preview?live:self);
     }
@@ -148,6 +210,8 @@ public partial class SettingsForm
     // Even asleep or redirected apps may send a first packet to the default.
     private sealed class SystemSessions
     {
+        internal readonly MixerRouting.Scan Routes=new();
+        internal Dictionary<int,int> Parents=new();
         internal readonly Dictionary<int,(string Key,string? Path)> Active=new();
         internal readonly HashSet<int> Blocked=new();
         internal readonly HashSet<int> Duplicates=new();
@@ -167,6 +231,10 @@ public partial class SettingsForm
         {
             string name=path!=null && state.Rules.TryGetValue(path,out var rule)?rule:
                 state.Groups.GetValueOrDefault(key,"Solo");
+            // While the app remains on this aggregate endpoint, permission
+            // to send System is not permission to send the pending app.
+            if(name is not ("System" or "Solo"))
+                return default;
             possible.Add(name);
         }
         foreach(var name in possible)
@@ -177,6 +245,23 @@ public partial class SettingsForm
                 app.Vod2>0?allowed.Vod2:0,app.Vod3>0?allowed.Vod3:0,allowed.Personal);
         }
         return state.Preview?allowed with {Personal=allowed.Live}:allowed;
+    }
+    [System.Runtime.InteropServices.DllImport("kernel32.dll",CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern uint QueryDosDevice(string drive,System.Text.StringBuilder target,int size);
+    private static readonly Lazy<string?> enginePath=new(()=>{
+        string directory=Environment.SystemDirectory;
+        var buffer=new System.Text.StringBuilder(32768);
+        return directory.Length>2 && QueryDosDevice(directory[..2],buffer,buffer.Capacity)>0
+            ?buffer.ToString()+directory[2..]+@"\audiodg.exe":null;
+    });
+    // Windows hosts loopback in a protected audio engine. Its MainModule may
+    // be inaccessible. Require the exact OS-provided endpoint and image path.
+    private static bool IsEngineSession(string endpoint,string process,string session)
+    {
+        if(!process.Equals("audiodg",StringComparison.OrdinalIgnoreCase) || enginePath.Value is not {} path)return false;
+        string prefix=endpoint+"|"+path+"%b";
+        return session.StartsWith(prefix,StringComparison.OrdinalIgnoreCase) &&
+            Guid.TryParseExact(session.AsSpan(prefix.Length),"B",out _);
     }
     private static void ReadSystemSessions(MMDeviceEnumerator system,string id,SystemSessions result)
     {
@@ -189,9 +274,10 @@ public partial class SettingsForm
             if(session.IsSystemSoundsSession || session.State!=NAudio.CoreAudioApi.Interfaces.AudioSessionState.AudioSessionStateActive)continue;
             int pid=(int)session.GetProcessID;
             if(pid==Environment.ProcessId)continue;
+            using var process=System.Diagnostics.Process.GetProcessById(pid);
+            if(IsEngineSession(id,process.ProcessName,session.GetSessionIdentifier))continue;
             var path=Identity(pid);
             if(path==null){result.Incomplete=true;continue;}
-            using var process=System.Diagnostics.Process.GetProcessById(pid);
             result.Active[pid]=("app:"+id+":"+process.ProcessName,path);
         }
         catch(Exception){result.Incomplete=true;}
@@ -202,7 +288,10 @@ public partial class SettingsForm
         var observed=new HashSet<int>();
         using var system=new MMDeviceEnumerator();
         if(systemId!=null)ReadSystemSessions(system,systemId,shared);
-        foreach(var device in system.EnumerateAudioEndPoints(DataFlow.Render,DeviceState.Active))
+        var devices=system.EnumerateAudioEndPoints(DataFlow.Render,DeviceState.Active);
+        foreach(var device in devices)
+        using(device)shared.Routes.AddPort(MixerSystemEndpoint.Identify(device.DeviceFriendlyName,device.FriendlyName),device.ID);
+        foreach(var device in devices)
         using(device)
         {
             bool reserved=device.ID==systemId || new[]{CreatorFeeds.Vod2Device,CreatorFeeds.Vod3Device,CreatorFeeds.ChatDevice,CreatorFeeds.LiveDevice,vod}
@@ -218,17 +307,23 @@ public partial class SettingsForm
                 if(pid==Environment.ProcessId)continue;
                 // The independent watchdog checks for occupied outputs.
                 // Never recapture a destination.
-                if(reserved || shared.Active.ContainsKey(pid))continue;
+                if(pid>0)shared.Routes.Observe(pid,device.ID);
                 string? label;
                 try{label=MixerSessionName(session);}catch(ArgumentException){continue;}
                 if(label==null || label.StartsWith("Streamlabs",StringComparison.OrdinalIgnoreCase) || label=="obs64")continue;
-                string key="app:"+device.ID+":"+label;
-                if(snapshot.Rules.Count>0 && Identity(pid) is string exe && snapshot.Rules.TryGetValue(exe,out var savedGroup)){
-                    key="exe:"+exe;
-                    snapshot.Groups[key]=savedGroup;
+                string? exe=Identity(pid);
+                if(exe==null || !snapshot.Rules.TryGetValue(exe,out var name)){
+                    if(snapshot.Groups.ContainsKey("app:"+device.ID+":"+label) ||
+                        exe==null && snapshot.Rules.Any(rule=>string.Equals(Path.GetFileNameWithoutExtension(rule.Key),label,StringComparison.OrdinalIgnoreCase)))
+                        shared.Routes.Unidentified=true;
+                    continue;
                 }
-                else if(snapshot.Groups.ContainsKey(key) && snapshot.Rules.Any(rule=>string.Equals(System.IO.Path.GetFileNameWithoutExtension(rule.Key),label,StringComparison.OrdinalIgnoreCase)))continue;
-                if(!snapshot.Groups.TryGetValue(key,out var name) || name=="Solo")continue;
+                if(name=="Solo")continue;
+                if(reserved && device.ID!=systemId){shared.Routes.Reject(pid);continue;}
+                if(!shared.Routes.Confirm(pid,exe,name,session.GetSessionInstanceIdentifier,device.ID))continue;
+                if(reserved || shared.Active.ContainsKey(pid))continue;
+                string key="exe:"+exe;
+                snapshot.Groups[key]=name;
                 // Process loopback cannot distinguish two endpoints owned by one PID.
                 if(keys.TryGetValue(pid,out var previous) && snapshot.Groups[previous]!=name)
                     throw new InvalidOperationException("Conflicting assignments");
@@ -250,6 +345,9 @@ public partial class SettingsForm
             catch(ArgumentException){}
             catch(ObjectDisposedException){}
         }
+        foreach(int pid in keys.Keys.Where(shared.Routes.Held).ToArray()){
+            result.Remove(pid);keys.Remove(pid);local.Remove(pid);
+        }
         if(result.Count!=0)
         {
             var groups=keys.ToDictionary(k=>k.Key,k=>snapshot.Groups[k.Value]);
@@ -257,6 +355,7 @@ public partial class SettingsForm
             foreach(var path in snapshot.Rules.Keys)images.Add(Path.GetFileName(path));
             var assigned=new HashSet<int>();
             var parents=MixerTrees.Parents(images,assigned);
+            shared.Parents=parents;
             foreach(int pid in assigned)
             {
                 if(observed.Contains(pid))continue;
@@ -276,12 +375,29 @@ public partial class SettingsForm
             foreach(int pid in shared.Duplicates)result.Remove(pid);
             foreach(int pid in shared.Blocked)
             {
-                if(!result.TryGetValue(pid,out var current))continue;
-                if(snapshot.Preview || current.Personal==0)result.Remove(pid);
-                else result[pid]=new(0,0,Personal:current.Personal);
+                result.Remove(pid);
             }
         }
         return result;
+    }
+    private FeedGain RequestedMic(MixSnapshot state)=>privacy?.Held==true?default:GainFor(state,"Mic");
+    private void ReconcileMic(CreatorFeeds current,MixSnapshot state)
+    {
+        if(creatorMic?.Failed==true){state.MicSends=0;current.MicLevel(default);creatorMic.Dispose();creatorMic=null;}
+        var micGain=RequestedMic(state);
+        if(!current.HasChat)micGain=micGain with { Chat=0 };
+        current.MicLevel(micGain);
+        if(micGain==default){creatorMic?.Dispose();creatorMic=null;}
+        else if(creatorMic==null)
+        try{
+            using var devices=new MMDeviceEnumerator();
+            if(filterInput==null)throw new InvalidOperationException("No microphone");
+            using var input=devices.GetDevice(filterInput);
+            if(!IsMic(input))throw new InvalidOperationException();
+            creatorMic=new MicStream();
+            creatorMic.Cleaner.Heavy=HeavyFilter();
+            creatorMic.Start(input,null,current.Voice);
+        }catch(Exception ex){if(MixerRetry.Exclusive(ex))ExclusiveWarning();state.MicSends=0;current.MicLevel(default);creatorMic?.Dispose();creatorMic=null;Logger.WriteLine("Mic unavailable · other sends retained");}
     }
     private async void RefreshFeeds()
     {
@@ -291,21 +407,7 @@ public partial class SettingsForm
         try
         {
             if(current.Fault)throw new InvalidOperationException();
-            if(creatorMic?.Failed==true){state.MicSends=0;current.MicLevel(default);creatorMic.Dispose();creatorMic=null;}
-            var micGain=GainFor(state,"Mic");
-            if(!current.HasChat)micGain=micGain with { Chat=0 };
-            current.MicLevel(micGain);
-            if(micGain==default){creatorMic?.Dispose();creatorMic=null;}
-            else if(creatorMic==null)
-            try{
-                using var devices=new MMDeviceEnumerator();
-                if(filterInput==null)throw new InvalidOperationException("No microphone");
-                using var input=devices.GetDevice(filterInput);
-                if(!IsMic(input))throw new InvalidOperationException();
-                creatorMic=new MicStream();
-                creatorMic.Cleaner.Heavy=HeavyFilter();
-                creatorMic.Start(input,null,current.Voice);
-            }catch(Exception ex){if(MixerRetry.Exclusive(ex))ExclusiveWarning();state.MicSends=0;current.MicLevel(default);creatorMic?.Dispose();creatorMic=null;Logger.WriteLine("Mic unavailable · other sends retained");}
+            ReconcileMic(current,state);
             var snapshot=new MixSnapshot { Rules=new(state.Rules),Groups=new(state.Groups),Draft=new(state.Draft),Routes=new(state.Routes),MutedBuses=new(state.MutedBuses),Preview=state.Preview };
             var keys=new Dictionary<int,string>();
             long version=current.Version;
@@ -315,6 +417,11 @@ public partial class SettingsForm
             var observed=new SystemSessions();
             var desired=routed || selectedSystem!=null?await MixerWorker.Run(()=>DiscoverFeeds(snapshot,current.HasChat,current.VodEndpoint,keys,local,selectedSystem,observed)):new Dictionary<int,FeedGain>();
             if(feeds!=current)return;
+            var rejected=new HashSet<int>(feedKeys.Keys.Where(observed.Routes.Held));
+            if(rejected.Count>0){
+                current.HoldTrees(rejected);
+                foreach(int pid in rejected)verifiedGroups.Remove(pid);
+            }
             // A stale scan cannot grant a route. It can still revoke unsafe
             // sends immediately, even while a fader changes every frame.
             if(observed.Blocked.Count>0)
@@ -328,26 +435,23 @@ public partial class SettingsForm
             bool held=false;
             if(selectedSystem!=null)
             {
-                var prior=sharedSystem;
                 sharedSystem=observed;
                 var safe=SharedSystemGain(state,observed);
                 current.SystemLevel(safe);
                 held=safe!=GainFor(state,"System",true);
-                foreach(var (pid,app) in observed.Active)
-                {
-                    if(app.Path==null || !state.Rules.TryGetValue(app.Path,out var rule) ||
-                        rule is "Solo" or "System" || prior?.Active.GetValueOrDefault(pid).Path==app.Path)continue;
-                    // Retry once when a saved app first appears on the default.
-                    // Keep the guard until a later scan verifies it actually left.
-                    if(!ApplyPolicyForProcess(app.Path,pid,rule))Logger.WriteLine("App still on shared System");
-                }
             }
-            foreach(var (pid,key) in keys){
-                if(key.StartsWith("exe:") && state.Rules.TryGetValue(key[4..],out var savedGroup))state.Groups[key]=savedGroup;
-                if(!key.StartsWith("exe:") || local.Contains(pid) || feedKeys.GetValueOrDefault(pid)==key)continue;
-                if(!ApplyPolicyForProcess(key[4..],pid,state.Groups[key]))Logger.WriteLine("Direct playback remains active");
+            var pending=observed.Routes.Waiting;
+            foreach(var (pid,move) in pending)
+            {
+                if(move.Destination==null || observed.Routes.Conflicts.Contains(pid) ||
+                    requestedRoutes.GetValueOrDefault(pid)==move)continue;
+                if(!ApplyPolicyForProcess(move.Image,pid,move.Destination))
+                    Logger.WriteLine("Windows app route not applied. Sends held.");
             }
+            requestedRoutes=pending.Where(p=>!observed.Routes.Conflicts.Contains(p.Key)).ToDictionary();
             protectedTrees=observed.Blocked;
+            feedParents=observed.Parents;
+            verifiedGroups=keys.ToDictionary(k=>k.Key,k=>snapshot.Groups[k.Value]);
             feedKeys=keys;personalPids.Clear();personalPids.UnionWith(local);
             await MixerWorker.Run<Task>(()=>current.Update(desired,version)).Unwrap().WaitAsync(TimeSpan.FromSeconds(4));
             if(feeds==current && !current.Fault)playbackRetry.Cancel();
@@ -355,6 +459,8 @@ public partial class SettingsForm
             {
                 bool Pending(int row)=>snapshot.Routes.Any(r=>r.Value && r.Key.EndsWith("."+row,StringComparison.Ordinal));
                 feedNote=current.OutputConflict?"External sends paused · Check for apps using mix outputs, then restart outputs":
+                    observed.Routes.Unidentified?"Route pending · Check app permissions and reassign":
+                    pending.Count>0 || observed.Routes.HasConflicts?"Route pending · Check playback device and restart the app":
                     protectedTrees.Count>0?"App sends held · Overlapping process trees":
                     held?"System sends limited · An app rule excludes a shared destination":
                     !current.HasVod && Pending(3)?"VOD 1 unavailable · Check VAIO3 on Potato":
@@ -380,21 +486,59 @@ public partial class SettingsForm
         }
     }
     private HashSet<int> protectedTrees=new();
-    private void ChangeFeeds(MixSnapshot state)
+    private void EnforceMicMute(int micMask)
     {
+        if((micMask&1)!=0 && micMonitor!=null)StopMicMonitor();
+        if(voiceFilter!=null && MixerMute.BlockFilter(micMask,filterMask))StopVoice();
+    }
+    private void ChangeFeeds(MixSnapshot state)=>UpdateFeedLevels(state,true);
+    private void UpdateFeedLevels(MixSnapshot state,bool discover)
+    {
+        EnforceMicMute(state.MutedBuses.GetValueOrDefault("Mic"));
         systemProfile=state;
+#if !MIXER_DESKTOP
+        refreshCinema?.Invoke();
+#endif
         if(recoverMix!=null)recoverMix=state;
         if(SystemActive)(systemOnly??feeds)?.SystemLevel(SharedSystemGain(state,sharedSystem));
         if(feeds==null)return;
         feeds.InvalidateRoutes(pid=>{
-            if(!feedKeys.TryGetValue(pid,out var key) || !state.Groups.TryGetValue(key,out var name) || name=="Solo")return default;
+            if(!feedKeys.TryGetValue(pid,out var key) || !state.Rules.TryGetValue(key[4..],out var name) ||
+               verifiedGroups.GetValueOrDefault(pid)!=name || name=="Solo" || protectedTrees.Contains(pid))return default;
             var gain=GainFor(state,name,personalPids.Contains(pid));
-            return protectedTrees.Contains(pid)?new(0,0,Personal:state.Preview?0:gain.Personal):gain;
-        },GainFor(state,"Mic"));
+            return gain;
+        },RequestedMic(state));
+        // Opening a send is independent of app discovery and pointer state.
+        // Listener switches reuse the current stream and never start capture.
+        if(discover)ReconcileMic(feeds,state);
         broadcast=state;feedRevision++;
         // Gain changes already reached the live taps. Coalesce session discovery while dragging.
-        if(Control.MouseButtons==MouseButtons.None)RefreshFeeds();
+        if(discover && Control.MouseButtons==MouseButtons.None)RefreshFeeds();
     }
+    private void RestoreSavedMic(MixSnapshot state)
+    {
+        if (routingPaused || sleeping || privacy?.Held == true || feeds == null || feeds.OutputConflict ||
+            state.MutedBuses.GetValueOrDefault("Mic") == 63 || creatorMic != null) return;
+        try
+        {
+            var choice = MicResume.Parse(MixerProfileStore.User.Read("wx_mic_resume", ""));
+            if (choice == null || choice.Sends == 0) return;
+            using var devices = new MMDeviceEnumerator();
+            var selected = ResolveMic(devices, preferredMic);
+            if (selected == null || filterInput != null && filterInput != selected) return;
+            using var input = devices.GetDevice(selected);
+            int routes = 0;
+            for (int row = 1; row <= 5; row++)
+                if (state.Routes.GetValueOrDefault("Mic." + row)) routes |= 1 << row;
+            int approved = choice.Allowed(selected, preferredMic, routes, state.MutedBuses.GetValueOrDefault("Mic"),
+                input.State != DeviceState.Active || !IsMic(input) || input.AudioEndpointVolume.Mute);
+            if (approved == 0) return;
+            filterInput = selected;
+            state.MicSends |= approved;
+        }
+        catch (Exception ex) { Logger.WriteLine("Saved microphone unavailable: " + ex.GetType().Name); }
+    }
+
     private void ToggleFeeds(MixSnapshot state)
     {
         if(feeds!=null || sleeping || IsDisposed || Disposing ||
@@ -424,6 +568,7 @@ public partial class SettingsForm
             recoverMix=null;
             feedNote="Starting outputs…";
             broadcast=state;CheckSystemPort();
+            RestoreSavedMic(state);
             ChangeFeeds(state);
         }
         catch(Exception ex)

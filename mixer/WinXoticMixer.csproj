@@ -21,9 +21,10 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../app/MixerAppPolicy.cs"/>
+    <Compile Include="../app/MixerRouting.cs"/>
     <Compile Include="../app/MixerDsp.cs;../app/MixerRecovery.cs;../app/Settings.MixerRecovery.cs;../app/MixerDefaultsBackup.cs;../app/MixerWorker.cs"/>
     <Compile Include="../app/MixerProfileStore.cs;../app/Settings.MixSources.cs"/>
-    <Compile Include="../app/MixerSystemEndpoint.cs"/>
+    <Compile Include="../app/MixerSystemEndpoint.cs;../app/AudioPlan.cs;../app/GuidedAudio.cs"/>
     <Compile Include="../app/Settings.AudioMixer.cs;../app/Settings.MixDesk.cs;../app/Settings.MixerDevices.cs;../app/MixerMicrophone.cs;../app/Settings.Creator.cs;../app/Settings.SystemSounds.cs;../app/Settings.MicFilter.cs;../app/VoiceCleaner.cs;../app/MicMeter.cs;../app/MixerChrome.cs;../app/CreatorFeeds.cs;../app/UI/Slider.cs;../app/UI/HudDrawing.cs"/>
     <Content Include="../app/RNNoise-LICENSE.txt" Link="RNNoise-LICENSE.txt" CopyToOutputDirectory="PreserveNewest"/>
     <PackageReference Include="NAudio" Version="[2.4.0]"/>

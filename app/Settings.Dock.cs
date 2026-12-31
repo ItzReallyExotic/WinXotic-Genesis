@@ -69,8 +69,12 @@ public partial class SettingsForm
         }
         catch (Exception e) { SessionReport.Note("Dock check · " + e.GetType().Name); }
     }
+    private int sleepGeneration;
+    private readonly WakeWork wakeDiagnostics=new();
     internal void SleepSnapshot()
     {
+        Interlocked.Increment(ref sleepGeneration);
+        wakeDiagnostics.CancelPending();
         if (!AppConfig.IsAlly()) return;
         try
         {
@@ -85,19 +89,30 @@ public partial class SettingsForm
         try
         {
             if (InvokeRequired) { BeginInvoke(WakeCheck); return; }
+            RecoverControllerAfterWake();
             var now = DateTime.UtcNow;
+            int generation=Volatile.Read(ref sleepGeneration);
             var prior = suspendedState;
             suspendedState = null;
             QueueDockCheck(null,EventArgs.Empty);
             await Task.Delay(5000);
-            if (closingSetup || IsDisposed || suspendedState != null || prior is not { } s) return;
+            if (closingSetup || IsDisposed || generation!=Volatile.Read(ref sleepGeneration) || suspendedState != null || prior is not { } s) return;
             if (s.Pulse && !AppConfig.Is(AppConfig.AntiCheatMode) && !allyControl.IsAutoTdpActive && Modes.GetCurrent() == s.Mode && !BackgroundActivity.Streaming)
                 allyControl.ToggleAutoTDP();
-            string delta = s.Wh - HardwareControl.EnergyNow().remaining is double used ? $"{used:F2} Wh used" : "energy unavailable";
-            int pads = Enumerable.Range(0,4).Count(i => LibraryGamepad.Live(i) != null);
-            var audio = DockAudio.Current();
+            // Drivers can still be re-enumerating long after Windows resumes.
+            // Diagnostic reads must never stall input or be required for recovery.
+            string? delta=null,audio=null;
+            int pads=0,cap=0;
+            await wakeDiagnostics.Submit(()=>{
+                if(generation!=Volatile.Read(ref sleepGeneration) || closingSetup)return;
+                pads=Enumerable.Range(0,4).Count(i=>LibraryGamepad.Live(i)!=null);
+                audio=DockAudio.Current();
+                cap=Limit(allyControl.ReadFrameLimit());
+                delta=s.Wh-HardwareControl.EnergyNow().remaining is double used?$"{used:F2} Wh used":"energy unavailable";
+            });
+            if(delta==null || closingSetup || IsDisposed || generation!=Volatile.Read(ref sleepGeneration))return;
             wakeResult = $"Sleep {now-s.At:hh\\:mm\\:ss} · {delta}\r\n{pads} XInput devices · Audio {audio ?? "unavailable"} " +
-                $"{(s.Audio == audio ? "" : "(changed)")}\r\nFPS setting {s.Cap} → {Limit(allyControl.ReadFrameLimit())} (240 = off)\r\n" +
+                $"{(s.Audio == audio ? "" : "(changed)")}\r\nFPS setting {s.Cap} → {cap} (240 = off)\r\n" +
                 $"Pulse {s.Pulse} → {allyControl.IsAutoTdpActive}";
             SessionReport.Note("Resume · " + pads + " controllers");
         }
@@ -106,6 +121,10 @@ public partial class SettingsForm
     internal void EndSetups()
     {
         closingSetup = true;
+        AllyControl.CancelModeRecovery();
+        pendingDisplayWake?.Cancel();
+        powerWake.CancelPending();
+        wakeDiagnostics.CancelPending();
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= QueueDockCheck;
         setupTimer.Stop();
         SetGyro(false);

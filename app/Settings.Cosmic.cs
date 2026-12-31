@@ -73,14 +73,8 @@ public partial class SettingsForm
         AddCosmicAction(HudPage.Social, HudGlyph.Social, "Open Discord", () => OpenCosmicTarget("https://discord.com/app"));
         AddCosmicAction(HudPage.Social, HudGlyph.Controller, "Steam Friends", () => OpenCosmicTarget("steam://open/friends"));
         AddMoviePlayer();
-        AddHudSection(CreateAudioMixer(true), HudPage.Mixer, HudGlyph.Mixer, "Personal mix", fullWidth: true);
-        AddSessionWidget("Spotify", "Spotify", OpenSpotify);
-        AddCosmicAction(HudPage.Media, HudGlyph.Media, "Play / Pause", () => KeyboardHook.KeyPress(Keys.MediaPlayPause));
-        AddCosmicAction(HudPage.Media, HudGlyph.Media, "Next track", () => KeyboardHook.KeyPress(Keys.MediaNextTrack));
-        AddCosmicAction(HudPage.Media, HudGlyph.Media, "Previous track", () => KeyboardHook.KeyPress(Keys.MediaPreviousTrack));
-        AddCosmicAction(HudPage.Media, HudGlyph.Media, "Mute / Unmute", () => KeyboardHook.KeyPress(Keys.VolumeMute));
-        AddCosmicAction(HudPage.Media, HudGlyph.Media, "Volume down", () => KeyboardHook.KeyPress(Keys.VolumeDown));
-        AddCosmicAction(HudPage.Media, HudGlyph.Media, "Volume up", () => KeyboardHook.KeyPress(Keys.VolumeUp));
+        AddHudSection(CreateAudioMixer(true), HudPage.Mixer, HudGlyph.Mixer, "Audio Mixer", fullWidth: true);
+        AddHudSection(CosmicStack(CosmicControl("Open Spotify",OpenSpotify)),HudPage.Media,HudGlyph.Media,"Spotify");
 
         var address = new TextBox { PlaceholderText = "https://example.com", AccessibleName = "Web address" };
         AddHudSection(CosmicStack(address, CosmicControl("Open in browser", () =>
@@ -221,8 +215,8 @@ public partial class SettingsForm
     private void AddGameShelf(HudPage page)
     {
         bool recompiled = page == HudPage.Recompiled;
-        const int columns = 3;
-        const int batchSize = 9;
+        const int columns = RouteLayout.HomeColumns;
+        int batchSize = 9;
         int start = 0;
         var covers = new TableLayoutPanel
         {
@@ -258,19 +252,23 @@ public partial class SettingsForm
         CancellationTokenSource? artwork = null;
 
         int shelfHeight = 0;
-        int lastStart = 0;
+
         bool changingRows = false;
         void ScrollRow(int direction, int? target = null)
         {
             if (recompiled || changingRows || artwork == null || !section.Visible || section.IsDisposed) return;
-            int next = Math.Clamp(start + direction * columns, 0, lastStart);
-            if (next == start) return;
+            int current = target ?? Array.FindIndex(covers.Controls.Cast<Control>().ToArray(), c => c.ContainsFocus);
+            int next = RouteLayout.ScrollHome(start, recent.Length, direction);
+            int focusIndex = next == start && direction > 0 ? current % columns : current;
+            if (next == start && current == focusIndex) return;
             changingRows = true;
             try
             {
-                int focusIndex = target ?? Array.FindIndex(covers.Controls.Cast<Control>().ToArray(), c => c.ContainsFocus);
-                start = next;
-                LoadPage(true);
+                if (start != next)
+                {
+                    start = next;
+                    LoadPage(true);
+                }
                 if (focusIndex >= 0 && covers.Controls.Count > 0)
                 {
                     var destination = covers.Controls[Math.Min(focusIndex, covers.Controls.Count - 1)];
@@ -305,8 +303,6 @@ public partial class SettingsForm
             if (artwork == null) return;
             var token = artwork.Token;
             if (start >= recent.Length) start = 0;
-            lastStart = Math.Max(0, (recent.Length + columns - 1) / columns * columns - batchSize);
-            if (!recompiled) start = Math.Min(start, lastStart);
             pager.Visible = recompiled && recent.Length > batchSize;
             previous.Enabled = start > 0;
             nextPage.Enabled = start + batchSize < recent.Length;
@@ -314,12 +310,15 @@ public partial class SettingsForm
             covers.SuspendLayout();
             try
             {
-                // Move one row at a time, retaining the six overlapping video hosts.
-                var window = recent.Skip(start).Take(batchSize).ToArray();
+                // Move one row at a time, retaining overlapping video hosts.
+                var positions = recompiled
+                    ? Enumerable.Range(start, Math.Min(batchSize, recent.Length - start)).ToArray()
+                    : RouteLayout.HomeWindow(start, recent.Length, batchSize);
+                var window = positions.Select(i => recent[i]).ToArray();
                 var retained = new Dictionary<int,Control>();
                 foreach (Control old in covers.Controls.Cast<Control>().ToArray())
                 {
-                    if (scrolling && old.Tag is int position && position >= start && position < start + window.Length)
+                    if (scrolling && old.Tag is int position && positions.Contains(position))
                         retained.Add(position,old);
                     else old.Dispose();
                 }
@@ -332,7 +331,7 @@ public partial class SettingsForm
                     var game = item.Game;
                     if (index % columns == 0)
                         covers.RowStyles.Add(new RowStyle(SizeType.Absolute, HudPixels(156)));
-                    if (retained.TryGetValue(start + index,out var existing))
+                    if (retained.TryGetValue(positions[index],out var existing))
                     {
                         covers.Controls.SetChildIndex(existing,index);
                         coverTiles[game.Path] = existing.Controls.OfType<PictureBox>().First();
@@ -340,8 +339,8 @@ public partial class SettingsForm
                     }
                     var tile = new Panel
                     {
-                        Tag = start + index, Dock = DockStyle.Fill, Height = HudPixels(150), Margin = new Padding(HudPixels(3)),
-                        Padding = new Padding(HudPixels(4)), BackColor = HudBackground
+                        Tag = positions[index], Dock = DockStyle.Fill, Height = HudPixels(150), Margin = new Padding(HudPixels(recompiled ? 3 : 2)),
+                        Padding = new Padding(HudPixels(recompiled ? 4 : 1)), BackColor = HudBackground
                     };
                     var image = new PictureBox { Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom,
                         AccessibleName = game.Name + " cover", Cursor = Cursors.Hand };
@@ -519,8 +518,8 @@ public partial class SettingsForm
                             (pair.First.Game.Actions ?? []).SequenceEqual(pair.Second.Game.Actions ?? [])))
                     {
                         recent = snapshot;
-                        foreach (var row in recent.Skip(start).Take(covers.Controls.Count))
-                            if (coverTiles.TryGetValue(row.Game.Path, out var image))
+                        foreach (var row in RouteLayout.HomeWindow(start, recent.Length, batchSize).Select(i => recent[i]))
+                            if (coverTiles.TryGetValue(row.Game.Path, out var image) && image.Image == null)
                                 _ = LoadRecentCoverAsync(row.Game, image, checkedCovers, artworkLookup, token);
                         previews?.Queue();
                         return;
@@ -567,12 +566,17 @@ public partial class SettingsForm
         refreshHomeGames += RefreshShelf;
         section.VisibleChanged += (_, _) =>
         {
-            if (section.Visible) RefreshShelf();
+            if (section.Visible)
+            {
+                // Paint the retained tiles first. Avoid catalog locks during the visibility cascade.
+                if (section.IsHandleCreated) section.BeginInvoke((Action)RefreshShelf);
+                else RefreshShelf();
+            }
             else
             {
                 CancelArtwork();
                 if (recompiled) refreshRecompArtwork = null;
-                previews?.Stop();
+                previews?.LeavePage();
             }
         };
         var previousShelfFocus = moveRecentGameFocus;
@@ -586,7 +590,6 @@ public partial class SettingsForm
             if (!recompiled && (next < 0 || index / columns == (covers.Controls.Count - 1) / columns && direction > 0))
             {
                 if (direction < 0 && start == 0) return false;
-                if (direction > 0 && start >= lastStart) return true;
                 ScrollRow(direction, index);
                 return true;
             }
@@ -617,7 +620,14 @@ public partial class SettingsForm
             int chrome = surface.Padding.Vertical + (pager.Visible ? pager.Height : 0);
             if (!recompiled)
             {
-                int height = Math.Max(rows * HudPixels(65),available - chrome);
+                var grid = RouteLayout.HomeGrid(available, chrome, ClientSize.Width, DeviceDpi);
+                int height = grid.Height;
+                if (batchSize != grid.Capacity)
+                {
+                    batchSize = grid.Capacity;
+                    LoadPage(true);
+                    rows = covers.RowStyles.Count;
+                }
                 if (height != shelfHeight || covers.Height != height || covers.RowStyles.Cast<RowStyle>().Sum(r=>r.Height) != height)
                 {
                     shelfHeight = height;

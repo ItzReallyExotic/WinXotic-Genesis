@@ -47,7 +47,6 @@ namespace GHelper
         private int HudPixels(int units) => (int)Math.Round(units * DeviceDpi / 96.0);
 
         private int mixerColumns=5;
-        private bool mixerWide;
         private bool refitAfterRestore;
         private bool displayRefitQueued;
 
@@ -75,7 +74,8 @@ namespace GHelper
             if (area.Width <= 0 || area.Height <= 0) return;
             int inset = HudPixels(5);
             inset = Math.Min(inset, Math.Min(area.Width - 1, (area.Height - 1) / 2));
-            var size = new Size(Math.Min(HudPixels(mixerWide ? Math.Max(dockWidth,146+92*mixerColumns) : dockWidth), area.Width - inset), area.Height - 2 * inset);
+            int width = HudPixels(RouteLayout.PanelWidth(dockWidth, mixerColumns));
+            var size = new Size(Math.Min(width, area.Width - inset), area.Height - 2 * inset);
             var target = new Rectangle(new Point(area.Left, area.Top + inset), size);
             if (ScreenNavigation.RefitHudRoutes(this, screen.Bounds, area, target)) return;
             WindowState = FormWindowState.Normal;
@@ -367,11 +367,6 @@ namespace GHelper
             void Navigate()
             {
                 HighlightHudDrop(null);
-                if(mixerWide!=(hudPage==HudPage.Mixer))
-                {
-                    mixerWide=hudPage==HudPage.Mixer;
-                    if(Visible)DockHud(Screen.FromControl(this));
-                }
                 viewport.SuspendLayout();
 
                 heading.Text = pageLinks.First(link => link.Page == RailPage(hudPage)).Button.AccessibleName;
@@ -390,7 +385,7 @@ namespace GHelper
                     link.Button.Activated = link.Page == RailPage(hudPage);
                 foreach (var link in filterLinks)
                     link.Button.Activated = link.Filter == hudFilter;
-                viewport.ResumeLayout();
+                viewport.ResumeLayout(false);
                 LayoutHudCards();
             }
             var history = new Stack<(HudPage Page, HudFilter Filter, Control? Focus)>();
@@ -445,11 +440,17 @@ namespace GHelper
             };
             navigateHudPage = page =>
             {
+                var from = hudPage;
+                long began = System.Diagnostics.Stopwatch.GetTimestamp();
+                if (hudPage == page && !editingHud && hudPageIndex == 0) return;
                 if (hudPage != page) RememberLocation();
                 hudPage = page;
                 editingHud = false;
                 Navigate();
+                double layoutMs = System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalMilliseconds;
                 ControllerNavigation.RestoreFocus(viewport, page == HudPage.Remote ? lastStreamingTile : null);
+                double totalMs = System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalMilliseconds;
+                Logger.WriteLine($"Sidebar {from}->{page} layout={layoutMs:F1}ms total={totalMs:F1}ms");
             };
             edit.Click += (_, _) =>
             {

@@ -61,3 +61,93 @@ internal static class MixerMicrophone
         return candidates.OrderBy(d=>d.Id,StringComparer.OrdinalIgnoreCase).FirstOrDefault().Id;
     }
 }
+
+// A hardware mute is owned only for this running session, never inferred from
+// a saved mixer mask. Release only on explicit user action for the same input.
+internal interface IMicSwitch:IDisposable
+{
+    string Id {get;}
+    bool Muted {get;set;}
+    bool ChangedExternally {get;}
+}
+internal sealed class MicPrivacy:IDisposable
+{
+    private IMicSwitch? device;
+    private bool owned;
+    internal bool Held {get;private set;}
+    internal string Status {get;private set;}="";
+    internal const string Local="Mixer muted only · Press Mic to mute this Windows input for all apps";
+    private const string Failed="Mixer muted · Windows mic mute unverified · Check Windows input";
+    internal void Hold()
+    {
+        Held=true;
+        Status=Failed;
+    }
+    internal void Sync(Func<string?> selected,Func<string,IMicSwitch> open)
+    {
+        if(!Held)return;
+        try{
+            var id=selected();
+            if(device!=null && device.Id!=id)Dispose();
+            if(string.IsNullOrEmpty(id)){Status=Failed;return;}
+            if(device==null){
+                device=open(id);
+                if(device.Id!=id){Dispose();Status=Failed;return;}
+                owned=!device.Muted;
+            }
+            if(device.ChangedExternally)owned=false;
+            if(!device.Muted)device.Muted=true;
+            Status=!device.Muted?Failed:owned?"Windows mic muted for all apps on this input · Mixer sends muted":
+                "Windows mic muted · Unmute in Windows after releasing mixer mute";
+        }catch{Status=Failed;Dispose();}
+    }
+    internal bool Release(Func<string?> selected)
+    {
+        if(!Held)return true;
+        try{
+            if(device!=null && device.Id==selected() && owned && !device.ChangedExternally){
+                if(device.Muted)device.Muted=false;
+                if(device.Muted)throw new InvalidOperationException();
+                Status="Windows mic unmuted · Previous mixer exclusions restored";
+            }else Status="Mixer mute released · Check Windows mic mute separately";
+        }catch{
+            Status="Unmute failed · Mixer still muted · Check Windows input";
+            return false;
+        }
+        Held=false;Dispose();return true;
+    }
+    public void Dispose()
+    {
+        var old=device;device=null;owned=false;
+        try{old?.Dispose();}catch{}
+    }
+}
+
+// A route, a preset and a previous session are not consent. Only an explicit
+// action on this endpoint can add bits. Bit 0 (personal listening) is never saved.
+internal sealed record MicResume(string Device, int Sends)
+{
+    internal static MicResume Change(MicResume? prior, string id, int bits, int enabled)
+    {
+        int keep = prior?.Device == id ? prior.Sends & ~bits : 0;
+        return new(id, keep | (enabled & bits & 62));
+    }
+
+    internal static MicResume? Parse(string json)
+    {
+        try
+        {
+            var saved = System.Text.Json.JsonSerializer.Deserialize<MicResume>(json);
+            return saved != null && !string.IsNullOrWhiteSpace(saved.Device) && (saved.Sends & ~62) == 0 ? saved : null;
+        }
+        catch (System.Text.Json.JsonException) { return null; }
+    }
+
+    internal int Allowed(string? selected, string? preferred, int routes, int muted, bool blocked)
+    {
+        if (blocked || !string.Equals(Device, selected, StringComparison.OrdinalIgnoreCase) ||
+            !string.IsNullOrEmpty(preferred) && !string.Equals(Device, preferred, StringComparison.OrdinalIgnoreCase))
+            return 0;
+        return Sends & routes & ~muted & 62;
+    }
+}

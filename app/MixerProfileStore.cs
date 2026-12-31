@@ -10,7 +10,7 @@ internal sealed class MixerProfileStore(string root)
     private string FileName(string key)
     {
         if(key is not ("wx_mix_0" or "wx_mix_1" or "wx_mix_2" or "wx_mix_3" or
-            "wx_filter_heavy" or "wx_mic_device" or "wx_system_default"))
+            "wx_filter_heavy" or "wx_mic_resume" or "wx_mic_device" or "wx_system_default" or "wx_speaker_mic" or "wx_resume_outputs"))
             throw new ArgumentException("Unknown mixer preference",nameof(key));
         return Path.Combine(root,key+".json");
     }
@@ -23,7 +23,7 @@ internal sealed class MixerProfileStore(string root)
     }
     private static bool Valid(string key,string value)
     {
-        if(key is "wx_filter_heavy" or "wx_system_default")return value is "0" or "1";
+        if(key is "wx_filter_heavy" or "wx_system_default" or "wx_speaker_mic" or "wx_resume_outputs")return value is "0" or "1";
         if(!key.StartsWith("wx_mix_",StringComparison.Ordinal))return true;
         if(!int.TryParse(key.AsSpan(7),out var slot))return value=="null" || JsonNode.Parse(value) is JsonObject;
         if(value=="null")return slot!=0;
@@ -33,7 +33,8 @@ internal sealed class MixerProfileStore(string root)
     internal string Read(string key,string fallback)
     {
         var file=FileName(key);
-        foreach(var path in new[]{file,file+".bak"})
+        // Never recover a superseded permission from a backup.
+        foreach(var path in key is "wx_mic_resume" or "wx_speaker_mic" or "wx_resume_outputs"?new[]{file}:new[]{file,file+".bak"})
         {
             try{
                 using var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete);

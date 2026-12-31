@@ -130,7 +130,8 @@ internal sealed class MicStream : IDisposable
                 var format=capture.MixFormat;
                 var converter=new MixerInput(format);
                 int frameBytes=format.BlockAlign;
-                capture.Initialize(AudioClientShareMode.Shared,AudioClientStreamFlags.None,300000,0,format,Guid.Empty);
+                // Keep each WinXotic mic stream separate from default-session app controls.
+                capture.Initialize(AudioClientShareMode.Shared,AudioClientStreamFlags.None,300000,0,format,Guid.NewGuid());
                 var reader=capture.AudioCaptureClient;
                 var raw=new byte[capture.BufferSize*frameBytes];
                 if(stopped)return;

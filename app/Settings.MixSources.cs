@@ -15,7 +15,7 @@ public partial class SettingsForm
             int standard=(area.Width-2*gap)/3;
             int appWidth=area.Width-2*(standard+gap);
             var apps=Inputs.Where(c=>c.Key.StartsWith("app:") || c.Key=="cinema")
-                .OrderBy(c=>Group(c)!="Solo").ThenBy(Alias,StringComparer.CurrentCultureIgnoreCase).ToArray();
+                .OrderBy(c=>c.Key!="cinema").ThenBy(c=>Group(c)!="Solo").ThenBy(Alias,StringComparer.CurrentCultureIgnoreCase).ToArray();
             void TextIn(string text,Rectangle r,Color color,Font font,bool center=false)
             {
                 if(r.Width<=0 || r.Height<=0)return;
@@ -38,7 +38,7 @@ public partial class SettingsForm
                 int cap=Math.Min(P(20),height*2/5);
                 TextIn(title,new(body.X+2,y,body.Width-4,cap),accent,small);
                 var button=new Rectangle(body.X,y+cap,body.Width,height-cap-1);
-                HudDrawing.Surface(g,button,P(5),Face,Edge,focus==zone);
+                HudDrawing.Surface(g,button,P(5),Face,Edge);
                 TextIn(caption,new(button.X+pad,button.Y,button.Width-pad-P(24),button.Height),Ink,small);
                 TextIn("⌄",new(button.Right-P(24),button.Y,P(21),button.Height),Aqua,normal,true);
                 Add(button,zone,open);

@@ -708,9 +708,9 @@ public partial class SettingsForm
                 var list = Resolutions();
                 if (changingResolution || index < 0 || index >= list.Count) return;
                 status = "Applying " + list[index] + "...";
-                status = await PreviewCosmicResolution(Device(), list[index])
+                status = await ApplyCosmicResolution(Device(), list[index])
                     ? "Display resolution set to " + list[index] + "."
-                    : "Display resolution was not saved.";
+                    : "Could not confirm the resolution. Check Windows display settings.";
             },
             () => Resolutions().Count > 0));
         page.Add(

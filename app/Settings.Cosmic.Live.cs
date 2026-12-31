@@ -18,7 +18,19 @@ public partial class SettingsForm
         {
             if (Visible && !libraryShowsCosmic) Invalidate();
         };
-        VisibleChanged += (_, _) => UpdateCosmicLiveActivity();
+        VisibleChanged += (_, _) =>
+        {
+            UpdateCosmicLiveActivity();
+            if (!Visible || !IsHandleCreated) return;
+            // Layered child windows can miss their initial paint during Show.
+            // Refresh once after layout and handle creation, without changing focus.
+            BeginInvoke(new Action(() =>
+            {
+                if (IsDisposed || Disposing || !Visible || libraryShowsCosmic) return;
+                foreach (var layer in cosmicHudLayers)
+                    if (layer.IsHandleCreated && layer.Visible) layer.Refresh();
+            }));
+        };
         Resize += (_, _) => UpdateCosmicLiveActivity();
         Disposed += (_, _) => cosmicLive.Dispose();
         ApplyCosmicHudLayers();
