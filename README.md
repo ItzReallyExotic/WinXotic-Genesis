@@ -1,11 +1,13 @@
 # WinXotic Genesis
-**ROG Ally & Ally X · Windows 11 x64 · Genesis 2.2.6 + Mixer 1.0.4**
+**ROG Ally & Ally X · Windows 11 x64 · Genesis 2.2.7 + Mixer 1.0.4**
 
 Turn up the soundtrack in your headphones. Keep voice chat clear for the stream. Leave music out of the replay. Do it all from the same Side Hub you use to launch games and tune your Ally.
 
-**[Download Genesis for Windows](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.6/WinXotic-Genesis-Setup-v2.2.6.exe)**　 [Download standalone Mixer 1.0.4](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.5/WinXotic-Mixer-Setup-1.0.4-x64.exe)　 [Portable edition](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.6/WinXotic-Genesis-Portable-v2.2.6.zip)　 [Genesis checksums](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.6/SHA256SUMS.txt)
+**[Download Genesis for Windows](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.7/WinXotic-Genesis-Setup-v2.2.7.exe)**　 [Download standalone Mixer 1.0.4](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.5/WinXotic-Mixer-Setup-1.0.4-x64.exe)　 [Portable edition](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.7/WinXotic-Genesis-Portable-v2.2.7.zip)　 [Genesis checksums](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.7/SHA256SUMS.txt)
 
 **Choose one installer.** Genesis includes the mixer. Standalone Mixer runs on Windows 11 x64 without Genesis or an Ally and includes its own .NET runtime. The [Mixer download page](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/tag/v2.2.5) lists its checksum. Internet access is needed to download Potato for a new virtual audio setup.
+
+**Home in 2.2.7.** Recently played trailers stay in compact tiles. Scroll down after the last row to return to the first.
 
 **Display fix in 2.2.6.** Choose a resolution once in the Side Hub or fullscreen Display page. Genesis saves it automatically and checks Windows before refreshing the layout. Quit Genesis and Axiom before upgrading. The installers are unsigned. [Read the setup guide](docs/README.md) before installing drivers.
 
