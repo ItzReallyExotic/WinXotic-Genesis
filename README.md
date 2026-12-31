@@ -1,13 +1,13 @@
 # WinXotic Genesis
-**ROG Ally & Ally X · Windows 11 x64 · Genesis 2.2.5 + Mixer 1.0.4**
+**ROG Ally & Ally X · Windows 11 x64 · Genesis 2.2.6 + Mixer 1.0.4**
 
 Turn up the soundtrack in your headphones. Keep voice chat clear for the stream. Leave music out of the replay. Do it all from the same Side Hub you use to launch games and tune your Ally.
 
-**[Download Genesis for Windows](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.5/WinXotic-Genesis-Setup-v2.2.5.exe)**　 [Download standalone Mixer 1.0.4](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.5/WinXotic-Mixer-Setup-1.0.4-x64.exe)　 [Portable edition](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.5/WinXotic-Genesis-Portable-v2.2.5.zip)　 [Checksums](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.5/SHA256SUMS.txt)
+**[Download Genesis for Windows](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.6/WinXotic-Genesis-Setup-v2.2.6.exe)**　 [Download standalone Mixer 1.0.4](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.5/WinXotic-Mixer-Setup-1.0.4-x64.exe)　 [Portable edition](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.6/WinXotic-Genesis-Portable-v2.2.6.zip)　 [Genesis checksums](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.6/SHA256SUMS.txt)
 
-**Choose one installer.** Genesis includes the mixer. Standalone Mixer runs on Windows 11 x64 without Genesis or an Ally and includes its own .NET runtime. Internet access is needed to download Potato for a new virtual audio setup.
+**Choose one installer.** Genesis includes the mixer. Standalone Mixer runs on Windows 11 x64 without Genesis or an Ally and includes its own .NET runtime. The [Mixer download page](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/tag/v2.2.5) lists its checksum. Internet access is needed to download Potato for a new virtual audio setup.
 
-**December 30, 2026 refresh.** If you installed a previous 2.2.5, compare the installer with the current checksums. Quit Genesis and Axiom and run the new installer manually if the hash differs. The updater skips same-version builds. The installers are unsigned. [Read the setup guide](docs/README.md) before installing drivers.
+**Display fix in 2.2.6.** Choose a resolution once in the Side Hub or fullscreen Display page. Genesis saves it automatically and checks Windows before refreshing the layout. Quit Genesis and Axiom before upgrading. The installers are unsigned. [Read the setup guide](docs/README.md) before installing drivers.
 
 ![WinXotic Genesis — Your handheld. Your rules.](docs/winxotic-banner.jpg)
 

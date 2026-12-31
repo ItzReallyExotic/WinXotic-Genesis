@@ -1,14 +1,14 @@
-# Set up WinXotic Genesis 2.2.5
+# Set up WinXotic Genesis 2.2.6
 
 [Downloads](../README.md) · [Audio and Streamlabs](../mixer/Readme.txt) · [Verification](Verification.md) · [Build](Build.md)
 
 ### Mixer only
 
-[Download standalone Mixer 1.0.4](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.5/WinXotic-Mixer-Setup-1.0.4-x64.exe) for Windows 11 x64. Genesis is optional. Quit any running mixer, check the installer against SHA256SUMS.txt and open the installer. Keep the audio device check selected for guided setup. The installer includes the .NET runtime. New virtual audio setups need internet access for Potato and Windows approval for driver installation.
+[Download standalone Mixer 1.0.4](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.5/WinXotic-Mixer-Setup-1.0.4-x64.exe) for Windows 11 x64. Genesis is optional. Quit any running mixer, compare its SHA-256 with the [Mixer release](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/tag/v2.2.5) and open the installer. Keep the audio device check selected for guided setup. The installer includes the .NET runtime. New virtual audio setups need internet access for Potato and Windows approval for driver installation.
 
 ### First launch
 
-1. Exit running copies and save your settings. Compare the downloaded file with SHA256SUMS.txt using `Get-FileHash .\WinXotic-Genesis-Setup-v2.2.5.exe`. The apps and installers are unsigned. For portable use, extract the whole ZIP.
+1. Exit running copies and save your settings. Compare the downloaded file with SHA256SUMS.txt using `Get-FileHash .\WinXotic-Genesis-Setup-v2.2.6.exe`. The apps and installers are unsigned. For portable use, extract the whole ZIP.
 2. Start Genesis on your Ally or Ally X. Configure optional controller isolation in Game tools before starting a game. Turn it off there if input stops reaching games.
 3. Choose **Mixer** in Genesis setup and select separate VOD tracks if needed. New installs use [Voicemeeter Potato](https://vb-audio.com/Voicemeeter/potato.htm) directly. Keep a working VB-CABLE. Approve each vendor installer separately and click Install once. Restart manually when prompted. If verification does not resume at sign-in, open **Mixer audio setup**. Genesis verifies supported playback names automatically. Standalone Mixer 1.0.4 also runs these checks.
 4. Choose physical headphones or speakers below the faders. Check Windows defaults under **Assignments**. Leave the mic muted until you verify its destinations. For Bluetooth stereo, choose a built-in or USB mic in Mixer and Windows communications. Opening a headset call mic in any app can lower playback quality.
