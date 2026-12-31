@@ -1,9 +1,9 @@
 # WinXotic Genesis
-**ROG Ally & Ally X · Windows 11 x64 · Genesis 2.2.9 source · standalone Mixer 1.0.4**
+**ROG Ally & Ally X · Windows 11 x64 · Genesis 2.2.9 · standalone Mixer 1.0.4**
 
 Turn up the soundtrack in your headphones. Keep voice chat clear for the stream. Leave music out of the replay. Do it all from the same Side Hub you use to launch games and tune your Ally.
 
-## Changes in the 2.2.9 source
+## Changes in 2.2.9
 
 Windows volume keys control Personal Mix and leave Audience Mix independent. Settings groups everyday controls and utilities. Use LB and RB to move between the Side Hub sidebar and page controls while a game stays in front.
 
@@ -11,21 +11,21 @@ Screenshots save to Pictures / WinXotic / Screenshots. Preview uses the recogniz
 
 Axiom shows the background agent’s chat readiness and can reload its model on demand. Spoken replies follow the mixer listener. The wake cue can remain inaudible. Check the listening indicator before speaking.
 
-This is a source-only release. See the [validation report](docs/Verification.md) for checks and limitations.
+These Windows x64 packages are unsigned. To upgrade, check the installer hash, exit Genesis and Axiom, then run Setup in the existing install folder. The installed updater requires a trusted publisher and cannot stage this installer.
 
-## Existing 2.2.8 downloads
+## Windows downloads
 
-**[Download Genesis 2.2.8 for Windows x64](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.8/WinXotic-Genesis-Setup-v2.2.8.exe)**　 [Download standalone Mixer 1.0.4](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.5/WinXotic-Mixer-Setup-1.0.4-x64.exe)　 [Portable edition](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.8/WinXotic-Genesis-Portable-v2.2.8.zip)　 [Genesis checksums](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.8/SHA256SUMS.txt)
+**[Download Genesis 2.2.9 for Windows x64](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.9/WinXotic-Genesis-Setup-v2.2.9.exe)**　 [Download standalone Mixer 1.0.4](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.5/WinXotic-Mixer-Setup-1.0.4-x64.exe)　 [Portable edition](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.9/WinXotic-Genesis-Portable-v2.2.9.zip)　 [Genesis checksums](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/download/v2.2.9/SHA256SUMS-v2.2.9.txt)
 
-**Genesis 2.2.8 installer SHA-256**
+**Genesis 2.2.9 installer SHA-256**
 
-`58796fdfee6889b0da29d6405155cdd4f8d988bd7ae2dc6988597dc67d3ad565`
+`d5dd46dfe09f3b8c699370778590ba71453870013c740baae1c94a187d184865`
 
-For the current Windows x64 installer, open [Latest release](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/latest) and select the **Setup** executable matching the release tag. For v2.2.8, choose **WinXotic-Genesis-Setup-v2.2.8.exe**. The source archives are for building from source. The standalone Mixer has its own version number.
+For the current Windows x64 installer, open [Latest release](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/latest) and select the **Setup** executable matching the release tag. For v2.2.9, choose **WinXotic-Genesis-Setup-v2.2.9.exe**. The source archives are for building from source. The standalone Mixer has its own version number.
 
 **Choose one installer.** Genesis includes the mixer. Standalone Mixer runs on Windows 11 x64 without Genesis or an Ally and includes its own .NET runtime. The [Mixer download page](https://github.com/ItzReallyExotic/WinXotic-Genesis/releases/tag/v2.2.5) lists its checksum. Internet access is needed to download Potato for a new virtual audio setup.
 
-**Home in 2.2.8.** Three trailers fit across the standard Side Hub. Scroll through recent games to the bottom and back to the first row. Drag the handle below Cinema to resize the movie. In Audio Mixer, select your microphone and confirm Enable and Broadcast once.
+**Home in 2.2.8.** Three trailers fit across the standard Side Hub. Scroll through recent games to the bottom and back to the first row. Drag the handle below Cinema to resize the movie. In Audio Mixer, check the selected microphone and saved sends.
 
 **Display fix in 2.2.6.** Choose a resolution once in the Side Hub or fullscreen Display page. Genesis saves it automatically and checks Windows before refreshing the layout. Quit Genesis and Axiom before upgrading. The installers are unsigned. [Read the setup guide](docs/README.md) before installing drivers.
 
